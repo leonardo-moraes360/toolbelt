@@ -780,6 +780,10 @@
       ]
     },
     {
+      "path": "tb doctor",
+      "tier": "stable"
+    },
+    {
       "path": "tb drift",
       "tier": "stable",
       "flags": [
@@ -1174,6 +1178,11 @@
       "flags": [
         {
           "name": "global",
+          "type": "bool",
+          "default": "false"
+        },
+        {
+          "name": "register-mcp",
           "type": "bool",
           "default": "false"
         },

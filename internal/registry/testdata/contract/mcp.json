@@ -2147,6 +2147,7 @@
   ],
   "envelope_kinds": {
     "Board": "board/1.0",
+    "Doctor": "doctor/1.0",
     "Drift": "drift/1.0",
     "Error": "error/1.0",
     "GraphCallers": "graph-callers/1.0",

@@ -36,22 +36,31 @@ func warnUnknownKeys(path string, data []byte) {
 	if _, dup := warnedFiles.LoadOrStore(key, true); dup {
 		return
 	}
-	var doc yaml.Node
-	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 {
-		return
-	}
-	keys := unknownKeys(doc.Content[0], reflect.TypeOf(Config{}), "")
+	keys := UnknownKeys(data)
 	if len(keys) == 0 {
 		return
 	}
-	slices.Sort(keys)
-	keys = slices.Compact(keys)
 	noun := "keys"
 	if len(keys) == 1 {
 		noun = "key"
 	}
 	fmt.Fprintf(warnOut, "warning: %s: %d unknown config %s ignored: %s (keys removed in 1.0 are listed in docs/cli.md#configuration; delete them from the file)\n",
 		path, len(keys), noun, strings.Join(keys, ", "))
+}
+
+// UnknownKeys returns the sorted, deduplicated dotted key paths in data that
+// Config does not define. Returns nil if data cannot be parsed as YAML.
+func UnknownKeys(data []byte) []string {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 {
+		return nil
+	}
+	keys := unknownKeys(doc.Content[0], reflect.TypeOf(Config{}), "")
+	if len(keys) == 0 {
+		return nil
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // unknownKeys walks a YAML node against a struct type by its yaml tags.

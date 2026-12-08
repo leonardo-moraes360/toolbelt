@@ -201,3 +201,53 @@ func TestInitJSONChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestInitJSONRegisterMCP(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	tbBin := buildTB(t)
+	dir := t.TempDir()
+	writeInitFixture(t, dir, map[string]string{"go.mod": "module example.com/demo\n\ngo 1.22\n"})
+
+	// First run creates .mcp.json.
+	payload := runInitJSON(t, tbBin, dir, nil, "--register-mcp")
+	mcpObj, ok := payload["mcp"].(map[string]any)
+	if !ok {
+		t.Fatalf("mcp field missing from init --json: %v", payload)
+	}
+	if mcpObj["status"] != "created" || mcpObj["server"] != "toolbelt" {
+		t.Fatalf("unexpected mcp payload: %v", mcpObj)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("invalid .mcp.json: %v\n%s", err, raw)
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	tbSrv, _ := servers["toolbelt"].(map[string]any)
+	if tbSrv["command"] != "tb" {
+		t.Fatalf("command = %v, want tb", tbSrv["command"])
+	}
+	if _, hasEnv := tbSrv["env"]; hasEnv {
+		t.Fatalf("default registration must not set env/TB_GRAPH: %s", raw)
+	}
+
+	// Second run is idempotent and reports kept.
+	payload2 := runInitJSON(t, tbBin, dir, nil, "--register-mcp")
+	mcpObj2, _ := payload2["mcp"].(map[string]any)
+	if mcpObj2["status"] != "kept" {
+		t.Fatalf("second run status = %v, want kept", mcpObj2["status"])
+	}
+
+	// --register-mcp with --global is refused.
+	cmd := exec.Command(tbBin, "init", "--global", "--register-mcp")
+	cmd.Dir = dir
+	if err := cmd.Run(); err == nil {
+		t.Fatal("expected error for init --global --register-mcp")
+	}
+}
