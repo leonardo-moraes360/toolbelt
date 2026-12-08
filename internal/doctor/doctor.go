@@ -477,10 +477,14 @@ func checkInvariants(baseDir string) Check {
 	}
 	rep, err := store.Check("", ids, false)
 	if err != nil || rep == nil || !rep.CompactSafe {
+		summary := "invariants integrity check failed"
+		if err != nil {
+			summary = fmt.Sprintf("invariants integrity check failed: %v", err)
+		}
 		return Check{
 			Name:    "invariants",
 			Status:  StatusFail,
-			Summary: fmt.Sprintf("invariants integrity check failed: %v", err),
+			Summary: summary,
 			Hint:    "inspect .toolbelt/invariants.yaml with `tb mem check`",
 			Details: map[string]any{"path": invPath, "exists": true},
 		}

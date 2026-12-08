@@ -63,9 +63,20 @@ func TestExtractCommandBinaries(t *testing.T) {
 	}{
 		{"go test ./...", []string{"go"}},
 		{"FOO=1 BAR=2 pnpm test && pnpm test:e2e", []string{"pnpm"}},
-		{"env -u X FOO=1 cargo clippy || make lint", []string{"cargo", "make"}},
+		{"env -u X -C sub --chdir other FOO=1 cargo clippy || make lint", []string{"cargo", "make"}},
 		{"true && ./scripts/test.sh; go vet ./...", []string{"./scripts/test.sh", "go"}},
 		{"echo 'hello && bogus' | grep hello", []string{"grep"}},
+		{"go test ./... 2>&1", []string{"go"}},
+		{"go test ./... >&2 && go vet ./... &>/dev/null", []string{"go"}},
+		{"go test ./... 2>&- <&0 &>>out.log", []string{"go"}},
+		{"(cd server && go test ./...)", []string{"go"}},
+		{"(go test ./...)", []string{"go"}},
+		{"# unit tests\ngo test ./...\n# lint\ngolangci-lint run", []string{"go", "golangci-lint"}},
+		{"go test ./... # trailing comment", []string{"go"}},
+		{"! go vet ./...", []string{"go"}},
+		{"2>/dev/null go test ./...", []string{"go"}},
+		{"go test $(go list ./...)", []string{"go"}},
+		{"FOO=$(echo hi) go test ./...", []string{"go"}},
 	}
 	for _, tc := range cases {
 		got := extractCommandBinaries(tc.cmd)
