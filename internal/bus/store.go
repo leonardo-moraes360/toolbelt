@@ -463,8 +463,42 @@ type Session struct {
 	HeartbeatInterval string    `json:"heartbeat_interval"`
 }
 
-// Join: a non-empty wantRole must match the invite's role.
+// InviteBoundName returns the bound agent name of a valid, unused, unexpired
+// invite on an active channel. For a valid unbound invite it returns ("", nil).
+// An unknown, used, expired or other-channel invite returns ErrInvalidInvite.
+func (s *Store) InviteBoundName(channel, code string) (string, error) {
+	now := s.nowNS()
+	if _, err := activeChannel(s.db, channel, now); err != nil {
+		return "", err
+	}
+	hash := hashSecret(normalizeInvite(code))
+	var bound sql.NullString
+	var exp int64
+	var used sql.NullInt64
+	err := s.db.QueryRow(`SELECT bound_name, expires_at, used_at FROM invites WHERE code_hash = ? AND channel = ?`,
+		hash, channel).Scan(&bound, &exp, &used)
+	switch {
+	case errors.Is(err, sql.ErrNoRows), err == nil && (used.Valid || now >= exp):
+		return "", ErrInvalidInvite
+	case err != nil:
+		return "", err
+	}
+	if !bound.Valid {
+		return "", nil
+	}
+	return bound.String, nil
+}
+
+// Join: a non-empty wantRole must match the invite's role. When card.Name is
+// empty and the invite is bound to a name, the bound name is used.
 func (s *Store) Join(channel, code string, card *AgentCard, wantRole Role) (Session, error) {
+	if strings.TrimSpace(card.Name) == "" {
+		bound, err := s.InviteBoundName(channel, code)
+		if err != nil {
+			return Session{}, err
+		}
+		card.Name = bound
+	}
 	if err := card.Validate(); err != nil {
 		return Session{}, err
 	}

@@ -30,7 +30,7 @@ tb bus run --channel feature-x --as marin --dry-run
 | Flag | Purpose |
 |---|---|
 | `--channel`, `--as` | agent already registered with `tb bus join` (uses its CLI session) |
-| `--invite`, `--role` | optional: run `join` first if there is no session yet |
+| `--invite`, `--role` | optional: run `join` first if there is no session yet (validates the wake file first so an invalid or missing file does not spend the invite, and records the wake file's adapter in the Agent Card) |
 | `--config` | wake file (default `<private>/wake/<channel>/<name>.yaml`) |
 | `--once` | handles what is pending, does at most one wake and exits |
 | `--check` | validates config, session, binary and sandbox, then exits without waking anyone |
@@ -105,7 +105,7 @@ sandbox:
 
 In the sandbox the child can always read the system directories (including the target of the `/etc/resolv.conf` symlink, for DNS), write its workdir and read its own executable's directory (resolved on `PATH`, following symlinks). With the `harness` adapter it can also read the directory of the `tb` used by `mcp.json` and **only** `<private>/sessions/<channel>/<name>/` (its own token and `mcp.json`): other agents' tokens, wake files and harness state are out of reach. Anything else it needs (e.g. `~/.claude`, the Node runtime) goes into `sandbox.read`/`sandbox.write`.
 
-The Agent Card keeps `wake` as a string; the only change is accepting the new value `exec`. Paths, session and keys live in the wake file, not in the card, because the card is visible to the whole channel.
+The Agent Card keeps `wake` as a string; the only change is accepting the new value `exec`. Paths, session and keys live in the wake file, not in the card, because the card is visible to the whole channel. When `tb bus join` runs without `--wake` (and without `wake` in `--card`) and `<private>/wake/<channel>/<name>.yaml` already exists, `join` validates it (`0600`, valid schema) and sets the card's `wake` to its `adapter` (failing closed before spending the invite if the file is invalid; `tb_bus_join` over MCP never reads wake files).
 
 ### `exec` adapter
 

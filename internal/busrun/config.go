@@ -96,11 +96,46 @@ var DefaultAllowedTools = []string{
 
 // ConfigPath: <private>/wake/<channel>/<name>.yaml, outside the repo.
 func ConfigPath(root, channel, name string) (string, error) {
+	if err := bus.ValidName("channel", channel); err != nil {
+		return "", err
+	}
+	if err := bus.ValidName("agent name", name); err != nil {
+		return "", err
+	}
 	priv, err := bus.PrivateDir(root)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(priv, "wake", channel, name+".yaml"), nil
+}
+
+// DetectWake checks the default wake file for (root, channel, name).
+// When no wake file exists, it returns ("", false, nil).
+// When a wake file exists, it validates it with LoadConfig (including 0600
+// permissions) and returns its adapter as a bus.Wake.
+func DetectWake(root, channel, name string) (bus.Wake, bool, error) {
+	path, err := ConfigPath(root, channel, name)
+	if err != nil {
+		return "", false, err
+	}
+	return DetectWakeFile(path)
+}
+
+// DetectWakeFile inspects a specific wake file path. When the file does not
+// exist, it returns ("", false, nil). When it exists, it loads and validates
+// it with LoadConfig and returns its adapter as a bus.Wake.
+func DetectWakeFile(path string) (bus.Wake, bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("wake file: %w", err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		return "", true, err
+	}
+	return bus.Wake(cfg.Adapter), true, nil
 }
 
 // LoadConfig rejects a file with permissions looser than 0600.

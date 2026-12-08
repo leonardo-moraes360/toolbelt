@@ -552,3 +552,65 @@ func TestSelectInboxMatchesSelectMessage(t *testing.T) {
 		t.Fatal("selectInbox precisa começar com selectMessage (mesmas colunas de scanMessage)")
 	}
 }
+
+func TestJoinBoundInviteDefaultsName(t *testing.T) {
+	s, c := openTest(t)
+	_, ownerInv, err := s.CreateChannel("ch", "boss", time.Hour, 0)
+	must(t, err)
+	// Mismatched name fails closed without consuming; omitting name then succeeds.
+	if _, err := s.Join("ch", ownerInv.Code, &AgentCard{Name: "other"}, ""); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("mismatched name: %v", err)
+	}
+	ownerSess, err := s.Join("ch", ownerInv.Code, &AgentCard{}, "")
+	must(t, err)
+	if ownerSess.Name != "boss" || ownerSess.AgentID != "agent:boss" || ownerSess.Card.Name != "boss" {
+		t.Fatalf("owner join without name: %+v", ownerSess)
+	}
+	// Used invite fails closed with empty name.
+	if _, err := s.Join("ch", ownerInv.Code, &AgentCard{}, ""); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("used invite without name: %v", err)
+	}
+	// Unknown invite fails closed with empty name.
+	if _, err := s.Join("ch", "ZZZZ-ZZZZ", &AgentCard{}, ""); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("unknown invite without name: %v", err)
+	}
+	// Unbound invite still requires a name and is not consumed when name is missing.
+	unbound, err := s.CreateInvite("ch", RoleWorker, "", 0)
+	must(t, err)
+	if _, err := s.Join("ch", unbound.Code, &AgentCard{}, ""); err == nil || !strings.Contains(err.Error(), "invalid agent name") {
+		t.Fatalf("unbound invite without name: %v", err)
+	}
+	wSess, err := s.Join("ch", unbound.Code, &AgentCard{Name: "w1"}, "")
+	must(t, err)
+	if wSess.Name != "w1" {
+		t.Fatalf("unbound join after retry: %+v", wSess)
+	}
+	// Bound re-join while identity is held refuses without consuming the invite.
+	re, err := s.CreateInvite("ch", RoleWorker, "w1", 0)
+	must(t, err)
+	release, err := LockClient(s.Root(), "ch", "w1", "test-holder")
+	must(t, err)
+	if _, err := s.Join("ch", re.Code, &AgentCard{}, ""); !errors.Is(err, ErrSessionInUse) {
+		release()
+		t.Fatalf("bound rejoin while held: %v", err)
+	}
+	release()
+	reSess, err := s.Join("ch", re.Code, &AgentCard{Wake: WakeNotify}, "")
+	must(t, err)
+	if reSess.Name != "w1" || reSess.Card.Wake != WakeNotify {
+		t.Fatalf("bound rejoin after release: %+v", reSess)
+	}
+	// Expired invite and expired channel fail closed with empty name.
+	expInv, err := s.CreateInvite("ch", RoleWorker, "late", time.Minute)
+	must(t, err)
+	c.add(2 * time.Minute)
+	if _, err := s.Join("ch", expInv.Code, &AgentCard{}, ""); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("expired invite without name: %v", err)
+	}
+	chInv, err := s.CreateInvite("ch", RoleWorker, "later", 2*time.Hour)
+	must(t, err)
+	c.add(2 * time.Hour)
+	if _, err := s.Join("ch", chInv.Code, &AgentCard{}, ""); !errors.Is(err, ErrChannelExpired) {
+		t.Fatalf("expired channel without name: %v", err)
+	}
+}

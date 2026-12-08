@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/bus"
+	"github.com/leonardo-moraes360/toolbelt/internal/busrun"
 	"github.com/leonardo-moraes360/toolbelt/internal/ticket"
 )
 
@@ -258,7 +259,12 @@ var busInviteCmd = &cobra.Command{
 		if jsonOutput {
 			return printBusJSON(inv)
 		}
-		fmt.Printf("invite: %s (channel %s, role %s, single-use, expires %s)\n", inv.Code, inv.Channel, inv.Role, inv.ExpiresAt.Local().Format(time.RFC3339))
+		bound := ""
+		if inv.Name != "" {
+			bound = ", name " + inv.Name
+		}
+		fmt.Printf("invite: %s (channel %s, role %s%s, single-use, expires %s)\n",
+			inv.Code, inv.Channel, inv.Role, bound, inv.ExpiresAt.Local().Format(time.RFC3339))
 		return nil
 	},
 }
@@ -310,6 +316,23 @@ var busJoinCmd = &cobra.Command{
 			return err
 		}
 		defer s.Close()
+		if strings.TrimSpace(card.Name) == "" {
+			bound, err := s.InviteBoundName(args[0], invite)
+			if err != nil {
+				return err
+			}
+			card.Name = bound
+		}
+		if name := strings.TrimSpace(card.Name); !f.Changed("wake") && card.Wake == "" &&
+			bus.ValidName("channel", args[0]) == nil && bus.ValidName("agent name", name) == nil {
+			wake, found, err := busrun.DetectWake(s.Root(), args[0], name)
+			if err != nil {
+				return fmt.Errorf("%w (fix the wake file or pass --wake explicitly)", err)
+			}
+			if found {
+				card.Wake = wake
+			}
+		}
 		sess, err := s.Join(args[0], invite, &card, role)
 		if err != nil {
 			return err
@@ -320,7 +343,7 @@ var busJoinCmd = &cobra.Command{
 		if jsonOutput {
 			return printBusJSON(sess)
 		}
-		fmt.Printf("%s joined %s (role %s, %s)\n", sess.AgentID, sess.Channel, sess.Role, sess.Version)
+		fmt.Printf("%s joined %s (role %s, wake %s, %s)\n", sess.AgentID, sess.Channel, sess.Role, sess.Card.Wake, sess.Version)
 		fmt.Printf("use --channel %s --as %s in the next commands\n", sess.Channel, sess.Name)
 		return nil
 	},
@@ -664,11 +687,11 @@ func init() {
 	jf.String("invite", "", "invite code (e.g. K7Q2-9XMD)")
 	jf.String("role", "", "expected role (must match the invite)")
 	jf.String("card", "", "JSON file with the Agent Card")
-	jf.String("name", "", "agent name (Agent Card)")
+	jf.String("name", "", "agent name (Agent Card; optional with a bound invite)")
 	jf.String("vendor", "", "vendor (Agent Card)")
 	jf.String("model", "", "model (Agent Card)")
 	jf.String("tier", "", "tier (Agent Card)")
-	jf.String("wake", "", "exec|harness|notify|manual (default manual)")
+	jf.String("wake", "", "exec|harness|notify|manual (default: wake file adapter if present, else manual)")
 	jf.String("session", "", "vendor session handle")
 	jf.StringSlice("capability", nil, "capabilities (repeatable)")
 

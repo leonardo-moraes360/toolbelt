@@ -81,13 +81,13 @@ Declarado no `join`. É informativo: **capacidade não é permissão**; o papel 
 | `tools` | string[] | |
 | `sandbox` | string | ex.: `landlock`, `none` |
 | `max_concurrency` | inteiro | ≥ 0 |
-| `wake` | string | `exec`, `harness`, `notify` ou `manual` (padrão `manual`; ver [bus-harness.md](bus-harness.md)) |
+| `wake` | string | `exec`, `harness`, `notify` ou `manual` (padrão `manual`, ou o adapter de `<privado>/wake/<canal>/<nome>.yaml` ao entrar pela CLI sem `--wake`; ver [bus-harness.md](bus-harness.md)) |
 | `session` | string | handle de sessão do vendor (para `--resume` no B3) |
 
 ## Convite
 
 - `tb bus channel create` cria o canal e um convite para o dono (papel `supervisor`, nome fixado em `--owner`).
-- `tb bus invite` emite convites adicionais, um por agente, com papel fixado (`router`, `supervisor`, `worker`, `reviewer`). `--name` vincula o convite a um agente.
+- `tb bus invite` emite convites adicionais, um por agente, com papel fixado (`router`, `supervisor`, `worker`, `reviewer`). `--name` vincula o convite a um agente (impresso na saída da CLI como `name <nome>`); `tb bus join` pode omitir `--name` num convite vinculado para assumir esse nome.
 - Convite **não** vinculado não aceita o nome do dono do canal nem nomes com convite vinculado ainda aberto.
 - Código: 8 caracteres Crockford base32 em dois grupos (`K7Q2-9XMD`), gerado com `crypto/rand`; o store guarda só o SHA-256.
 - Uso único; expira em `--ttl` (padrão `10m`; a CLI imprime a expiração em RFC 3339 com data e fuso local). Convite usado, expirado, de outro canal, ou válido mas usado com nome ou papel diferentes do fixado, é recusado com a mesma mensagem genérica (e, no último caso, não é consumido).

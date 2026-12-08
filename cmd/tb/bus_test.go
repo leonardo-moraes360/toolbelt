@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/bus"
+	"github.com/leonardo-moraes360/toolbelt/internal/busrun"
 )
 
 func runBus(t *testing.T, tbBin, dir string, args ...string) []byte {
@@ -596,4 +597,191 @@ func TestBusNotifyHarnessAlongsideMCPClient(t *testing.T) {
 
 	c := startMCP(t, tbBin, dir, "--bus-as", "fx/claude-main", "--bus-root", dir)
 	c.must("tb_bus_recv", map[string]any{})
+}
+
+// Dogfood #63: tb bus invite --name prints the bound agent in text output,
+// and tb bus join can omit --name when using a bound invite (while failing
+// closed on mismatch or unbound invites without spending the invite).
+func TestBusInviteBoundNameCLI(t *testing.T) {
+	tbBin := buildTB(t)
+	dir := t.TempDir()
+	busCLISetup(t, tbBin, dir)
+
+	// Unbound invite text output keeps the existing format (no "name ").
+	unboundCmd := exec.Command(tbBin, "bus", "invite", "fx", "--role", "worker")
+	unboundCmd.Dir = dir
+	unboundOut, err := unboundCmd.Output()
+	if err != nil {
+		t.Fatalf("unbound invite: %v", err)
+	}
+	if strings.Contains(string(unboundOut), ", name ") {
+		t.Fatalf("unbound invite should not print a bound name: %s", unboundOut)
+	}
+
+	// Bound invite text output names the bound agent.
+	boundCmd := exec.Command(tbBin, "bus", "invite", "fx", "--role", "worker", "--name", "cursor-1")
+	boundCmd.Dir = dir
+	boundOut, err := boundCmd.Output()
+	if err != nil {
+		t.Fatalf("bound invite: %v", err)
+	}
+	if !strings.Contains(string(boundOut), "channel fx, role worker, name cursor-1, single-use") {
+		t.Fatalf("bound invite output missing bound name: %s", boundOut)
+	}
+
+	// JSON output carries name when bound and omits it when unbound.
+	var boundInv, unboundInv struct {
+		Code string `json:"code"`
+		Name string `json:"name"`
+	}
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker", "--name", "cursor-2"), &boundInv)
+	if boundInv.Name != "cursor-2" {
+		t.Fatalf("bound invite JSON missing name: %+v", boundInv)
+	}
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker"), &unboundInv)
+	if unboundInv.Name != "" {
+		t.Fatalf("unbound invite JSON should omit name: %+v", unboundInv)
+	}
+
+	// Mismatched --name on a bound invite fails closed without consuming it.
+	if _, stderr, err := runBusErr(tbBin, dir, "join", "fx", "--invite", boundInv.Code, "--name", "wrong"); err == nil || !strings.Contains(stderr, "invalid or expired invite") {
+		t.Fatalf("mismatched name: err=%v stderr=%s", err, stderr)
+	}
+
+	// Omitting --name on a bound invite defaults to the bound name.
+	var sess struct {
+		Name    string `json:"name"`
+		AgentID string `json:"agent_id"`
+		Role    string `json:"role"`
+	}
+	unmarshalOut(t, runBus(t, tbBin, dir, "join", "fx", "--invite", boundInv.Code), &sess)
+	if sess.Name != "cursor-2" || sess.AgentID != "agent:cursor-2" || sess.Role != "worker" {
+		t.Fatalf("join without --name on bound invite: %+v", sess)
+	}
+
+	// Omitting --name on an unbound invite fails closed without consuming it.
+	if _, stderr, err := runBusErr(tbBin, dir, "join", "fx", "--invite", unboundInv.Code); err == nil || !strings.Contains(stderr, "invalid agent name") {
+		t.Fatalf("unbound join without --name: err=%v stderr=%s", err, stderr)
+	}
+	unmarshalOut(t, runBus(t, tbBin, dir, "join", "fx", "--invite", unboundInv.Code, "--name", "worker-u"), &sess)
+	if sess.Name != "worker-u" {
+		t.Fatalf("unbound join after retry: %+v", sess)
+	}
+}
+
+func writeBusWakeFile(t *testing.T, dir, channel, name, content string, mode os.FileMode) string {
+	t.Helper()
+	p, err := busrun.ConfigPath(dir, channel, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Dogfood #64: tb bus join without --wake auto-detects an existing wake file
+// for the channel/agent under $XDG_STATE_HOME/toolbelt/bus/, and tb bus run
+// --invite validates the wake file and records its adapter before spending
+// the single-use invite.
+func TestBusJoinAutoDetectsWakeFileCLI(t *testing.T) {
+	tbBin := buildTB(t)
+	dir := t.TempDir()
+	busCLISetup(t, tbBin, dir)
+
+	notifyYAML := "adapter: notify\nnotify:\n  backend: terminal\n"
+	writeBusWakeFile(t, dir, "fx", "cursor-1", notifyYAML, 0o600)
+
+	// Bound invite + no --name + no --wake picks up name and wake from the wake file.
+	var inv1 struct{ Code string }
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker", "--name", "cursor-1"), &inv1)
+	var sess struct {
+		Name string `json:"name"`
+		Card struct {
+			Wake string `json:"wake"`
+		} `json:"card"`
+	}
+	unmarshalOut(t, runBus(t, tbBin, dir, "join", "fx", "--invite", inv1.Code), &sess)
+	if sess.Name != "cursor-1" || sess.Card.Wake != "notify" {
+		t.Fatalf("auto-detected join: %+v", sess)
+	}
+
+	// tb bus run --check produces zero wake_mismatch warnings.
+	checkCmd := exec.Command(tbBin, "bus", "run", "--channel", "fx", "--as", "cursor-1", "--check")
+	checkCmd.Dir = dir
+	var checkStderr strings.Builder
+	checkCmd.Stderr = &checkStderr
+	if out, err := checkCmd.Output(); err != nil {
+		t.Fatalf("--check failed: %v\n%s%s", err, out, checkStderr.String())
+	}
+	if strings.Contains(checkStderr.String(), "wake_mismatch") {
+		t.Fatalf("unexpected wake_mismatch after auto-detect join:\n%s", checkStderr.String())
+	}
+
+	// Explicit --wake overrides an existing wake file.
+	writeBusWakeFile(t, dir, "fx", "cursor-2", notifyYAML, 0o600)
+	var inv2 struct{ Code string }
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker", "--name", "cursor-2"), &inv2)
+	unmarshalOut(t, runBus(t, tbBin, dir, "join", "fx", "--invite", inv2.Code, "--name", "cursor-2", "--wake", "manual"), &sess)
+	if sess.Card.Wake != "manual" {
+		t.Fatalf("explicit --wake manual should override wake file: %+v", sess)
+	}
+
+	// Card file wake field is honored when --wake is not passed.
+	writeBusWakeFile(t, dir, "fx", "cursor-3", notifyYAML, 0o600)
+	cardPath := filepath.Join(t.TempDir(), "card.json")
+	if err := os.WriteFile(cardPath, []byte(`{"name":"cursor-3","wake":"exec"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var inv3 struct{ Code string }
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker", "--name", "cursor-3"), &inv3)
+	unmarshalOut(t, runBus(t, tbBin, dir, "join", "fx", "--invite", inv3.Code, "--card", cardPath), &sess)
+	if sess.Card.Wake != "exec" {
+		t.Fatalf("card.json wake should not be overwritten: %+v", sess)
+	}
+
+	// Loose-permission wake file fails closed BEFORE burning the single-use invite.
+	loosePath := writeBusWakeFile(t, dir, "fx", "cursor-4", notifyYAML, 0o644)
+	var inv4 struct{ Code string }
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker", "--name", "cursor-4"), &inv4)
+	if _, stderr, err := runBusErr(tbBin, dir, "join", "fx", "--invite", inv4.Code, "--name", "cursor-4"); err == nil || !strings.Contains(stderr, "chmod 600") {
+		t.Fatalf("loose wake file should fail closed: err=%v stderr=%s", err, stderr)
+	}
+	if err := os.Chmod(loosePath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Same invite is still unspent and now succeeds with wake: notify.
+	unmarshalOut(t, runBus(t, tbBin, dir, "join", "fx", "--invite", inv4.Code, "--name", "cursor-4"), &sess)
+	if sess.Card.Wake != "notify" {
+		t.Fatalf("retry after chmod 600: %+v", sess)
+	}
+
+	// tb bus run --invite also validates the wake file before spending the invite
+	// and records the wake file's adapter (no wake_mismatch).
+	var inv5 struct{ Code string }
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker", "--name", "cursor-5"), &inv5)
+	badRun := exec.Command(tbBin, "bus", "run", "--channel", "fx", "--as", "cursor-5", "--invite", inv5.Code, "--check")
+	badRun.Dir = dir
+	if out, err := badRun.CombinedOutput(); err == nil {
+		t.Fatalf("tb bus run --invite without wake file should fail: %s", out)
+	}
+	// Invite was not spent; after writing the wake file, run --invite --check joins cleanly.
+	writeBusWakeFile(t, dir, "fx", "cursor-5", notifyYAML, 0o600)
+	okRun := exec.Command(tbBin, "bus", "run", "--channel", "fx", "--as", "cursor-5", "--invite", inv5.Code, "--check")
+	okRun.Dir = dir
+	var okStderr strings.Builder
+	okRun.Stderr = &okStderr
+	if out, err := okRun.Output(); err != nil {
+		t.Fatalf("tb bus run --invite after wake file: %v\n%s%s", err, out, okStderr.String())
+	}
+	if strings.Contains(okStderr.String(), "wake_mismatch") {
+		t.Fatalf("unexpected wake_mismatch on tb bus run --invite:\n%s", okStderr.String())
+	}
 }
