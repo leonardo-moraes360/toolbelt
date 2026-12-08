@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -128,6 +129,12 @@ type Options struct {
 	EgmMode         string
 	EgmConfig       string
 	EgmAllowOffline bool
+	// VerifySandbox, when non-nil, runs verify's child commands inside the
+	// fail-closed Landlock sandbox (used by MCP tb_stack, M8ven finding 8).
+	VerifySandbox *verify.SandboxOptions
+	// TrustedEnvPassOnly prevents base-ref .toolbelt/config.yaml from
+	// overlaying env.pass in the verify step (used by MCP tb_stack).
+	TrustedEnvPassOnly bool
 }
 
 type Loaders struct {
@@ -243,10 +250,22 @@ func validateOptions(opts *Options) error {
 	// The coverage overrides fail the same way inside the verify step; checking
 	// here turns a bad pattern or floor into exit 2 before any stage runs.
 	cfg := verify.DefaultConfig(opts.RepoDir)
-	return verify.MergeFlags(&cfg, nil, &verify.FlagOverrides{
+	if err := verify.MergeFlags(&cfg, nil, &verify.FlagOverrides{
 		CoveragePattern: verify.CmdOverride{Cmd: opts.CoveragePattern, Set: opts.CoveragePatternSet},
 		MinCoverage:     opts.MinCoverage,
-	})
+	}); err != nil {
+		return err
+	}
+	if !opts.DryRun && opts.VerifySandbox != nil && slices.Contains(opts.Ops, OpVerify) {
+		repo, err := resolveRepoDir(opts.RepoDir)
+		if err != nil {
+			return err
+		}
+		if err := verify.ValidateSandbox(repo, opts.VerifySandbox); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // verifyRulers parses the verify op's ruler list; visual needs a browser and
@@ -285,7 +304,10 @@ func Run(ctx context.Context, opts *Options) (*Result, error) {
 		return out, nil
 	}
 
-	out := runWaves(ctx, opts, shared, jobs)
+	out, err := runWaves(ctx, opts, shared, jobs)
+	if err != nil {
+		return nil, err
+	}
 	out.Base, out.BaseSource = shared.Base, shared.BaseSource
 	for i := range out.Steps {
 		out.Warn = out.Warn || out.Steps[i].Warn
@@ -312,31 +334,37 @@ func egmLast(ops []Op) []Op {
 	return out
 }
 
-func runWaves(ctx context.Context, opts *Options, shared *Shared, jobs int) *Result {
+func runWaves(ctx context.Context, opts *Options, shared *Shared, jobs int) (*Result, error) {
 	out := &Result{OK: true, Steps: make([]StepResult, 0, len(opts.Ops))}
 	for i := 0; i < len(opts.Ops); {
 		if ctx.Err() != nil {
 			out.OK = false
-			return out
+			return out, nil
 		}
-		next, stop := advanceWave(ctx, opts, shared, jobs, i, out)
+		next, stop, err := advanceWave(ctx, opts, shared, jobs, i, out)
+		if err != nil {
+			return nil, err
+		}
 		if stop {
-			return out
+			return out, nil
 		}
 		i = next
 	}
-	return out
+	return out, nil
 }
 
-func advanceWave(ctx context.Context, opts *Options, shared *Shared, jobs, i int, out *Result) (int, bool) {
+func advanceWave(ctx context.Context, opts *Options, shared *Shared, jobs, i int, out *Result) (next int, stop bool, err error) {
 	if !isParallelOp(opts.Ops[i]) {
-		step := timedOp(ctx, opts.Ops[i], opts, shared)
+		step, err := timedOpFatal(ctx, opts.Ops[i], opts, shared)
+		if err != nil {
+			return i + 1, true, err
+		}
 		out.Steps = append(out.Steps, step)
 		if step.OK {
-			return i + 1, false
+			return i + 1, false, nil
 		}
 		out.OK = false
-		return i + 1, opts.FailFast
+		return i + 1, opts.FailFast, nil
 	}
 
 	waveEnd := i + 1
@@ -346,10 +374,24 @@ func advanceWave(ctx context.Context, opts *Options, shared *Shared, jobs, i int
 	steps, waveOK := runParallelWave(ctx, opts.Ops[i:waveEnd], opts, shared, jobs)
 	out.Steps = append(out.Steps, steps...)
 	if waveOK {
-		return waveEnd, false
+		return waveEnd, false, nil
 	}
 	out.OK = false
-	return waveEnd, opts.FailFast
+	return waveEnd, opts.FailFast, nil
+}
+
+func timedOpFatal(ctx context.Context, op Op, opts *Options, shared *Shared) (StepResult, error) {
+	stepStart := time.Now()
+	step, runErr := runOp(ctx, op, opts, shared)
+	if runErr != nil {
+		if verify.IsSandboxError(runErr) {
+			return StepResult{}, runErr
+		}
+		step = failedStep(op, runErr)
+	}
+	step.DurationMs = durationMillis(time.Since(stepStart))
+	annotateStepReason(&step)
+	return step, nil
 }
 
 func timedOp(ctx context.Context, op Op, opts *Options, shared *Shared) StepResult {
@@ -678,8 +720,11 @@ func buildVerifyConfig(opts *Options, shared *Shared) (verify.Config, error) {
 	}
 	cfg.EnvAllow = append(cfg.EnvAllow, opts.EnvAllow...)
 	cfg.EnvPass = append(cfg.EnvPass, opts.EnvPass...)
+	cfg.Sandbox = opts.VerifySandbox
+	cfg.TrustedEnvPassOnly = opts.TrustedEnvPassOnly
 	// env.allow/pass from config come through R0 (base ref), never the
-	// working tree, so a change cannot grant its tests secrets.
+	// working tree, so a change cannot grant its tests secrets. Over MCP,
+	// TrustedEnvPassOnly restricts env.pass to TrustedConfig (global or -c).
 	return cfg, nil
 }
 

@@ -40,7 +40,7 @@ func TestVerifyRulersSchemaFields(t *testing.T) {
 
 func callJSON(t *testing.T, tool string, args map[string]any) (payload map[string]any, text string, isErr bool) {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useGlobalConfig(t, runConfigYAML(""))
 	res, err := Default().Call(context.Background(), tool, args)
 	if err != nil {
 		t.Fatal(err)

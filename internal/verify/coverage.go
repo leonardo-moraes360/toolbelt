@@ -195,8 +195,11 @@ func measureGoCoverage(ctx context.Context, cfg *Config) (percent float64, reaso
 	defer func() { _ = os.RemoveAll(tmp) }()
 	profile := filepath.Join(tmp, "cover.out")
 	command := "go test -coverprofile=" + shellQuote(profile) + " ./..."
-	ok, out, runErr := runConfiguredCmd(ctx, cfg, command, "verify.coverage_cmd")
+	ok, out, runErr := runConfiguredCmdWithWrite(ctx, cfg, command, "verify.coverage_cmd", tmp)
 	if runErr != nil {
+		if IsSandboxError(runErr) {
+			return 0, "", false, runErr
+		}
 		return 0, "coverage: " + runErr.Error(), IsMissingCommand(runErr), nil
 	}
 	if !ok {
@@ -232,6 +235,9 @@ func measureGenericCoverage(ctx context.Context, cfg *Config) (percent float64, 
 	}
 	ok, out, runErr := runConfiguredCmd(ctx, cfg, cfg.CoverageCmd, "verify.coverage_cmd")
 	if runErr != nil {
+		if IsSandboxError(runErr) {
+			return 0, "", false, runErr
+		}
 		return 0, "coverage: " + runErr.Error(), IsMissingCommand(runErr), nil
 	}
 	if !ok {
@@ -343,6 +349,9 @@ func shellQuote(s string) string {
 func goPackageFiles(ctx context.Context, cfg *Config) (known func(string) bool, reason string, err error) {
 	ok, out, runErr := runConfiguredCmd(ctx, cfg, "go list -f '{{.ImportPath}} {{.Dir}}' ./...", "verify.coverage_cmd")
 	if runErr != nil {
+		if IsSandboxError(runErr) {
+			return nil, "", runErr
+		}
 		return nil, "coverage: " + runErr.Error(), nil
 	}
 	if !ok {
@@ -352,6 +361,22 @@ func goPackageFiles(ctx context.Context, cfg *Config) (known func(string) bool, 
 	if err != nil {
 		return nil, "", err
 	}
+	dirs := parsePackageDirs(out, work)
+	return func(file string) bool {
+		i := strings.LastIndex(file, "/")
+		if i < 0 {
+			return false
+		}
+		dir, ok := dirs[file[:i]]
+		if !ok {
+			return false
+		}
+		fi, err := os.Lstat(filepath.Join(dir, file[i+1:]))
+		return err == nil && fi.Mode().IsRegular()
+	}, "", nil
+}
+
+func parsePackageDirs(out, work string) map[string]string {
 	dirs := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		imp, dir, found := strings.Cut(strings.TrimSpace(line), " ")
@@ -365,16 +390,5 @@ func goPackageFiles(ctx context.Context, cfg *Config) (known func(string) bool, 
 			dirs[imp] = dir
 		}
 	}
-	return func(file string) bool {
-		i := strings.LastIndex(file, "/")
-		if i < 0 {
-			return false
-		}
-		dir, ok := dirs[file[:i]]
-		if !ok {
-			return false
-		}
-		fi, err := os.Lstat(filepath.Join(dir, file[i+1:]))
-		return err == nil && fi.Mode().IsRegular()
-	}, "", nil
+	return dirs
 }
