@@ -609,3 +609,69 @@ func TestReviewDriftStackMissingTicket(t *testing.T) {
 		t.Fatalf("tb_stack deveria citar o caminho %q: %s", missing, res.Content[0].Text)
 	}
 }
+
+func callToolOK(t *testing.T, name string, args map[string]any) map[string]any {
+	t.Helper()
+	res, err := Default().Call(context.Background(), name, args)
+	if err != nil || res.IsError {
+		t.Fatalf("%s: err=%v res=%+v", name, err, res)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+		t.Fatalf("%s invalid json: %v\n%s", name, err, res.Content[0].Text)
+	}
+	return out
+}
+
+func assertToolError(t *testing.T, name string, args map[string]any) {
+	t.Helper()
+	res, err := Default().Call(context.Background(), name, args)
+	if err != nil || !res.IsError {
+		t.Fatalf("%s(%v): expected IsError, got err=%v res=%+v", name, args, err, res)
+	}
+}
+
+func TestGuardAndStackWorktreeMCP(t *testing.T) {
+	dir := gitRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, "tests", "hidden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "tests", "hidden", "h.txt"), "ok\n")
+	writeFile(t, filepath.Join(dir, "a.go"), "package a\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-m", "base")
+
+	writeFile(t, filepath.Join(dir, "a.go"), "package a\nfunc X() {}\n")
+	ticket := filepath.Join(t.TempDir(), "rd.md")
+	writeFile(t, ticket, "---\ntitle: mcp worktree\nscope:\n  - a.go\n---\n")
+
+	got := callToolOK(t, "tb_guard_check", map[string]any{"cwd": dir, "worktree": true})
+	if got["head_ref"] != "WORKTREE" {
+		t.Fatalf("expected WORKTREE head_ref: %+v", got)
+	}
+	assertToolError(t, "tb_guard_check", map[string]any{"cwd": dir, "worktree": true, "head": "HEAD"})
+	assertToolError(t, "tb_guard_check", map[string]any{"cwd": dir, "worktree": true, "range": "HEAD~1..HEAD"})
+
+	writeFile(t, filepath.Join(dir, "tests", "hidden", "h.txt"), "tampered\n")
+	got = callToolOK(t, "tb_guard_check", map[string]any{"cwd": dir, "worktree": true})
+	if got["strict_fail"] != true {
+		t.Fatalf("expected strict_fail=true on uncommitted protected edit: %+v", got)
+	}
+	writeFile(t, filepath.Join(dir, "tests", "hidden", "h.txt"), "ok\n")
+
+	sgot := callToolOK(t, "tb_stack", map[string]any{
+		"cwd":      dir,
+		"worktree": true,
+		"ops":      []any{"guard", "drift"},
+		"ticket":   ticket,
+	})
+	if sgot["ok"] != true || sgot["worktree"] != true {
+		t.Fatalf("expected ok=true worktree=true from tb_stack: %+v", sgot)
+	}
+	assertToolError(t, "tb_stack", map[string]any{
+		"cwd":      dir,
+		"worktree": true,
+		"head":     "HEAD",
+		"ops":      []any{"guard"},
+	})
+}

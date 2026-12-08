@@ -42,6 +42,24 @@ func Resolve(repo, ref string) (string, error) {
 	return sha, nil
 }
 
+// ResolveBase resolves base as a commit SHA. When base is the implicit default
+// (HEAD~1) and the repository holds exactly one non-shallow commit, base falls
+// back to HEAD with a warning, matching ResolvePair.
+func ResolveBase(repo, base string) (string, error) {
+	baseSHA, err := Resolve(repo, base)
+	if err == nil {
+		return baseSHA, nil
+	}
+	if base == DefaultBase {
+		headSHA, headErr := Resolve(repo, "HEAD")
+		if headErr == nil && isSingleCommitRepo(repo, headSHA) {
+			log.Warn("single-commit history: HEAD~1 missing, using HEAD as base", "head", headSHA)
+			return headSHA, nil
+		}
+	}
+	return "", fmt.Errorf("base: %w", err)
+}
+
 // ResolvePair resolves base and head. When base is the implicit default
 // (HEAD~1) and the repository holds exactly one commit — a brand-new repo —
 // base falls back to head (empty diff) with a warning instead of failing:

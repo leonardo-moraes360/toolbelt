@@ -39,14 +39,19 @@ via context. The output is always a single aggregated JSON.
 Without --base, the base is the ticket's base_commit, else the merge-base of
 --head with the default branch (origin/HEAD, origin/main, origin/master, main,
 master: the first that exists), else HEAD~1 (head on the default branch, no
-default branch, unrelated histories). The JSON says which: base, base_source.
+default branch, unrelated histories) or HEAD when --worktree is set. The JSON
+says which: base, base_source.
+With --worktree, evaluates uncommitted working-tree changes (staged, unstaged,
+and untracked non-ignored files) against --base instead of committed --head;
+cannot be combined with --head or --approved-sha.
 Without an operation, exits with a short error listing the valid ops (no Usage dump).`,
 	RunE: runStack,
 }
 
 func init() {
-	stackCmd.Flags().String("base", "", "shared base ref (default: the ticket's base_commit, else the merge-base with the default branch, else HEAD~1)")
+	stackCmd.Flags().String("base", "", "shared base ref (default: the ticket's base_commit, else the merge-base with the default branch, else HEAD~1 or HEAD with --worktree)")
 	stackCmd.Flags().String("head", "HEAD", "shared head ref")
+	stackCmd.Flags().Bool("worktree", false, "evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head")
 	stackCmd.Flags().Bool("fail-fast", false, "cancels the remaining stages on the first failure")
 	stackCmd.Flags().Int("jobs", 0, "concurrency limit (0=number of CPUs, max 32; 1=serial)")
 	stackCmd.Flags().String("ticket", "rd.md", "path to the ticket/rd.md (review/drift/verify)")
@@ -106,6 +111,13 @@ func runStack(cmd *cobra.Command, args []string) error {
 	}
 	base, _ := cmd.Flags().GetString("base")
 	head, _ := cmd.Flags().GetString("head")
+	worktree, _ := cmd.Flags().GetBool("worktree")
+	if worktree {
+		if cmd.Flags().Changed("head") {
+			return &verify.UsageError{Msg: "--worktree cannot be combined with --head"}
+		}
+		head = ""
+	}
 	failFast, _ := cmd.Flags().GetBool("fail-fast")
 	jobs, _ := cmd.Flags().GetInt("jobs")
 	ticket, _ := cmd.Flags().GetString("ticket")
@@ -130,6 +142,7 @@ func runStack(cmd *cobra.Command, args []string) error {
 		RepoDir:            cwd,
 		Base:               base,
 		Head:               head,
+		Worktree:           worktree,
 		Ops:                ops,
 		FailFast:           failFast,
 		Jobs:               jobs,

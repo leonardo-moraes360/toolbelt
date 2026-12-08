@@ -286,6 +286,7 @@ func registerGuardTools() {
 				"base":      {Type: "string", Description: "Ref base", Default: "HEAD~1"},
 				"head":      {Type: "string", Description: "Ref head", Default: "HEAD"},
 				"range":     {Type: "string", Description: "base..head range (alternative to base/head)"},
+				"worktree":  {Type: "boolean", Description: "Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against base instead of head", Default: false},
 				"warn_only": {Type: "boolean", Description: "true to not set strict_fail on SeverityError (opt-out)", Default: false},
 			},
 		},
@@ -308,6 +309,7 @@ func registerStackTools() {
 				"cwd":                  {Type: "string", Description: "Repository directory"},
 				"base":                 {Type: "string", Description: "Ref base (default: the ticket's base_commit, else the merge-base with the default branch, else HEAD~1)"},
 				"head":                 {Type: "string", Description: "Ref head", Default: "HEAD"},
+				"worktree":             {Type: "boolean", Description: "Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against base instead of head", Default: false},
 				"fail_fast":            {Type: "boolean", Description: "Cancels the remaining steps on the first failure", Default: false},
 				"jobs":                 {Type: "integer", Description: "Concurrency limit (0=number of CPUs, max 32; 1=serial)", Default: 0},
 				"ticket":               {Type: "string", Description: "Path to ticket/rd.md", Default: "rd.md"},
@@ -813,11 +815,7 @@ func handleGuardCheck(_ context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	base, head, err := resolveGuardRefs(args)
-	if err != nil {
-		return nil, err
-	}
-	res, err := guard.NewChecker(cwd).Check(base, head)
+	res, err := runGuardCheckArgs(cwd, args)
 	if err != nil {
 		return nil, err
 	}
@@ -830,6 +828,31 @@ func handleGuardCheck(_ context.Context, args map[string]any) (any, error) {
 		"violations":    res.Violations,
 		"strict_fail":   strictFail,
 	}, nil
+}
+
+func runGuardCheckArgs(cwd string, args map[string]any) (*guard.CheckResult, error) {
+	if BoolArg(args, "worktree", false) {
+		return runGuardCheckWorktreeArgs(cwd, args)
+	}
+	base, head, err := resolveGuardRefs(args)
+	if err != nil {
+		return nil, err
+	}
+	return guard.NewChecker(cwd).Check(base, head)
+}
+
+func runGuardCheckWorktreeArgs(cwd string, args map[string]any) (*guard.CheckResult, error) {
+	if StringArg(args, "range") != "" {
+		return nil, &verify.UsageError{Msg: "worktree cannot be combined with range; use base"}
+	}
+	if HasArg(args, "head") && StringArg(args, "head") != "" {
+		return nil, &verify.UsageError{Msg: "worktree cannot be combined with head"}
+	}
+	base := StringArg(args, "base")
+	if base == "" {
+		base = "HEAD"
+	}
+	return guard.NewChecker(cwd).CheckWorktree(base)
 }
 
 func resolveGuardRefs(args map[string]any) (base, head string, err error) {
@@ -875,7 +898,13 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 	}
 	base := StringArg(args, "base")
 	head := StringArg(args, "head")
-	if head == "" {
+	worktree := BoolArg(args, "worktree", false)
+	if worktree {
+		if HasArg(args, "head") && head != "" {
+			return nil, &verify.UsageError{Msg: "worktree cannot be combined with head"}
+		}
+		head = ""
+	} else if head == "" {
 		head = "HEAD"
 	}
 	timeoutStr := StringArg(args, "timeout")
@@ -905,6 +934,7 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 		RepoDir:            cwd,
 		Base:               base,
 		Head:               head,
+		Worktree:           worktree,
 		Ops:                ops,
 		FailFast:           BoolArg(args, "fail_fast", false),
 		Jobs:               IntArg(args, "jobs", 0),

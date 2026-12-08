@@ -1165,6 +1165,11 @@
           "name": "warn-only",
           "type": "bool",
           "default": "false"
+        },
+        {
+          "name": "worktree",
+          "type": "bool",
+          "default": "false"
         }
       ]
     },
@@ -1800,6 +1805,11 @@
         },
         {
           "name": "warn-only",
+          "type": "bool",
+          "default": "false"
+        },
+        {
+          "name": "worktree",
           "type": "bool",
           "default": "false"
         }

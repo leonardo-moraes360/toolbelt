@@ -46,6 +46,9 @@ type Config struct {
 	Scope          []string
 	TicketPath     string
 	NameStatusDiff string
+	UnifiedDiff    string
+	HasUnifiedDiff bool
+	Worktree       bool
 	DryRun         bool
 	EnvAllow       []string
 	EnvPass        []string
@@ -263,7 +266,14 @@ func BuildPlan(cfg *Config) *Plan {
 // verify, with the reason to report.
 func applyGuard(cfg *Config) (gr *guard.CheckResult, abort bool, reason string, err error) {
 	chk := guard.NewChecker(cfg.RepoDir)
-	gr, err = chk.CheckDiff(cfg.BaseRef, cfg.HeadRef, cfg.NameStatusDiff)
+	gr, err = chk.CheckWithOptions(&guard.CheckOptions{
+		BaseRef:        cfg.BaseRef,
+		HeadRef:        cfg.HeadRef,
+		Worktree:       cfg.Worktree,
+		NameStatus:     cfg.NameStatusDiff,
+		UnifiedDiff:    cfg.UnifiedDiff,
+		HasUnifiedDiff: cfg.HasUnifiedDiff,
+	})
 	if err != nil {
 		return nil, false, "", err
 	}

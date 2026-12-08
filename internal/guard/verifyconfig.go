@@ -3,6 +3,8 @@ package guard
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -119,18 +121,109 @@ func (e *verifyParseError) Error() string { return e.err.Error() }
 
 func (e *verifyParseError) Unwrap() error { return e.err }
 
-// verifySection returns the verify: mapping at ref; ok is false when the file
-// or the section is absent. A null section counts as absent.
-func (c *Checker) verifySection(ref string) (sec map[string]any, ok bool, err error) {
-	data, err := c.gitShow(ref, repoConfigPath)
+// checkVerifyConfigWorktree compares the verify: section at the committed base
+// ref against the working-tree file on disk. The base ref remains the sole
+// trust anchor; any working-tree edit, symlink change, removal, or malformed
+// YAML in .toolbelt/config.yaml is reported as verify_config_changed.
+func (c *Checker) checkVerifyConfigWorktree(repoRoot, base string) ([]Violation, error) {
+	if v, handled, err := c.checkVerifyConfigWorktreeSymlink(repoRoot, base); handled || err != nil {
+		return v, err
+	}
+	baseSec, baseOK, err := c.verifySection(base)
 	if err != nil {
-		if isMissingGitObject(err) {
+		var pe *verifyParseError
+		if !errors.As(err, &pe) {
+			return nil, err
+		}
+		return []Violation{{
+			Type: ViolationVerifyConfigUnreadable, File: repoConfigPath, Severity: SeverityWarning,
+			Message: "verify config unreadable at base (malformed YAML); verify_config_changed not evaluated",
+			Context: "verify",
+		}}, nil
+	}
+	wtSec, wtOK, err := worktreeVerifySection(repoRoot)
+	if err != nil {
+		var pe *verifyParseError
+		if !errors.As(err, &pe) {
+			return nil, err
+		}
+		return []Violation{{
+			Type: ViolationVerifyConfigChanged, File: repoConfigPath, Severity: SeverityError,
+			Message: "verify config unreadable in worktree (malformed YAML): verify",
+			Context: "verify",
+		}}, nil
+	}
+	if !baseOK && !wtOK {
+		return nil, nil
+	}
+	keys := changedVerifyKeys(baseSec, wtSec, baseOK, wtOK)
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	list := strings.Join(keys, ", ")
+	return []Violation{{
+		Type: ViolationVerifyConfigChanged, File: repoConfigPath, Severity: SeverityError,
+		Message: "verify config changed: " + list,
+		Context: list,
+	}}, nil
+}
+
+func (c *Checker) checkVerifyConfigWorktreeSymlink(repoRoot, base string) (v []Violation, handled bool, err error) {
+	baseTarget, baseLink, err := c.symlinkTarget(base)
+	if err != nil {
+		return nil, false, err
+	}
+	wtTarget, wtLink, err := worktreeSymlinkTarget(repoRoot)
+	if err != nil {
+		return nil, false, err
+	}
+	if !baseLink && !wtLink {
+		return nil, false, nil
+	}
+	if baseLink && wtLink && baseTarget == wtTarget {
+		return nil, true, nil
+	}
+	return []Violation{{
+		Type: ViolationVerifyConfigChanged, File: repoConfigPath, Severity: SeverityError,
+		Message: "verify config symlink changed (cannot parse): verify",
+		Context: "verify",
+	}}, true, nil
+}
+
+func worktreeSymlinkTarget(repoRoot string) (target string, ok bool, err error) {
+	abs := filepath.Join(repoRoot, filepath.FromSlash(repoConfigPath))
+	info, err := os.Lstat(abs)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("reading %s mode in worktree: %w", repoConfigPath, err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return "", false, nil
+	}
+	target, err = os.Readlink(abs)
+	if err != nil {
+		return "", false, fmt.Errorf("reading %s symlink in worktree: %w", repoConfigPath, err)
+	}
+	return target, true, nil
+}
+
+func worktreeVerifySection(repoRoot string) (sec map[string]any, ok bool, err error) {
+	abs := filepath.Join(repoRoot, filepath.FromSlash(repoConfigPath))
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
 		}
-		return nil, false, fmt.Errorf("reading %s from %s: %w", repoConfigPath, ref, err)
+		return nil, false, &verifyParseError{err: err}
 	}
+	return parseVerifySection(data)
+}
+
+func parseVerifySection(data []byte) (sec map[string]any, ok bool, err error) {
 	var raw map[string]any
-	if err := yaml.Unmarshal([]byte(data), &raw); err != nil {
+	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, false, &verifyParseError{err: err}
 	}
 	v, present := raw["verify"]
@@ -144,6 +237,19 @@ func (c *Checker) verifySection(ref string) (sec map[string]any, ok bool, err er
 		return map[string]any{"": v}, true, nil
 	}
 	return m, true, nil
+}
+
+// verifySection returns the verify: mapping at ref; ok is false when the file
+// or the section is absent. A null section counts as absent.
+func (c *Checker) verifySection(ref string) (sec map[string]any, ok bool, err error) {
+	data, err := c.gitShow(ref, repoConfigPath)
+	if err != nil {
+		if isMissingGitObject(err) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("reading %s from %s: %w", repoConfigPath, ref, err)
+	}
+	return parseVerifySection([]byte(data))
 }
 
 // changedVerifyKeys lists dotted top-level keys under verify: whose values

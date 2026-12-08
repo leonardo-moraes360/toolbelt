@@ -560,6 +560,7 @@ tb stack <op> [<op>...] [flags]
 Flags:
   --base <ref>           Shared base ref (default: see below; validated/resolved)
   --head <ref>           Shared head ref (default: HEAD; validated/resolved)
+  --worktree             Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head
   --fail-fast            Cancel remaining steps via context on the first failure
   --jobs <n>             Concurrency limit (default: CPU count, max 32; 1 = serial)
   --ticket <path>        Ticket/rd.md (review/drift/verify; default: rd.md)
@@ -599,11 +600,22 @@ Flags:
 o merge-base de `--head` com a branch padrão (a primeira que existir entre
 `origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`), para que a
 branch seja checada inteira e não só o último commit; `HEAD~1` quando o head já
-está na branch padrão, não existe branch padrão ou os históricos não têm relação.
-Um `--base HEAD~1` explícito mantém o sentido antigo (o `base_commit` do ticket
-ainda vence; sem merge-base). O JSON informa o SHA resolvido em `base` e a origem
-em `base_source` (`flag`, `ticket`, `merge-base`, `parent`). O mesmo padrão vale
-para o MCP `tb_stack` sem `base`. Antes do 1.0.0-rc.5 o padrão era sempre `HEAD~1`.
+está na branch padrão, não existe branch padrão ou os históricos não têm relação
+(ou `HEAD` quando `--worktree` está ativo, com `base_source: head`). Um `--base HEAD~1`
+explícito mantém o sentido antigo (o `base_commit` do ticket ainda vence; sem
+merge-base). O JSON informa o SHA resolvido em `base` e a origem em `base_source`
+(`flag`, `ticket`, `merge-base`, `head`, `parent`). O mesmo padrão vale para o MCP
+`tb_stack` sem `base`. Antes do 1.0.0-rc.5 o padrão era sempre `HEAD~1`.
+
+**Modo working tree (`--worktree`).** Por padrão o `tb stack` compara refs
+commitadas (`base..head`). Passe `--worktree` (opt-in; também `worktree: true` no
+MCP `tb_stack`) para avaliar mudanças não commitadas do working tree (staged,
+unstaged e arquivos untracked não ignorados) contra `--base` sem precisar commitar
+antes. Paths protegidos (`.toolbelt/guard.yaml`) e a config confiável do verify
+(`.toolbelt/config.yaml`) continuam ancorados na ref `--base` commitada; edições não
+commitadas em `.toolbelt/config.yaml` disparam `verify_config_changed`. `--worktree`
+não pode ser combinado com `--head`, `--approved-sha` ou `--require-approved-sha`
+(exit 2). O JSON inclui `worktree: true`.
 
 Sem operação, ou com operação desconhecida, sai com erro curto listando as ops
 válidas (`verify`, `review`, `drift`, `guard`, `egm`) — sem dump de `Usage`.
@@ -615,6 +627,7 @@ Ticket inexistente ou ilegível (arquivo/ID apontado por `--ticket`) faz as etap
 
 ```bash
 tb stack verify review drift guard
+tb stack verify guard review drift --worktree --ticket rd.md
 tb stack guard drift review --jobs 4
 tb stack guard drift --fail-fast
 tb stack review drift --base HEAD~1 --head HEAD --ticket rd.md
@@ -1374,8 +1387,9 @@ Verifica mudanças em paths protegidos entre dois commits.
 tb guard check [base..head] [flags]
 
 Flags:
-  --base <ref>          Base ref (default: HEAD~1; ignored if base..head is passed)
-  --head <ref>          Head ref (default: HEAD; ignored if base..head is passed)
+  --base <ref>          Base ref (default: HEAD~1, or HEAD with --worktree; ignored if base..head is passed)
+  --head <ref>          Head ref (default: HEAD; ignored if base..head is passed; incompatible with --worktree)
+  --worktree            Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head
   --warn-only           Do not fail the exit code on SeverityError (opt-out of the CI-safe default)
   --json                JSON output
 ```
@@ -1409,6 +1423,12 @@ tb guard check origin/main..HEAD --warn-only
 
 # JSON + exit ≠ 0 se houver SeverityError (default)
 tb guard check main..HEAD --json
+
+# Verificar mudanças não commitadas do working tree (staged, unstaged e untracked) contra HEAD
+tb guard check --worktree
+
+# Verificar branch + mudanças não commitadas do working tree contra main
+tb guard check --worktree --base main --json
 ```
 
 **Manifesto de paths protegidos (`.toolbelt/guard.yaml`):**
@@ -1419,10 +1439,19 @@ O guard lê `protected_paths` de `.toolbelt/guard.yaml` **na ref base**
 `.toolbelt/guard.yaml`). Qualquer alteração em `.toolbelt/guard.yaml` no diff
 é violação. YAML malformado na base falha **fechado** (exit ≠ 0, erro claro).
 Matching de paths é **case-insensitive** e honra globs (`*`, `?`, `**`).
-Renames (`R*`) checam origem e destino. A varredura anti-trapaça usa o
-conteúdo do diff/`git show head:path` (não o working tree) e cobre Go e
-JS/TS (`it.skip` / `describe.skip` / `test.skip` / `xit` / `.only` /
-asserções triviais como `expect(true).toBe(true)`). Cada entrada do YAML pode
+Renames (`R*`) checam origem e destino. Por padrão a varredura anti-trapaça usa o
+conteúdo do diff/`git show head:path` (não o working tree); com `--worktree`
+(opt-in; também `worktree: true` no MCP `tb_guard_check`), avalia arquivos
+staged, unstaged e untracked não ignorados no disco mantendo `.toolbelt/guard.yaml`
+e o `.toolbelt/config.yaml` base ancorados em `--base` (reportando
+`head_ref: "WORKTREE"`, e rejeitando `--head` ou intervalo posicional `base..head`
+conflitante com exit 2). A varredura cobre Go e JS/TS (`it.skip` / `describe.skip` /
+`test.skip` / `xit` / `.only` / asserções triviais como `expect(true).toBe(true)`).
+`test_skip` sinaliza apenas linhas recém-adicionadas (`+`) no diff — skips
+pré-existentes em arquivos de teste movidos ou modificados em outras linhas não
+são reportados novamente — e skips legítimos condicionados ao ambiente podem ser
+anotados com `// tb:env-skip` na mesma linha ou na linha imediatamente anterior.
+Cada entrada do YAML pode
 ser string (`lib/help.js`) ou objeto com `pattern`. Barra final (`secrets/`)
 protege o diretório e filhos. Sem o arquivo na base, só os defaults valem.
 Violações ganham `source: default` ou `source: custom`. Em `tb verify run`,
