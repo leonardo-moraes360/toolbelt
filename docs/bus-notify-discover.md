@@ -25,7 +25,7 @@ Closes stage **B3** of [ADR-013](adr/013-barramento-multi-vendor.md). It extends
 
 `tb bus run` needs the agent's CLI session (`<private>/sessions/<channel>/<name>/`), which only `tb bus join` writes. A GUI agent therefore joins from the CLI and its client is bound to that session:
 
-1. The human runs `tb bus join <channel> --invite C --name <name> --wake notify` (or `tb bus run --invite C ...`).
+1. The human runs `tb bus join <channel> --invite C --name <name> --wake notify` (or omits `--wake` when `<private>/wake/<channel>/<name>.yaml` already exists with `adapter: notify`, or runs `tb bus run --invite C ...`, which also picks up the wake file's adapter).
 2. The human points the GUI client's MCP config at `tb mcp --bus-as <channel>/<name> --bus-root <root>`, the same binding the `harness` adapter uses.
 3. The agent never calls `tb_bus_join`: a second join would replace the token and invalidate the harness session. With `--bus-as` the connection is already bound, and `tb_bus_join` on it fails with `already in channel`.
 

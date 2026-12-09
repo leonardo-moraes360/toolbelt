@@ -30,7 +30,7 @@ tb bus run --channel feature-x --as marin --dry-run
 | Flag | Função |
 |---|---|
 | `--channel`, `--as` | agente já registrado com `tb bus join` (usa a sessão CLI dele) |
-| `--invite`, `--role` | opcional: faz o `join` antes de começar, se ainda não houver sessão |
+| `--invite`, `--role` | opcional: faz o `join` antes de começar, se ainda não houver sessão (valida o arquivo de wake antes para que um arquivo ausente ou inválido não gaste o convite, e grava o adapter do arquivo no Agent Card) |
 | `--config` | arquivo de wake (padrão `<privado>/wake/<canal>/<nome>.yaml`) |
 | `--once` | processa o que está pendente, faz no máximo um despertar e sai |
 | `--check` | valida config, sessão, binário e sandbox e sai sem acordar ninguém |
@@ -105,7 +105,7 @@ sandbox:
 
 No sandbox o filho sempre lê os diretórios de sistema (inclusive o alvo do symlink de `/etc/resolv.conf`, para DNS), escreve no workdir e lê o diretório do próprio executável (resolvido no `PATH` e seguindo symlink). No adapter `harness` ele também lê o diretório do `tb` usado pelo `mcp.json` e **só** `<privado>/sessions/<canal>/<nome>/` (o próprio token e o `mcp.json`): tokens de outros agentes, arquivos de wake e estado do harness ficam fora do alcance. O que mais ele precisar (ex.: `~/.claude`, o runtime do Node) entra em `sandbox.read`/`sandbox.write`.
 
-O Agent Card continua com `wake` como string; a única mudança é aceitar o valor novo `exec`. Caminhos, sessão e chaves ficam no arquivo de wake, não no card, porque o card é visível para todo o canal.
+O Agent Card continua com `wake` como string; a única mudança é aceitar o valor novo `exec`. Caminhos, sessão e chaves ficam no arquivo de wake, não no card, porque o card é visível para todo o canal. Quando `tb bus join` roda sem `--wake` (e sem `wake` em `--card`) e `<privado>/wake/<canal>/<nome>.yaml` já existe, o `join` o valida (`0600`, schema válido) e preenche o `wake` do card com o `adapter` dele (falhando fechado antes de gastar o convite se o arquivo for inválido; `tb_bus_join` via MCP nunca lê arquivos de wake).
 
 ### Adapter `exec`
 

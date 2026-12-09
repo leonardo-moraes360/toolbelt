@@ -48,7 +48,7 @@ func runBusRun(cmd *cobra.Command, _ []string) error {
 	}
 	root := ticket.FindRoot(cwd)
 	if invite != "" {
-		if err := busRunJoin(root, channel, as, invite, roleFlag); err != nil {
+		if err := busRunJoin(root, channel, as, invite, roleFlag, cfgPath); err != nil {
 			return err
 		}
 	}
@@ -83,8 +83,10 @@ func runBusRun(cmd *cobra.Command, _ []string) error {
 	return h.Run(ctx, once)
 }
 
-// Joins before running only when there is no session yet.
-func busRunJoin(root, channel, name, invite, roleFlag string) error {
+// Joins before running only when there is no session yet. Loads the wake file
+// first so an invalid or missing file fails before spending the invite, and
+// the Agent Card records the wake file's adapter.
+func busRunJoin(root, channel, name, invite, roleFlag, cfgPath string) error {
 	s, err := bus.Open(root)
 	if err != nil {
 		return err
@@ -99,7 +101,17 @@ func busRunJoin(root, channel, name, invite, roleFlag string) error {
 			return err
 		}
 	}
-	card := bus.AgentCard{Name: name}
+	wakePath := cfgPath
+	if wakePath == "" {
+		if wakePath, err = busrun.ConfigPath(root, channel, name); err != nil {
+			return err
+		}
+	}
+	cfg, err := busrun.LoadConfig(wakePath)
+	if err != nil {
+		return err
+	}
+	card := bus.AgentCard{Name: name, Wake: bus.Wake(cfg.Adapter)}
 	sess, err := s.Join(channel, invite, &card, role)
 	if err != nil {
 		return err
