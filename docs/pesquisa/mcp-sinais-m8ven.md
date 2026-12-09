@@ -83,7 +83,7 @@ The justifications follow M8ven's format: the handler's real effect, not the too
 
 | Tool | readOnly | destructive | idempotent | openWorld | Justification |
 |---|---|---|---|---|---|
-| `tb_version`, `tb_echo`, `tb_env` | true | false | true | false | They only read the process. |
+| `tb_version` | true | false | true | false | Reads process/build info only. (`tb_echo` and `tb_env`, audited on 2026-11-18, were removed before 1.0 per [release-1.0.md](../specs/release-1.0.md) S2/O2.) |
 | `tb_ticket_list`, `tb_ticket_show`, `tb_mem_list`, `tb_mem_show`, `tb_mem_search`, `tb_mem_check`, `tb_router_status`, `tb_watchdog_alerts` | true | false | true | false | They read `.toolbelt/` without writing. |
 | `tb_graph_search`, `callers`, `deps`, `impact`, `explain`, `path` | true | false | true | false | They read the index and never rebuild it over MCP. A stale index returns `stale: true` (finding 3). |
 | `tb_graph_index` | false | true | true | false | Overwrites the index. |
@@ -98,4 +98,4 @@ The justifications follow M8ven's format: the handler's real effect, not the too
 | `tb_verify_run`, `tb_stack` | false | true | false | true | They run user/verification commands under Landlock with a filtered env (trusted `env.pass` only) and open network. |
 | `tb_run` | false | true | false | true | `sh -c` under Landlock: it can delete or overwrite anything in the repository, and the network is open. |
 
-The handlers for `tb_mem_init`, `tb_review` and `tb_stack` were read to confirm these values. `TestAllToolsAnnotated` fails if a new tool is registered without an entry.
+The handlers for `tb_mem_init`, `tb_review` and `tb_stack` were read to confirm these values. The table above reflects the tools from the 2026-11-18 audit (with `tb_echo` and `tb_env` later removed); newer tool groups (`tb_bus_heartbeat`/`tb_bus_status`, `tb_egm_*`, `tb_vault_*`, `tb_red_*`/`tb_blue_*`/`tb_sec_pair`) follow the same rules in [annotations.go](../../internal/registry/annotations.go), and `TestAllToolsAnnotated` fails if any registered tool lacks an entry.

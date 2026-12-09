@@ -6,7 +6,7 @@
 
 accepted
 
-[ADR-018](018-cgo-componentes-nativos.md) (proposed) enables cgo for native components; tree-sitter stays deferred, but cgo no longer rules it out.
+[ADR-018](018-cgo-componentes-nativos.md) (accepted) enables cgo for native components; tree-sitter stays deferred, but cgo no longer rules it out.
 
 ## Context
 

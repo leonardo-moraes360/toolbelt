@@ -68,6 +68,7 @@ Esta é uma compilação de fontes primárias que podem influenciar o desenho do
 | [A-MEM: Agentic Memory for LLM Agents](https://arxiv.org/abs/2502.12110) | Xu et al. | 2025 | paper | Notas estilo Zettelkasten com links que evoluem; casa com o vault Obsidian. | mem/ctx · grafo | alta |
 | [Zep: A Temporal Knowledge Graph Architecture for Agent Memory](https://arxiv.org/abs/2501.13956) | Rasmussen et al. | 2025 | paper | Arestas com validade temporal: invalida fatos em vez de sobrescrever (código: getzep/graphiti). | mem/ctx · grafo | alta |
 | [Mem0](https://arxiv.org/abs/2504.19413) | Chhikara et al. | 2025 | paper | Pipeline de extração e atualização de memória (adicionar, atualizar, apagar). | mem/ctx | média |
+| [Cognee](https://github.com/topoteretes/cognee) | Topoteretes | 2026 | repo | Memória de agentes open source (Apache-2.0): memória de sessão vs permanente, grafo + vetores, re-ranking ponderado por feedback e presort em dry run. Open-core (o extrator de produção é licenciado) e telemetria opt-out, então fonte de ideias, não dependência. | mem/ctx · grafo | média |
 | [Agent Workflow Memory](https://arxiv.org/abs/2409.07429) | Wang et al. | 2024 | paper | Induz workflows reutilizáveis a partir de trajetórias bem-sucedidas. | mem/ctx | média |
 | [Equipping agents with Agent Skills](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills) | Anthropic | 2025 | blog | Divulgação progressiva: só nome e descrição no contexto, corpo carregado sob demanda. | mem/ctx · protocolo | alta |
 | [Dynamic context discovery](https://cursor.com/blog/dynamic-context-discovery) | Cursor | 2026 | blog | Arquivos como interface de contexto; −46,9% de tokens nas execuções que usam MCP. | mem/ctx | alta |
@@ -193,6 +194,8 @@ Esta é uma compilação de fontes primárias que podem influenciar o desenho do
 | [AI Agents That Matter](https://arxiv.org/abs/2407.01502) | Kapoor et al. (Princeton) | 2024 | paper | Avaliar custo junto com acurácia (fronteira de Pareto) e evitar overfitting a benchmark. | benchmark | alta |
 | [Aider polyglot benchmark](https://aider.chat/2024/12/21/polyglot.html) | Aider | 2024 | benchmark | 225 exercícios em 6 linguagens com custo por execução publicado. | benchmark | média |
 | [Evaluating LLMs Trained on Code (pass@k)](https://arxiv.org/abs/2107.03374) | Chen et al. (OpenAI) | 2021 | paper | Estimador sem viés de pass@k; use-o, não a média ingênua. | benchmark | média |
+| [LoCoMo](https://arxiv.org/abs/2402.17753) | Maharana et al. | 2024 | benchmark | Memória conversacional de prazo muito longo (QA, resumos de eventos); usado por camadas de memória como o Cognee para reportar recall. | benchmark · mem/ctx | média |
+| [LongMemEval](https://arxiv.org/abs/2410.10813) | Wu et al. | 2024 | benchmark | Memória interativa de longo prazo: extração, raciocínio multissessão, raciocínio temporal, atualização de conhecimento e abstenção. | benchmark · mem/ctx | média |
 
 ---
 

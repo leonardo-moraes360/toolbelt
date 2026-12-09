@@ -83,7 +83,7 @@ As justificativas seguem o formato do M8ven: o efeito real do handler, não o no
 
 | Ferramenta | readOnly | destructive | idempotent | openWorld | Justificativa |
 |---|---|---|---|---|---|
-| `tb_version`, `tb_echo`, `tb_env` | true | false | true | false | Só leem o processo. |
+| `tb_version` | true | false | true | false | Só lê informações do processo/build. (`tb_echo` e `tb_env`, auditadas em 2026-11-18, foram removidas antes da 1.0 conforme [release-1.0.md](../specs/release-1.0.md) S2/O2.) |
 | `tb_ticket_list`, `tb_ticket_show`, `tb_mem_list`, `tb_mem_show`, `tb_mem_search`, `tb_mem_check`, `tb_router_status`, `tb_watchdog_alerts` | true | false | true | false | Leem `.toolbelt/` sem escrever. |
 | `tb_graph_search`, `callers`, `deps`, `impact`, `explain`, `path` | true | false | true | false | Leem o índice e nunca o reconstroem via MCP. Índice obsoleto devolve `stale: true` (achado 3). |
 | `tb_graph_index` | false | true | true | false | Sobrescreve o índice. |
@@ -98,4 +98,4 @@ As justificativas seguem o formato do M8ven: o efeito real do handler, não o no
 | `tb_verify_run`, `tb_stack` | false | true | false | true | Executam comandos do usuário/verificação sob Landlock com env filtrado (`env.pass` só da config confiável) e rede aberta. |
 | `tb_run` | false | true | false | true | `sh -c` sob Landlock: pode apagar ou sobrescrever qualquer coisa no repositório, e a rede fica aberta. |
 
-Os handlers de `tb_mem_init`, `tb_review` e `tb_stack` foram lidos para confirmar estes valores. O `TestAllToolsAnnotated` falha se alguma ferramenta nova for registrada sem entrada.
+Os handlers de `tb_mem_init`, `tb_review` e `tb_stack` foram lidos para confirmar estes valores. A tabela acima reflete as ferramentas da auditoria de 2026-11-18 (com `tb_echo` e `tb_env` removidas depois); grupos mais recentes (`tb_bus_heartbeat`/`tb_bus_status`, `tb_egm_*`, `tb_vault_*`, `tb_red_*`/`tb_blue_*`/`tb_sec_pair`) seguem as mesmas regras em [annotations.go](../../../internal/registry/annotations.go), e o `TestAllToolsAnnotated` falha se qualquer ferramenta registrada ficar sem entrada.
