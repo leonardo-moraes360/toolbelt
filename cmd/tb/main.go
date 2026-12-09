@@ -57,7 +57,7 @@ Example:
 
 		config.SetFile(cfgFile)
 
-		if cmd.Name() != "init" && cmd.Name() != "version" && cmd.Name() != "help" && !isEgmCommand(cmd) {
+		if cmd.Name() != "init" && cmd.Name() != "doctor" && cmd.Name() != "version" && cmd.Name() != "help" && !isEgmCommand(cmd) {
 			_, err := config.Load()
 			if err != nil {
 				log.Debug("config not loaded", "error", err)
@@ -81,6 +81,7 @@ func init() {
 
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(initCmd)
+	rootCmd.AddCommand(doctorCmd)
 	rootCmd.AddCommand(benchCmd)
 
 	rootCmd.AddCommand(sandboxCmd)
@@ -157,15 +158,25 @@ Named checks (verify.checks) are suggested, never added silently: govulncheck
 for Go (when on PATH) and clippy for Rust (when cargo clippy -V works). Use
 --write-checks to write them into a new config.yaml.
 
+Use --register-mcp to create or update .mcp.json at the repository root with
+the toolbelt stdio MCP server (preserving existing keys and other servers,
+without enabling TB_GRAPH=on by default).
+
 Example:
   tb init                 Creates a basic configuration
   tb init --write-agents  Also seeds AGENTS.md if missing
   tb init --write-checks  Also writes the suggested verify.checks
+  tb init --register-mcp  Also registers toolbelt in .mcp.json
   tb init --global        Creates global configuration in ~/.config/toolbelt`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		global, _ := cmd.Flags().GetBool("global")
 		writeAgents, _ := cmd.Flags().GetBool("write-agents")
 		writeChecks, _ := cmd.Flags().GetBool("write-checks")
+		registerMCP, _ := cmd.Flags().GetBool("register-mcp")
+
+		if global && registerMCP {
+			return fmt.Errorf("--register-mcp cannot be used with --global (writes %s at the repository root)", config.MCPConfigFile)
+		}
 
 		var dir string
 		var repoRoot string
@@ -193,6 +204,7 @@ Example:
 		var docs *config.AgentDocsResult
 		var excludePath string
 		var vaultInit initVault
+		var mcpRes *config.MCPRegisterResult
 		if !global && repoRoot != "" {
 			vaultInit, err = ensureInitVault(repoRoot, dir)
 			if err != nil {
@@ -207,6 +219,12 @@ Example:
 			if err != nil {
 				return fmt.Errorf("processing AGENTS.md/CLAUDE.md: %w", err)
 			}
+			if registerMCP {
+				mcpRes, err = config.RegisterMCP(repoRoot)
+				if err != nil {
+					return fmt.Errorf("registering MCP in %s: %w", config.MCPConfigFile, err)
+				}
+			}
 		}
 
 		if jsonOutput {
@@ -216,6 +234,9 @@ Example:
 			}
 			if vaultInit.gitignored {
 				payload["vault_gitignored"] = vaultInit.path
+			}
+			if mcpRes != nil {
+				payload["mcp"] = mcpRes
 			}
 			return emitJSONIndent(envelope.Init, payload)
 		}
@@ -237,6 +258,9 @@ Example:
 		if vaultInit.gitignored {
 			log.Warn("vault_gitignored: an ignore rule (.gitignore, info/exclude or a global excludes file) ignores the vault, so notes are not versioned; remove it to share them",
 				"vault", vaultInit.path)
+		}
+		if mcpRes != nil {
+			log.Info("MCP server config processed", "path", mcpRes.Path, "server", mcpRes.Server, "status", mcpRes.Status)
 		}
 
 		if docs != nil {
@@ -298,6 +322,7 @@ func init() {
 	initCmd.Flags().Bool("global", false, "initializes global configuration")
 	initCmd.Flags().Bool("write-agents", false, "seeds a minimal AGENTS.md if missing (never overwrites)")
 	initCmd.Flags().Bool("write-checks", false, "writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml")
+	initCmd.Flags().Bool("register-mcp", false, "creates or updates .mcp.json at the repository root to register toolbelt MCP")
 }
 
 // addInitVerifyJSON copies the verify commands init wrote; empty ones are omitted

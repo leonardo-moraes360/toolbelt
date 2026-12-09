@@ -79,6 +79,7 @@ func TestEveryStableJSONCommandCarriesV(t *testing.T) {
 	}{
 		{envelope.Version, nil, []string{"version"}},
 		{envelope.Init, nil, []string{"init"}},
+		{envelope.Doctor, nil, []string{"doctor"}},
 		{envelope.Mem, nil, []string{"mem", "init"}},
 		{envelope.Mem, nil, []string{"mem", "list"}},
 		{envelope.Mem, nil, []string{"mem", "check"}},

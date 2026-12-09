@@ -429,3 +429,22 @@ func TestUnknownKeysDedupAcrossPathSpellings(t *testing.T) {
 		t.Errorf("warned %d times, want 1:\n%s", n, buf.String())
 	}
 }
+
+func TestVerifyRequireEnvIsKnownKey(t *testing.T) {
+	data := []byte("verify:\n  test_cmd: go test ./...\n  require_env:\n    - PAPRIKA_CHROMIUM\n    - CUSTOM_TOOL\n")
+	if got := UnknownKeys(data); len(got) != 0 {
+		t.Fatalf("UnknownKeys reported verify.require_env: %v", got)
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Verify.RequireEnv) != 2 || cfg.Verify.RequireEnv[0] != "PAPRIKA_CHROMIUM" || cfg.Verify.RequireEnv[1] != "CUSTOM_TOOL" {
+		t.Fatalf("RequireEnv = %v, want [PAPRIKA_CHROMIUM CUSTOM_TOOL]", cfg.Verify.RequireEnv)
+	}
+}

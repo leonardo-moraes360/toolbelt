@@ -49,6 +49,7 @@ type Config struct {
 	DryRun         bool
 	EnvAllow       []string
 	EnvPass        []string
+	RequireEnv     []string
 	// TypecheckCmd and Checks are gate steps after build (R2, R3).
 	TypecheckCmd string
 	Checks       []config.VerifyCheck
@@ -97,6 +98,9 @@ type Result struct {
 	// FilteredEnv lists the variable names (never values) the env allowlist
 	// removed from the child commands; set only when the verdict is not PASS.
 	FilteredEnv []string `json:"filtered_env,omitempty"`
+	// MissingEnv lists required environment variable names (never values) from
+	// verify.require_env that were unset or blocked before build/test ran.
+	MissingEnv []string `json:"missing_env,omitempty"`
 	// ConfigSource is "none" when R0 found no repository config at the base
 	// ref; omitted in the normal case.
 	ConfigSource string   `json:"config_source,omitempty"`
@@ -180,6 +184,16 @@ func runTests(ctx context.Context, st *RunState) (*Result, error) {
 
 	if cfg.DryRun {
 		return dryRunResult(res, &execCfg), nil
+	}
+	if len(execCfg.RequireEnv) > 0 {
+		envRep := CheckRequireEnv(execCfg.RequireEnv, os.Environ(), execenv.Options{Allow: cfg.EnvAllow, Pass: cfg.EnvPass})
+		if !envRep.OK() {
+			res.Verdict = VerdictFail
+			res.MissingEnv = envRep.Unsatisfied()
+			setFailure(res, "verify.require_env", envRep.FormatError())
+			res.FilteredEnv = execenv.Dropped(os.Environ(), execenv.Options{Allow: cfg.EnvAllow, Pass: cfg.EnvPass})
+			return res, nil
+		}
 	}
 	out, runErr := runVerifyLoops(ctx, &execCfg, res)
 	if out != nil && out.Verdict != VerdictPass {

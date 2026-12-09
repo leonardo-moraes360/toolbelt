@@ -59,15 +59,13 @@ func LoadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, exp
 	}
 	rc.Verify = user.Verify
 	rc.Verify.Checks = append([]config.VerifyCheck(nil), user.Verify.Checks...)
+	rc.Verify.RequireEnv = append([]string(nil), user.Verify.RequireEnv...)
 	rc.Env = config.EnvConfig{
 		Allow: append([]string(nil), user.Env.Allow...),
 		Pass:  append([]string(nil), user.Env.Pass...),
 	}
 	if explicit {
-		if err := ValidateChecks(rc.Verify.Checks); err != nil {
-			return rc, err
-		}
-		return rc, ValidateCoveragePattern(rc.Verify.CoveragePattern)
+		return rc, validateVerifyConfig(&rc.Verify)
 	}
 	if err := gitref.Validate(baseSHA); err != nil {
 		return rc, err
@@ -93,10 +91,7 @@ func LoadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, exp
 	default:
 		rc.Source = ConfigSourceNone
 	}
-	if err := ValidateChecks(rc.Verify.Checks); err != nil {
-		return rc, err
-	}
-	if err := ValidateCoveragePattern(rc.Verify.CoveragePattern); err != nil {
+	if err := validateVerifyConfig(&rc.Verify); err != nil {
 		return rc, err
 	}
 	if !symlink {
@@ -214,6 +209,17 @@ func repoToplevel(repoDir string) string {
 		return top
 	}
 	return repoDir
+}
+
+// validateVerifyConfig checks every validated verify.* field together.
+func validateVerifyConfig(vc *config.VerifyConfig) error {
+	if err := ValidateChecks(vc.Checks); err != nil {
+		return err
+	}
+	if err := ValidateRequireEnv(vc.RequireEnv); err != nil {
+		return err
+	}
+	return ValidateCoveragePattern(vc.CoveragePattern)
 }
 
 // ValidateChecks enforces R3's naming rules: [a-z0-9-]{1,32}, unique, and a

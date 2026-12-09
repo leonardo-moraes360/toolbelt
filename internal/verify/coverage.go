@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/leonardo-moraes360/toolbelt/internal/execenv"
 	"github.com/leonardo-moraes360/toolbelt/internal/git"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 )
@@ -132,6 +133,13 @@ func (coverageRuler) Run(ctx context.Context, st *RunState) (*RulerResult, error
 	case !goDefault && cfg.CoveragePattern == "":
 		rep.Reason = reasonNoCoveragePatrn
 		return coverageResult(rep, 1), nil
+	}
+	if len(cfg.RequireEnv) > 0 {
+		envRep := CheckRequireEnv(cfg.RequireEnv, os.Environ(), execenv.Options{Allow: cfg.EnvAllow, Pass: cfg.EnvPass})
+		if !envRep.OK() {
+			rep.Reason = envRep.FormatError()
+			return coverageResult(rep, 1), nil
+		}
 	}
 	return measureCoverage(ctx, st, rep, goDefault)
 }

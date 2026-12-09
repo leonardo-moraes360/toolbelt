@@ -74,6 +74,7 @@ you still write the `rd.md` yourself.
 ```
 tb  (every top-level command; tier = stability under the 1.0 freeze)
 ├── init         Initializes local toolbelt configuration                                      [stable]
+├── doctor       Checks local repository health and prerequisites                              [stable]
 ├── version      Shows the toolbelt version (also: tb --version)                               [stable]
 ├── mem          Invariants (add|list|show|edit|retire|search|check|init)                      [stable]
 ├── verify       Adversarial verification (run; rulers tests|coverage|visual)                  [stable]
@@ -1128,7 +1129,10 @@ verify:
   checks:
     - name: audit              # [a-z0-9-]{1,32}, unique
       cmd: "pnpm audit --prod"
+  require_env: [PAPRIKA_CHROMIUM]   # env vars that must be set & allowed before build/test
 ```
+
+**Pre-flight `verify.require_env`:** lists environment variable names (`[A-Za-z_][A-Za-z0-9_]*`) that must be set (non-empty) and allowed to reach child commands (via built-in allowlist, `env.allow`/`--env`, or `env.pass`/`--pass-env` for secret-looking names) before build/lint/test commands run. Missing or blocked variables abort immediately with `verdict: FAIL`, `iterations: 0`, and `missing_env` in JSON, naming only the variable names (never values). Like other `verify:` keys, `verify.require_env` is loaded from the base ref (R0).
 
 **Steps of the `tests` ruler.** Each iteration runs, in order: build → typecheck →
 lint → named checks → visible tests → hidden tests. Build, typecheck, lint and each
@@ -2072,12 +2076,20 @@ Flags:
   --global         Initializes global configuration (~/.config/toolbelt)
   --write-agents   Seeds a minimal AGENTS.md if missing (never overwrites)
   --write-checks   Writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml
+  --register-mcp   Creates or updates .mcp.json at the repository root to register toolbelt MCP
   --json           JSON output (global flag)
 ```
 
 With `--json`, emits a payload with `path`, detected `test_cmd` / `build_cmd` / `lint_cmd`
-(when present), optional `warning`, `agents` (`seeded`, `sources`, …) and, when checks
-were suggested but not written, `suggested_checks`.
+(when present), optional `warning`, `agents` (`seeded`, `sources`, …), optional `mcp`
+(`path`, `server`, `status`: `created` | `updated` | `kept` when `--register-mcp` is passed)
+and, when checks were suggested but not written, `suggested_checks`.
+
+`--register-mcp` safely creates or updates `.mcp.json` at the repository root to add
+`mcpServers.toolbelt` (`{"command": "tb", "args": ["mcp"]}` — without forcing `TB_GRAPH=on`,
+since the graph is opt-in per ADR-011). Existing top-level keys, other `mcpServers` entries,
+and any existing `toolbelt` entry are preserved unchanged, so repeated runs are idempotent.
+Cannot be combined with `--global`.
 
 Toolchain detection details and `verify.*` population are in the `tb verify` section.
 
@@ -2108,6 +2120,33 @@ sense for the team, `config.yaml` / `guard.yaml` / `thresholds.yaml`) should
 remain **versionable**. They are shared policy (ADR-010), not cache.
 Init does **not** put all of `.toolbelt/` in exclude precisely to separate
 cache from config.
+
+---
+
+### `tb doctor` ✅ IMPLEMENTED
+
+Runs 100% local repository and environment health checks (zero network, never prints secret or env variable values):
+
+```bash
+tb doctor [flags]
+
+Flags:
+  -c, --config <path>  Configuration file override (global flag)
+  --env <KEY>          Allows an environment variable when checking verify.require_env (global, repeatable)
+  --pass-env <KEY>     Explicit secret opt-in when checking verify.require_env (global, repeatable)
+  --json               JSON output stamped with doctor/1.0 (global flag)
+```
+
+Checks performed:
+- **`git`**: git repository root, active branch, commit history and working-tree state (`fail` outside a git repository; `warn` when there are no commits yet).
+- **`config`**: `.toolbelt/config.yaml` (or `-c`) presence, YAML validity, verify setting validation, unknown keys, symlink check, and missing `bench.tasks_dir` / `bench.fixtures_dir` when `bench:` is configured.
+- **`verify_toolchain`**: verifies executables referenced by `verify.test_cmd`, `build_cmd`, `typecheck_cmd`, `lint_cmd`, `hidden_test_cmd` and `verify.checks` exist on `PATH` (or as executable repo-relative paths) without running them.
+- **`verify_env`**: checks `verify.require_env` presence and `execenv` allowlist/pass reachability (reporting only variable names, never values).
+- **`invariants`**: runs `.toolbelt/invariants.yaml` integrity verification (`tb mem check`).
+- **`sandbox`**: checks Linux Landlock availability (`fail`-closed warning when unavailable).
+- **`mcp`**: checks optional `.mcp.json` registration status for `tb mcp` (never reads or prints other servers' env/args).
+
+Exits **0** when all hard checks pass (including warnings only, `status: "ok"` or `"warn"`), and **1** when any hard check fails (`status: "fail"`).
 
 ---
 
@@ -2304,6 +2343,7 @@ Every JSON document `tb` prints on stdout with `--json`, and every MCP tool resu
 | `error/1.0` | the error body (see below); MCP tool errors |
 | `version/1.0` | `tb version`, `tb_version` |
 | `init/1.0` | `tb init` |
+| `doctor/1.0` | `tb doctor` |
 | `mem/1.0` | `tb mem *`, `tb_mem_*` (a list is `{"v", "invariants": [...]}`) |
 | `verify/1.0` | `tb verify run`, `tb_verify_run` |
 | `guard/1.0` | `tb guard check`, `tb_guard_check` |
@@ -2333,8 +2373,8 @@ The table is stable (1.x may add codes, never change a meaning).
 
 | Code | Meaning |
 |------|---------|
-| 0 | Success: `PASS`/`SKIPPED` in verify; guard without `SeverityError` or with `--warn-only`; a check that passed |
-| 1 | The check ran and failed (`FAIL`/`ESCALATE` in verify, `SeverityError` in guard, vault check, egm `FAIL`), or a runtime error after work started |
+| 0 | Success: `PASS`/`SKIPPED` in verify; `tb doctor` healthy or warnings only; guard without `SeverityError` or with `--warn-only`; a check that passed |
+| 1 | The check ran and failed (`FAIL`/`ESCALATE` in verify, hard check failure in `tb doctor`, `SeverityError` in guard, vault check, egm `FAIL`), or a runtime error after work started |
 | 2 | Usage error or refusal before any work: bad flag or argument, unknown subcommand, missing required flag, invalid `--ruler`/`--check` (`tb verify run`, `tb stack`), egm/vault refusal reasons |
 | 3 | `tb egm`: the verdict does not allow the operation (`receipt` is refused unless `PASS`/`PASS_PARTIAL`) |
 | 124 | `tb sandbox run`: the child hit `--timeout` (with `--json` too; the document has `timed_out: true`) |
@@ -2363,6 +2403,7 @@ error, so old files keep loading. Removed keys: `defaults.*`, `sandbox.allow_net
 # .toolbelt/config.yaml (exemplo)
 verify:
   test_cmd: "go test ./..."
+  require_env: []
 env:
   allow: [APP_ENV, CUSTOM_OK]
   pass: [GITHUB_TOKEN]
