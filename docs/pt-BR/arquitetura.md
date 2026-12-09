@@ -84,8 +84,8 @@ graph LR
 
 | Camada | Tecnologia | Responsabilidade |
 |--------|------------|------------------|
-| Filesystem | Landlock | Restringe leitura e escrita do filho (e de seus descendentes) ao worktree, a um `TMPDIR`/`HOME` privado e aos caminhos permitidos. **Falha fechada**: sem Landlock, `tb sandbox run`, `tb router run` e `tb_run` se recusam a rodar, a menos que `--allow-unsandboxed` / `sandbox.allow_unsandboxed` esteja ligado |
-| Rede | seccomp | Filtro, instalado pelo trampolim do Landlock (Linux amd64/arm64), que faz `socket(2)`, `socketpair(2)` e `io_uring` falharem com `EPERM`. É uma opção do sandbox (`DenyNetwork`), usada pelo filho de embedding do `tb graph index --vectors`; `tb sandbox run`, workers do router e `tb_run` não restringem a rede |
+| Filesystem | Landlock | Restringe leitura e escrita do filho (e de seus descendentes) ao worktree, a um `TMPDIR`/`HOME` privado e aos caminhos permitidos. **Falha fechada**: sem Landlock, `tb sandbox run`, `tb router run`, `tb_run`, `tb_verify_run` e `tb_stack` (etapa verify) se recusam a rodar, a menos que `--allow-unsandboxed` / `sandbox.allow_unsandboxed` esteja ligado |
+| Rede | seccomp | Filtro, instalado pelo trampolim do Landlock (Linux amd64/arm64), que faz `socket(2)`, `socketpair(2)` e `io_uring` falharem com `EPERM`. É uma opção do sandbox (`DenyNetwork`), usada pelo filho de embedding do `tb graph index --vectors`; `tb sandbox run`, workers do router, `tb_run`, `tb_verify_run` e `tb_stack` não restringem a rede |
 | Ambiente | allowlist | O filho recebe só variáveis da allowlist; nomes que parecem segredo (`*TOKEN*`, `SECRET`, `KEY`, `PASSWORD`) são bloqueados, a menos que `--pass-env` os nomeie |
 | Processos | grupo de processos, subreaper, `PDEATHSIG` | Timeout ou cancelamento mata o grupo inteiro; o router varre descendentes que escaparam dele |
 

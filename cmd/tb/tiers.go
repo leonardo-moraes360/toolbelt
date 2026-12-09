@@ -20,7 +20,7 @@ const (
 // commandTiers has one row per public top-level command. A new command with
 // no row fails TestEveryCommandHasATier.
 var commandTiers = map[string]string{
-	"init": tierStable, "version": tierStable, "mem": tierStable, "verify": tierStable,
+	"init": tierStable, "doctor": tierStable, "version": tierStable, "mem": tierStable, "verify": tierStable,
 	"guard": tierStable, "review": tierStable, "drift": tierStable, "stack": tierStable,
 	"sandbox": tierStable, "graph": tierStable, "ticket": tierStable, "workspace": tierStable,
 	"merge": tierStable, "mcp": tierStable,

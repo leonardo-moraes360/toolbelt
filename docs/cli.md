@@ -74,6 +74,7 @@ you still write the `rd.md` yourself.
 ```
 tb  (every top-level command; tier = stability under the 1.0 freeze)
 ├── init         Initializes local toolbelt configuration                                      [stable]
+├── doctor       Checks local repository health and prerequisites                              [stable]
 ├── version      Shows the toolbelt version (also: tb --version)                               [stable]
 ├── mem          Invariants (add|list|show|edit|retire|search|check|init)                      [stable]
 ├── verify       Adversarial verification (run; rulers tests|coverage|visual)                  [stable]
@@ -1140,7 +1141,10 @@ verify:
   checks:
     - name: audit              # [a-z0-9-]{1,32}, unique
       cmd: "pnpm audit --prod"
+  require_env: [PAPRIKA_CHROMIUM]   # env vars that must be set & allowed before build/test
 ```
+
+**Pre-flight `verify.require_env`:** lists environment variable names (`[A-Za-z_][A-Za-z0-9_]*`) that must be set (non-empty) and allowed to reach child commands (via built-in allowlist, `env.allow`/`--env`, or `env.pass`/`--pass-env` for secret-looking names) before build/lint/test commands run. Missing or blocked variables abort immediately with `verdict: FAIL`, `iterations: 0`, and `missing_env` in JSON, naming only the variable names (never values). Like other `verify:` keys, `verify.require_env` is loaded from the base ref (R0).
 
 **Steps of the `tests` ruler.** Each iteration runs, in order: build → typecheck →
 lint → named checks → visible tests → hidden tests. Build, typecheck, lint and each
@@ -1933,8 +1937,8 @@ tb bus discover
 | `channel create <channel> --owner N` | human | creates the channel (`--ttl`, no expiry by default; `--lease`, default `2m`, `30s`–`1h`) and the owner invite (role `supervisor`; `--invite-ttl`, default `10m`) |
 | `channel list` / `channel show <channel>` | human | lists channels / shows the channel's lease, the agents (role, alive, `last_seen`) and the open claims (owner, epoch, `state` held/expired/released/revoked, `outcome` null while held or merely expired, `expired` once released, `revoked`, `taken_over`; completed claims are not listed); no Agent Card `session`, token or payload |
 | `channel extend <channel> --ttl D` | human | resets the expiry to now + `D` (`0` = no expiry); reopens an expired channel keeping sessions and history |
-| `invite <channel> --role R` | human | single-use invite with a pinned role (`--ttl`, default `10m`); `--name` binds it to an agent and, if that agent is already in the channel, recovers its lost session (new token) |
-| `join <channel> --invite C` | agent | joins with an Agent Card (`--name`, `--vendor`, `--model`, `--tier`, `--wake`, `--session`, `--capability` or `--card card.json`); `--role` must match the invite's role; stores the session in the bus private directory, outside the repository (`$XDG_STATE_HOME/toolbelt/bus/`, `0600`) |
+| `invite <channel> --role R` | human | single-use invite with a pinned role (`--ttl`, default `10m`); `--name` binds it to an agent (printed in the CLI output as `name <name>`) and, if that agent is already in the channel, recovers its lost session (new token) |
+| `join <channel> --invite C` | agent | joins with an Agent Card (`--name`, `--vendor`, `--model`, `--tier`, `--wake`, `--session`, `--capability` or `--card card.json`); `--name` may be omitted for a bound invite (uses the bound name; a mismatch fails closed without spending the invite); without `--wake` (or `wake` in `--card`), uses the adapter from an existing wake file at `<private>/wake/<channel>/<name>.yaml` if present (defaulting to `manual` otherwise, and failing closed before spending the invite if the wake file is invalid or looser than `0600`); `--role` must match the invite's role; stores the session in the bus private directory, outside the repository (`$XDG_STATE_HOME/toolbelt/bus/`, `0600`) |
 | `send` | agent | `--to agent:\|role:\|topic:`, `--type`, `--thread`, `--causation`, `--idempotency-key`, `--ttl`, `--payload` (JSON or `@file`); `--parent T` (only on `task.assign`) links the sub-task to thread `T`, which the sender must hold with a live claim (the router may link any known parent): the broker refuses with `parent_unknown`, `parent_not_owned`, `parent_immutable`, `depth_exceeded` (max depth 3) or `fanout_exceeded` (max 8 open children), see [bus-protocolo.md](bus-protocolo.md#delegation-trees) |
 | `recv` | agent | reads and advances the cursor; `--wait` (max 25s), `--limit`, `--peek`, `--since` |
 | `claim <thread>` | agent | single owner of the thread; prints the `epoch`; takes over a released claim or one whose owner lost its lease |
@@ -2099,12 +2103,20 @@ Flags:
   --global         Initializes global configuration (~/.config/toolbelt)
   --write-agents   Seeds a minimal AGENTS.md if missing (never overwrites)
   --write-checks   Writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml
+  --register-mcp   Creates or updates .mcp.json at the repository root to register toolbelt MCP
   --json           JSON output (global flag)
 ```
 
 With `--json`, emits a payload with `path`, detected `test_cmd` / `build_cmd` / `lint_cmd`
-(when present), optional `warning`, `agents` (`seeded`, `sources`, …) and, when checks
-were suggested but not written, `suggested_checks`.
+(when present), optional `warning`, `agents` (`seeded`, `sources`, …), optional `mcp`
+(`path`, `server`, `status`: `created` | `updated` | `kept` when `--register-mcp` is passed)
+and, when checks were suggested but not written, `suggested_checks`.
+
+`--register-mcp` safely creates or updates `.mcp.json` at the repository root to add
+`mcpServers.toolbelt` (`{"command": "tb", "args": ["mcp"]}` — without forcing `TB_GRAPH=on`,
+since the graph is opt-in per ADR-011). Existing top-level keys, other `mcpServers` entries,
+and any existing `toolbelt` entry are preserved unchanged, so repeated runs are idempotent.
+Cannot be combined with `--global`.
 
 Toolchain detection details and `verify.*` population are in the `tb verify` section.
 
@@ -2135,6 +2147,33 @@ sense for the team, `config.yaml` / `guard.yaml` / `thresholds.yaml`) should
 remain **versionable**. They are shared policy (ADR-010), not cache.
 Init does **not** put all of `.toolbelt/` in exclude precisely to separate
 cache from config.
+
+---
+
+### `tb doctor` ✅ IMPLEMENTED
+
+Runs 100% local repository and environment health checks (zero network, never prints secret or env variable values):
+
+```bash
+tb doctor [flags]
+
+Flags:
+  -c, --config <path>  Configuration file override (global flag)
+  --env <KEY>          Allows an environment variable when checking verify.require_env (global, repeatable)
+  --pass-env <KEY>     Explicit secret opt-in when checking verify.require_env (global, repeatable)
+  --json               JSON output stamped with doctor/1.0 (global flag)
+```
+
+Checks performed:
+- **`git`**: git repository root, active branch, commit history and working-tree state (`fail` outside a git repository; `warn` when there are no commits yet).
+- **`config`**: `.toolbelt/config.yaml` (or `-c`) presence, YAML validity, verify setting validation, unknown keys, symlink check, and missing `bench.tasks_dir` / `bench.fixtures_dir` when `bench:` is configured.
+- **`verify_toolchain`**: verifies executables referenced by `verify.test_cmd`, `build_cmd`, `typecheck_cmd`, `lint_cmd`, `hidden_test_cmd` and `verify.checks` exist on `PATH` (or as executable repo-relative paths) without running them.
+- **`verify_env`**: checks `verify.require_env` presence and `execenv` allowlist/pass reachability (reporting only variable names, never values).
+- **`invariants`**: runs `.toolbelt/invariants.yaml` integrity verification (`tb mem check`).
+- **`sandbox`**: checks Linux Landlock availability (`fail`-closed warning when unavailable).
+- **`mcp`**: checks optional `.mcp.json` registration status for `tb mcp` (never reads or prints other servers' env/args).
+
+Exits **0** when all hard checks pass (including warnings only, `status: "ok"` or `"warn"`), and **1** when any hard check fails (`status: "fail"`).
 
 ---
 
@@ -2285,28 +2324,34 @@ do not pass the full environment to `sh -c`. They only pass keys from the built-
 | MCP arg `pass_env` | Only keys already in `env.pass` of the **global** config (`~/.config/toolbelt/config.yaml` or `-c`); any other key is refused (the model cannot opt secrets in, and the repository's own config does not count because the agent can write it) |
 
 Secrets: any name containing `TOKEN`, `SECRET`, `KEY`, or `PASSWORD`
-(case-insensitive) is blocked without opt-in. For MCP `tb_run`, `env.pass` is read
-only from the global config.
+(case-insensitive) is blocked without opt-in. For MCP `tb_run`, `tb_verify_run`
+and `tb_stack`, `env.pass` is read only from the global config (or `-c`):
+repository `.toolbelt/config.yaml` `env.pass` (including at the base ref) is
+ignored over MCP.
 
 ### MCP `tb_run` sandbox
 
-MCP `tb_run` runs `sh -c` under Landlock, like `tb router` and `tb bus run`.
+MCP `tb_run`, `tb_verify_run` and `tb_stack` (when running the `verify` op)
+run `sh -c` child commands under Landlock, like `tb router` and `tb bus run`.
 The child can:
 
-- **write** to the repository root (the directory holding `.toolbelt`, or the
-  server's working directory), to its own `TMPDIR` (created per call and removed
-  afterwards) and to the toolchain caches that exist: `GOCACHE`, `GOMODCACHE`,
+- **write** to the repository/worktree root (for `tb_run`, the directory holding
+  `.toolbelt` or the server's working directory; for `tb_verify_run`/`tb_stack`,
+  the verified git worktree root), to its own `TMPDIR` (created per command and
+  removed afterwards; plus the private coverprofile temp dir during Go coverage)
+  and to the toolchain caches that exist: `GOCACHE`, `GOMODCACHE`,
   `$GOPATH/pkg/sumdb`, the npm, pip and uv caches, `$CARGO_HOME/registry`;
 - **read** the system dirs (`/usr`, `/etc`, `/lib`...), every `PATH` entry
-  except `/`, `$HOME` and its ancestors, `GOROOT`, and the dir holding the `GOENV`
-  file;
+  except `/`, `$HOME` and its ancestors, `GOROOT`, the dir holding the `GOENV`
+  file, and (for detached/linked git worktrees in `tb_verify_run`/`tb_stack`)
+  the worktree's `.git` common metadata directory;
 - reach nothing else: `$HOME` (`~/.ssh`, `~/.gitconfig`, shell history), the
   shared `/tmp` and other repositories stay closed. Git works, but warns that it
   cannot read `~/.gitconfig`.
 
-`cwd` must be the repository root or below it. Extra paths and the opt-out
-come only from the global config, because the repository (and its
-`.toolbelt/config.yaml`) is writable from inside the sandbox:
+For `tb_run`, `cwd` must be the repository root or below it. Extra paths and the
+opt-out come only from the global config (or `-c`), because the repository (and
+its `.toolbelt/config.yaml`) is writable from inside the sandbox:
 
 ```yaml
 # ~/.config/toolbelt/config.yaml
@@ -2316,9 +2361,11 @@ sandbox:
   allow_unsandboxed: false    # true: run without isolation when Landlock is unavailable
 ```
 
-Without Landlock (macOS, Windows, kernels without the LSM) `tb_run` fails
-closed unless `sandbox.allow_unsandboxed: true`. The result carries
-`sandboxed: true|false`. The network is not restricted.
+Without Landlock (macOS, Windows, kernels without the LSM) `tb_run`,
+`tb_verify_run` and `tb_stack` (with `verify`) fail closed unless
+`sandbox.allow_unsandboxed: true` in the trusted global config (`dry_run: true`
+and non-verify `tb_stack` ops execute no shell commands). `tb_run`'s result
+carries `sandboxed: true|false`. The network is not restricted.
 
 ---
 
@@ -2331,6 +2378,7 @@ Every JSON document `tb` prints on stdout with `--json`, and every MCP tool resu
 | `error/1.0` | the error body (see below); MCP tool errors |
 | `version/1.0` | `tb version`, `tb_version` |
 | `init/1.0` | `tb init` |
+| `doctor/1.0` | `tb doctor` |
 | `mem/1.0` | `tb mem *`, `tb_mem_*` (a list is `{"v", "invariants": [...]}`) |
 | `verify/1.0` | `tb verify run`, `tb_verify_run` |
 | `guard/1.0` | `tb guard check`, `tb_guard_check` |
@@ -2360,8 +2408,8 @@ The table is stable (1.x may add codes, never change a meaning).
 
 | Code | Meaning |
 |------|---------|
-| 0 | Success: `PASS`/`SKIPPED` in verify; guard without `SeverityError` or with `--warn-only`; a check that passed |
-| 1 | The check ran and failed (`FAIL`/`ESCALATE` in verify, `SeverityError` in guard, vault check, egm `FAIL`), or a runtime error after work started |
+| 0 | Success: `PASS`/`SKIPPED` in verify; `tb doctor` healthy or warnings only; guard without `SeverityError` or with `--warn-only`; a check that passed |
+| 1 | The check ran and failed (`FAIL`/`ESCALATE` in verify, hard check failure in `tb doctor`, `SeverityError` in guard, vault check, egm `FAIL`), or a runtime error after work started |
 | 2 | Usage error or refusal before any work: bad flag or argument, unknown subcommand, missing required flag, invalid `--ruler`/`--check` (`tb verify run`, `tb stack`), egm/vault refusal reasons |
 | 3 | `tb egm`: the verdict does not allow the operation (`receipt` is refused unless `PASS`/`PASS_PARTIAL`) |
 | 124 | `tb sandbox run`: the child hit `--timeout` (with `--json` too; the document has `timed_out: true`) |
@@ -2390,6 +2438,7 @@ error, so old files keep loading. Removed keys: `defaults.*`, `sandbox.allow_net
 # .toolbelt/config.yaml (exemplo)
 verify:
   test_cmd: "go test ./..."
+  require_env: []
 env:
   allow: [APP_ENV, CUSTOM_OK]
   pass: [GITHUB_TOKEN]

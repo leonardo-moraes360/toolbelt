@@ -173,6 +173,7 @@ func TestMemAllBoolAndLegacyString(t *testing.T) {
 }
 
 func TestVerifyRunTool(t *testing.T) {
+	useGlobalConfig(t, runConfigYAML(""))
 	dir := gitRepo(t)
 	res, err := Default().Call(context.Background(), "tb_verify_run", map[string]any{
 		"cwd":      dir,

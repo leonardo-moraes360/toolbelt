@@ -81,13 +81,13 @@ Declared on `join`. It is informational: **capability is not permission**; the r
 | `tools` | string[] | |
 | `sandbox` | string | e.g. `landlock`, `none` |
 | `max_concurrency` | integer | ≥ 0 |
-| `wake` | string | `exec`, `harness`, `notify` or `manual` (default `manual`; see [bus-harness.md](bus-harness.md)) |
+| `wake` | string | `exec`, `harness`, `notify` or `manual` (default `manual`, or the adapter from `<private>/wake/<channel>/<name>.yaml` when joining via CLI without `--wake`; see [bus-harness.md](bus-harness.md)) |
 | `session` | string | vendor session handle (for `--resume` in B3) |
 
 ## Invite
 
 - `tb bus channel create` creates the channel and an invite for the owner (role `supervisor`, name pinned by `--owner`).
-- `tb bus invite` issues more invites, one per agent, with a pinned role (`router`, `supervisor`, `worker`, `reviewer`). `--name` binds the invite to an agent.
+- `tb bus invite` issues more invites, one per agent, with a pinned role (`router`, `supervisor`, `worker`, `reviewer`). `--name` binds the invite to an agent (printed in the CLI output as `name <name>`); `tb bus join` may omit `--name` for a bound invite to default to that name.
 - An **unbound** invite does not accept the channel owner's name nor names that still have an open bound invite.
 - Code: 8 Crockford base32 characters in two groups (`K7Q2-9XMD`), generated with `crypto/rand`; the store keeps only its SHA-256.
 - Single use; expires after `--ttl` (default `10m`; the CLI prints the expiry as RFC 3339 with date and local zone). A used, expired or other-channel invite, or a valid one used with a name or role other than the pinned ones, is refused with the same generic message (and, in the last case, is not consumed).

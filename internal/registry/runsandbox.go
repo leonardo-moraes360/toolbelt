@@ -43,10 +43,13 @@ func runInSandbox(ctx context.Context, command, cwdArg string, timeout time.Dura
 	}
 	defer os.RemoveAll(tmp)
 
-	env := execenv.Environ(envOpts)
-	env = append(env, "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
+	env := sandbox.SetTempEnv(execenv.Environ(envOpts), tmp)
 
-	paths, err := runSandboxPaths(&cfg.Sandbox, root, env)
+	paths, err := sandbox.RepoAllowedPaths(root, sandbox.RepoPathsOptions{
+		Read:  cfg.Sandbox.Read,
+		Write: cfg.Sandbox.Write,
+		Env:   env,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +86,7 @@ func runDirs(cwdArg string) (root, dir string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	root, err = realPath(ticket.FindRoot(wd))
+	root, err = sandbox.RealPath(ticket.FindRoot(wd))
 	if err != nil {
 		return "", "", err
 	}
@@ -92,7 +95,7 @@ func runDirs(cwdArg string) (root, dir string, err error) {
 	} else if !filepath.IsAbs(cwdArg) {
 		cwdArg = filepath.Join(wd, cwdArg)
 	}
-	dir, err = realPath(cwdArg)
+	dir, err = sandbox.RealPath(cwdArg)
 	if err != nil {
 		return "", "", fmt.Errorf("cwd: %w", err)
 	}
@@ -100,165 +103,6 @@ func runDirs(cwdArg string) (root, dir string, err error) {
 		return "", "", fmt.Errorf("cwd %s is outside the repository %s: tb_run only runs inside it", dir, root)
 	}
 	return root, dir, nil
-}
-
-// runSandboxPaths lists what the child may touch besides the root.
-func runSandboxPaths(sc *config.SandboxConfig, root string, env []string) ([]sandbox.PathAccess, error) {
-	home, _ := os.UserHomeDir()
-	ps := &pathSet{root: root, seen: map[string]bool{root: true}}
-	// Human-listed paths first: a typo must fail loudly, not be skipped.
-	if err := ps.addConfigured(sc, home); err != nil {
-		return nil, err
-	}
-	for _, p := range cachePaths(env, home) {
-		ps.add(p, false)
-	}
-	for _, p := range toolchainReadPaths(env, home) {
-		ps.add(p, true)
-	}
-	return ps.out, nil
-}
-
-// pathSet collects sandbox paths, skipping duplicates, missing paths and
-// anything under the root (already writable).
-type pathSet struct {
-	root string
-	seen map[string]bool
-	out  []sandbox.PathAccess
-}
-
-func (ps *pathSet) add(p string, readOnly bool) {
-	p, err := realPath(p)
-	if err != nil || ps.seen[p] || within(p, ps.root) {
-		return
-	}
-	ps.seen[p] = true
-	ps.out = append(ps.out, sandbox.PathAccess{Path: p, ReadOnly: readOnly})
-}
-
-func (ps *pathSet) addConfigured(sc *config.SandboxConfig, home string) error {
-	for _, list := range []struct {
-		paths    []string
-		readOnly bool
-	}{{sc.Write, false}, {sc.Read, true}} {
-		for _, p := range list.paths {
-			abs, err := expandHome(p, home)
-			if err != nil {
-				return err
-			}
-			if _, err := os.Stat(abs); err != nil {
-				return fmt.Errorf("sandbox path %s: %w", p, err)
-			}
-			ps.add(abs, list.readOnly)
-		}
-	}
-	return nil
-}
-
-// cachePaths are the toolchain caches, granted writable: a cache holds no
-// credentials, and builds need it (go, npm, pip, uv, cargo).
-func cachePaths(env []string, home string) []string {
-	cacheDir, _ := os.UserCacheDir()
-	gopath := envOr(env, "GOPATH", filepath.Join(home, "go"))
-	var out []string
-	for _, p := range []string{
-		envOr(env, "GOCACHE", filepath.Join(cacheDir, "go-build")),
-		envOr(env, "GOMODCACHE", filepath.Join(gopath, "pkg", "mod")),
-		filepath.Join(gopath, "pkg", "sumdb"), // checksum DB cache (toolchain switches verify here)
-		envOr(env, "npm_config_cache", envOr(env, "NPM_CONFIG_CACHE", filepath.Join(home, ".npm"))),
-		envOr(env, "PIP_CACHE_DIR", filepath.Join(cacheDir, "pip")),
-		envOr(env, "UV_CACHE_DIR", filepath.Join(cacheDir, "uv")),
-		filepath.Join(envOr(env, "CARGO_HOME", filepath.Join(home, ".cargo")), "registry"),
-	} {
-		if filepath.IsAbs(p) { // no home/cache dir: the default is relative, skip it
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// toolchainReadPaths are the PATH entries, GOROOT and the GOENV dir, granted
-// read-only. A PATH entry that is /, $HOME or an ancestor of $HOME would open
-// the whole home: skipped.
-func toolchainReadPaths(env []string, home string) []string {
-	var out []string
-	pathVar := envOr(env, "PATH", "")
-	for _, d := range filepath.SplitList(pathVar) {
-		if !filepath.IsAbs(d) || d == "/" || (home != "" && (d == home || within(home, d))) {
-			continue
-		}
-		out = append(out, d)
-	}
-	if goroot := goRoot(env, pathVar); goroot != "" {
-		out = append(out, goroot)
-	}
-	// go env settings (GOPROXY, GOPRIVATE...): Landlock rules are per
-	// directory, so grant the dir holding the GOENV file.
-	if cfgDir, err := os.UserConfigDir(); err == nil {
-		out = append(out, filepath.Dir(envOr(env, "GOENV", filepath.Join(cfgDir, "go", "env"))))
-	}
-	return out
-}
-
-// goRoot finds GOROOT: from the environment, or as the parent of the bin dir
-// holding the go binary found on PATH.
-func goRoot(env []string, pathVar string) string {
-	if r := envOr(env, "GOROOT", ""); r != "" {
-		return r
-	}
-	for _, d := range filepath.SplitList(pathVar) {
-		bin := filepath.Join(d, "go")
-		if st, err := os.Stat(bin); err != nil || st.IsDir() {
-			continue
-		}
-		if resolved, err := filepath.EvalSymlinks(bin); err == nil {
-			bin = resolved
-		}
-		if binDir := filepath.Dir(bin); filepath.Base(binDir) == "bin" {
-			return filepath.Dir(binDir)
-		}
-		return ""
-	}
-	return ""
-}
-
-// envOr returns key from the child env (last value wins, as in exec.Cmd),
-// then from this process, then def.
-func envOr(env []string, key, def string) string {
-	v := ""
-	for _, e := range env {
-		if k, val, ok := strings.Cut(e, "="); ok && k == key {
-			v = val
-		}
-	}
-	if v == "" {
-		v = os.Getenv(key)
-	}
-	if v == "" {
-		return def
-	}
-	return v
-}
-
-func expandHome(p, home string) (string, error) {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home == "" {
-			return "", fmt.Errorf("sandbox path %s: no home directory", p)
-		}
-		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
-	}
-	if !filepath.IsAbs(p) {
-		return "", fmt.Errorf("sandbox path %s must be absolute (or start with ~/)", p)
-	}
-	return filepath.Clean(p), nil
-}
-
-func realPath(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(abs)
 }
 
 // within reports whether path is strictly below base.

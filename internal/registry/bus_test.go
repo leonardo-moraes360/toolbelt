@@ -238,3 +238,25 @@ func TestBusMCPHeartbeatStatus(t *testing.T) {
 		}
 	}
 }
+
+// Privacy invariant: tb_bus_join over MCP never reads private wake files.
+func TestBusMCPJoinIgnoresWakeFile(t *testing.T) {
+	ResetBusSessions()
+	t.Cleanup(ResetBusSessions)
+	root, ownerCode, _ := busChannel(t)
+	priv, err := bus.PrivateDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wakePath := filepath.Join(priv, "wake", "fx", "claude-main.yaml")
+	if err := os.MkdirAll(filepath.Dir(wakePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wakePath, []byte("adapter: notify\nnotify:\n  backend: terminal\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := mustBus(t, "tb_bus_join", map[string]any{"channel": "fx", "invite": ownerCode, "name": "claude-main", "cwd": root})
+	if !strings.Contains(out, `"wake": "manual"`) {
+		t.Fatalf("MCP join must default to manual and ignore private wake files: %s", out)
+	}
+}

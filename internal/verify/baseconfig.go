@@ -53,21 +53,23 @@ type RepoConfig struct {
 // from the base file are named in a warning. baseSHA and headSHA must be
 // resolved SHAs.
 func LoadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, explicit bool) (RepoConfig, error) {
+	return loadVerifyConfig(repoDir, baseSHA, headSHA, user, explicit, false)
+}
+
+func loadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, explicit, trustedEnvPassOnly bool) (RepoConfig, error) {
 	var rc RepoConfig
 	if user == nil {
 		user = config.DefaultConfig()
 	}
 	rc.Verify = user.Verify
 	rc.Verify.Checks = append([]config.VerifyCheck(nil), user.Verify.Checks...)
+	rc.Verify.RequireEnv = append([]string(nil), user.Verify.RequireEnv...)
 	rc.Env = config.EnvConfig{
 		Allow: append([]string(nil), user.Env.Allow...),
 		Pass:  append([]string(nil), user.Env.Pass...),
 	}
 	if explicit {
-		if err := ValidateChecks(rc.Verify.Checks); err != nil {
-			return rc, err
-		}
-		return rc, ValidateCoveragePattern(rc.Verify.CoveragePattern)
+		return rc, validateVerifyConfig(&rc.Verify)
 	}
 	if err := gitref.Validate(baseSHA); err != nil {
 		return rc, err
@@ -87,16 +89,13 @@ func LoadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, exp
 		if base, err = parseRepoSections(data); err != nil {
 			return rc, fmt.Errorf("%s malformed at base %s: %w", repoConfigPath, shortSHA(baseSHA), err)
 		}
-		if err := base.overlay(&rc); err != nil {
-			return rc, fmt.Errorf("%s malformed at base %s: %w", repoConfigPath, shortSHA(baseSHA), err)
+		if err := overlayBaseSections(&rc, &base, baseSHA, trustedEnvPassOnly); err != nil {
+			return rc, err
 		}
 	default:
 		rc.Source = ConfigSourceNone
 	}
-	if err := ValidateChecks(rc.Verify.Checks); err != nil {
-		return rc, err
-	}
-	if err := ValidateCoveragePattern(rc.Verify.CoveragePattern); err != nil {
+	if err := validateVerifyConfig(&rc.Verify); err != nil {
 		return rc, err
 	}
 	if !symlink {
@@ -134,6 +133,42 @@ func (s *repoSections) overlay(rc *RepoConfig) error {
 		}
 	}
 	return nil
+}
+
+func overlayBaseSections(rc *RepoConfig, base *repoSections, baseSHA string, trustedEnvPassOnly bool) error {
+	trustedPass := append([]string(nil), rc.Env.Pass...)
+	if err := base.overlay(rc); err != nil {
+		return fmt.Errorf("%s malformed at base %s: %w", repoConfigPath, shortSHA(baseSHA), err)
+	}
+	if trustedEnvPassOnly {
+		if hasUntrustedPassKeys(rc.Env.Pass, trustedPass) {
+			rc.Warnings = append(rc.Warnings, "ignored "+repoConfigPath+" env.pass over MCP (use global config env.pass)")
+		}
+		rc.Env.Pass = trustedPass
+	}
+	return nil
+}
+
+// hasUntrustedPassKeys reports whether candidate contains any non-empty key
+// that is not already present in trusted.
+func hasUntrustedPassKeys(candidate, trusted []string) bool {
+	if len(candidate) == 0 {
+		return false
+	}
+	allowed := make(map[string]struct{}, len(trusted))
+	for _, k := range trusted {
+		if k = strings.TrimSpace(k); k != "" {
+			allowed[k] = struct{}{}
+		}
+	}
+	for _, k := range candidate {
+		if k = strings.TrimSpace(k); k != "" {
+			if _, ok := allowed[k]; !ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ignoredWorktreeKeys compares the working tree's verify: and env: keys with
@@ -214,6 +249,17 @@ func repoToplevel(repoDir string) string {
 		return top
 	}
 	return repoDir
+}
+
+// validateVerifyConfig checks every validated verify.* field together.
+func validateVerifyConfig(vc *config.VerifyConfig) error {
+	if err := ValidateChecks(vc.Checks); err != nil {
+		return err
+	}
+	if err := ValidateRequireEnv(vc.RequireEnv); err != nil {
+		return err
+	}
+	return ValidateCoveragePattern(vc.CoveragePattern)
 }
 
 // ValidateChecks enforces R3's naming rules: [a-z0-9-]{1,32}, unique, and a

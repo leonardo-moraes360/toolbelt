@@ -63,6 +63,9 @@ func MergeFlags(cfg *Config, vc *config.VerifyConfig, o *FlagOverrides) error {
 	if err := ValidateChecks(cfg.Checks); err != nil {
 		return err
 	}
+	if err := ValidateRequireEnv(cfg.RequireEnv); err != nil {
+		return err
+	}
 	return ValidateCoveragePattern(cfg.CoveragePattern)
 }
 
@@ -127,6 +130,9 @@ func mergeFileConfig(cfg *Config, vc *config.VerifyConfig) {
 	setIfNonEmpty(&cfg.CoveragePattern, vc.CoveragePattern)
 	if len(vc.Checks) > 0 {
 		cfg.Checks = append([]config.VerifyCheck(nil), vc.Checks...)
+	}
+	if len(vc.RequireEnv) > 0 {
+		cfg.RequireEnv = append([]string(nil), vc.RequireEnv...)
 	}
 }
 

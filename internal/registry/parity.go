@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -578,6 +579,13 @@ func verifyConfigFromArgs(cwd string, args map[string]any) (verify.Config, error
 		return cfg, err
 	}
 	cfg.TrustedConfig = trusted
+	cfg.TrustedEnvPassOnly = true
+	cfg.Sandbox = &verify.SandboxOptions{
+		Read:             trusted.Sandbox.Read,
+		Write:            trusted.Sandbox.Write,
+		AllowUnsandboxed: trusted.Sandbox.AllowUnsandboxed,
+		ToolName:         "tb_verify_run",
+	}
 	if v := StringArg(args, "base"); v != "" {
 		cfg.BaseRef = v
 	}
@@ -930,6 +938,10 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	verifySandbox, err := stackVerifySandbox(ops)
+	if err != nil {
+		return nil, err
+	}
 	opts := &stack.Options{
 		RepoDir:            cwd,
 		Base:               base,
@@ -975,6 +987,24 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 		EgmMode:            StringArg(args, "egm_mode"),
 		EgmConfig:          StringArg(args, "egm_config"),
 		EgmAllowOffline:    BoolArg(args, "egm_allow_offline", false),
+		VerifySandbox:      verifySandbox,
+		TrustedEnvPassOnly: true,
 	}
 	return stack.Run(ctx, opts)
+}
+
+func stackVerifySandbox(ops []stack.Op) (*verify.SandboxOptions, error) {
+	if !slices.Contains(ops, stack.OpVerify) {
+		return nil, nil
+	}
+	trusted, err := config.LoadTrusted()
+	if err != nil {
+		return nil, err
+	}
+	return &verify.SandboxOptions{
+		Read:             trusted.Sandbox.Read,
+		Write:            trusted.Sandbox.Write,
+		AllowUnsandboxed: trusted.Sandbox.AllowUnsandboxed,
+		ToolName:         "tb_stack",
+	}, nil
 }

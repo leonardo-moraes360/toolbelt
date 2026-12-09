@@ -25,7 +25,7 @@ Fecha a etapa **B3** do [ADR-013](adr/013-barramento-multi-vendor.md). Estende o
 
 O `tb bus run` precisa da sessão CLI do agente (`<private>/sessions/<channel>/<name>/`), que só o `tb bus join` grava. Então um agente de GUI entra pela CLI e o cliente dele é ligado a essa sessão:
 
-1. O humano roda `tb bus join <channel> --invite C --name <name> --wake notify` (ou `tb bus run --invite C ...`).
+1. O humano roda `tb bus join <channel> --invite C --name <name> --wake notify` (ou omite `--wake` quando `<private>/wake/<channel>/<name>.yaml` já existe com `adapter: notify`, ou roda `tb bus run --invite C ...`, que também pega o adapter do arquivo de wake).
 2. O humano aponta a config MCP do cliente de GUI para `tb mcp --bus-as <channel>/<name> --bus-root <root>`, a mesma ligação que o adapter `harness` usa.
 3. O agente nunca chama `tb_bus_join`: um segundo join trocaria o token e invalidaria a sessão do harness. Com `--bus-as` a conexão já está ligada, e o `tb_bus_join` nela falha com `already in channel`.
 

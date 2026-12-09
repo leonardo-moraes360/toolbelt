@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/leonardo-moraes360/toolbelt/internal/doctor"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
@@ -121,6 +122,20 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			BuildRan:      true,
 			BuildPassed:   true,
 			VisiblePassed: true,
+			MissingEnv:    []string{"PAPRIKA_CHROMIUM"},
+		},
+		&doctor.Report{
+			OK:       true,
+			Status:   doctor.StatusOK,
+			WorkDir:  "/tmp/repo",
+			RepoRoot: "/tmp/repo",
+			Checks: []doctor.Check{{
+				Name:    "git",
+				Status:  doctor.StatusOK,
+				Summary: "ok",
+				Hint:    "none",
+				Details: map[string]any{"repo_root": "/tmp/repo", "has_commits": true},
+			}},
 		},
 		version.Get(),
 	}

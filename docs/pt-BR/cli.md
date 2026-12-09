@@ -74,6 +74,7 @@ ainda é você quem escreve o `rd.md`.
 ```
 tb  (todo comando de primeiro nível; tier = estabilidade sob o congelamento 1.0)
 ├── init         Initializes local toolbelt configuration                                      [stable]
+├── doctor       Checks local repository health and prerequisites                              [stable]
 ├── version      Shows the toolbelt version (also: tb --version)                               [stable]
 ├── mem          Invariants (add|list|show|edit|retire|search|check|init)                      [stable]
 ├── verify       Adversarial verification (run; rulers tests|coverage|visual)                  [stable]
@@ -1158,7 +1159,10 @@ verify:
   checks:
     - name: audit              # [a-z0-9-]{1,32}, único
       cmd: "pnpm audit --prod"
+  require_env: [PAPRIKA_CHROMIUM]   # vars de ambiente obrigatórias antes de build/test
 ```
+
+**Pré-checagem `verify.require_env`:** lista nomes de variáveis de ambiente (`[A-Za-z_][A-Za-z0-9_]*`) que precisam estar definidas (não vazias) e autorizadas a chegar aos comandos filhos (via allowlist embutida, `env.allow`/`--env`, ou `env.pass`/`--pass-env` para nomes com cara de segredo) antes de build/lint/test rodarem. Variáveis ausentes ou bloqueadas abortam na hora com `verdict: FAIL`, `iterations: 0` e `missing_env` no JSON, citando apenas os nomes das variáveis (nunca os valores). Como as demais chaves de `verify:`, `verify.require_env` é lida da ref base (R0).
 
 **Etapas da régua `tests`.** Cada iteração roda, nesta ordem: build → typecheck →
 lint → checks nomeados → testes visíveis → testes ocultos. Build, typecheck, lint e
@@ -1957,8 +1961,8 @@ tb bus discover
 | `channel create <channel> --owner N` | humano | cria canal (`--ttl`, padrão sem expiração; `--lease`, padrão `2m`, `30s`–`1h`) e convite do dono (papel `supervisor`; `--invite-ttl`, padrão `10m`) |
 | `channel list` / `channel show <channel>` | humano | lista canais / mostra o lease do canal, os agentes (papel, vivo, `last_seen`) e os claims abertos (dono, epoch, `state` seguro/expirado/liberado/revogado, `outcome` nulo enquanto seguro ou só expirado, `expired` depois de liberado, `revoked`, `taken_over`; claims completados não são listados); sem `session` do Agent Card, token nem payload |
 | `channel extend <channel> --ttl D` | humano | redefine a expiração para agora + `D` (`0` = sem expiração); reabre canal expirado mantendo sessões e histórico |
-| `invite <channel> --role R` | humano | convite de uso único com papel fixado (`--ttl`, padrão `10m`); `--name` vincula a um agente e, se ele já estiver no canal, recupera a sessão perdida (token novo) |
-| `join <channel> --invite C` | agente | entra com Agent Card (`--name`, `--vendor`, `--model`, `--tier`, `--wake`, `--session`, `--capability` ou `--card card.json`); `--role` precisa coincidir com o papel do convite; grava a sessão no diretório privado do bus, fora do repositório (`$XDG_STATE_HOME/toolbelt/bus/`, `0600`) |
+| `invite <channel> --role R` | humano | convite de uso único com papel fixado (`--ttl`, padrão `10m`); `--name` vincula a um agente (impresso na saída da CLI como `name <nome>`) e, se ele já estiver no canal, recupera a sessão perdida (token novo) |
+| `join <channel> --invite C` | agente | entra com Agent Card (`--name`, `--vendor`, `--model`, `--tier`, `--wake`, `--session`, `--capability` ou `--card card.json`); `--name` pode ser omitido num convite vinculado (usa o nome vinculado; divergência falha fechado sem gastar o convite); sem `--wake` (nem `wake` em `--card`), usa o adapter de um arquivo de wake existente em `<private>/wake/<channel>/<name>.yaml` se houver (padrão `manual` caso contrário, falhando fechado antes de gastar o convite se o arquivo for inválido ou mais aberto que `0600`); `--role` precisa coincidir com o papel do convite; grava a sessão no diretório privado do bus, fora do repositório (`$XDG_STATE_HOME/toolbelt/bus/`, `0600`) |
 | `send` | agente | `--to agent:\|role:\|topic:`, `--type`, `--thread`, `--causation`, `--idempotency-key`, `--ttl`, `--payload` (JSON ou `@arquivo`); `--parent T` (só em `task.assign`) liga a subtarefa à thread `T`, que o remetente precisa deter com claim vivo (o router pode ligar a qualquer pai conhecido): o broker recusa com `parent_unknown`, `parent_not_owned`, `parent_immutable`, `depth_exceeded` (profundidade máx. 3) ou `fanout_exceeded` (máx. 8 filhos abertos), ver [bus-protocolo.md](bus-protocolo.md#árvores-de-delegação) |
 | `recv` | agente | lê e avança o cursor; `--wait` (máx. 25s), `--limit`, `--peek`, `--since` |
 | `claim <thread>` | agente | dono único da thread; imprime o `epoch`; toma um claim liberado ou cujo dono perdeu o lease |
@@ -2123,12 +2127,20 @@ Flags:
   --global         Initializes global configuration (~/.config/toolbelt)
   --write-agents   Seeds a minimal AGENTS.md if missing (never overwrites)
   --write-checks   Writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml
+  --register-mcp   Creates or updates .mcp.json at the repository root to register toolbelt MCP
   --json           JSON output (global flag)
 ```
 
 Com `--json`, emite payload com `path`, `test_cmd` / `build_cmd` / `lint_cmd` detectados
-(quando presentes), `warning` opcional, `agents` (`seeded`, `sources`, …) e, quando
-houve checks sugeridos mas não gravados, `suggested_checks`.
+(quando presentes), `warning` opcional, `agents` (`seeded`, `sources`, …), `mcp` opcional
+(`path`, `server`, `status`: `created` | `updated` | `kept` quando `--register-mcp` é passado)
+e, quando houve checks sugeridos mas não gravados, `suggested_checks`.
+
+`--register-mcp` cria ou atualiza `.mcp.json` na raiz do repositório com segurança para
+adicionar `mcpServers.toolbelt` (`{"command": "tb", "args": ["mcp"]}` — sem forçar
+`TB_GRAPH=on`, pois o grafo é opt-in conforme ADR-011). Chaves de topo existentes, outras
+entradas de `mcpServers` e qualquer entrada `toolbelt` já presente são preservadas sem
+alteração, tornando execuções repetidas idempotentes. Não pode ser combinado com `--global`.
 
 Detalhes de detecção de toolchain e preenchimento de `verify.*` estão na seção `tb verify`.
 
@@ -2159,6 +2171,33 @@ sentido para o time, `config.yaml` / `guard.yaml` / `thresholds.yaml`) deve
 permanecer **versionável**. São política compartilhada (ADR-010), não cache.
 O init **não** coloca `.toolbelt/` inteiro no exclude justamente para separar
 cache de config.
+
+---
+
+### `tb doctor` ✅ IMPLEMENTADO
+
+Executa checagens 100% locais de saúde do repositório e do ambiente (zero rede, nunca imprime valores de segredos ou variáveis de ambiente):
+
+```bash
+tb doctor [flags]
+
+Flags:
+  -c, --config <path>  Configuration file override (global flag)
+  --env <KEY>          Allows an environment variable when checking verify.require_env (global, repeatable)
+  --pass-env <KEY>     Explicit secret opt-in when checking verify.require_env (global, repeatable)
+  --json               JSON output stamped with doctor/1.0 (global flag)
+```
+
+Checagens executadas:
+- **`git`**: raiz do repositório git, branch ativa, histórico de commits e estado do worktree (`fail` fora de um repositório git; `warn` sem commits ainda).
+- **`config`**: presença de `.toolbelt/config.yaml` (ou `-c`), validade do YAML, validação das chaves `verify.*`, chaves desconhecidas, checagem de symlink e diretórios `bench.tasks_dir` / `bench.fixtures_dir` ausentes quando `bench:` está configurado.
+- **`verify_toolchain`**: verifica se os executáveis referenciados por `verify.test_cmd`, `build_cmd`, `typecheck_cmd`, `lint_cmd`, `hidden_test_cmd` e `verify.checks` existem no `PATH` (ou como caminhos executáveis relativos ao repo) sem executá-los.
+- **`verify_env`**: verifica presença de `verify.require_env` e alcance através da allowlist/`env.pass` do `execenv` (mostrando apenas os nomes das variáveis, nunca os valores).
+- **`invariants`**: executa a verificação de integridade de `.toolbelt/invariants.yaml` (`tb mem check`).
+- **`sandbox`**: verifica suporte a Landlock no Linux (aviso fail-closed quando indisponível).
+- **`mcp`**: verifica o estado opcional de registro de `tb mcp` em `.mcp.json` (nunca lê ou imprime env/args de outros servidores).
+
+Sai com **0** quando todas as checagens obrigatórias passam (incluindo apenas avisos, `status: "ok"` ou `"warn"`), e **1** quando alguma checagem obrigatória falha (`status: "fail"`).
 
 ---
 
@@ -2309,28 +2348,34 @@ não repassam o ambiente completo ao `sh -c`. Só passam chaves da allowlist emb
 | Arg MCP `pass_env` | Só chaves já presentes em `env.pass` da config **global** (`~/.config/toolbelt/config.yaml` ou `-c`); qualquer outra é recusada (o modelo não libera segredos, e a config do próprio repositório não conta porque o agente pode escrevê-la) |
 
 Segredos: qualquer nome contendo `TOKEN`, `SECRET`, `KEY` ou `PASSWORD`
-(case-insensitive) é bloqueado sem opt-in. No `tb_run` do MCP, o `env.pass` só é
-lido da config global.
+(case-insensitive) é bloqueado sem opt-in. No `tb_run`, `tb_verify_run` e
+`tb_stack` do MCP, o `env.pass` só é lido da config global (ou `-c`): o
+`env.pass` do `.toolbelt/config.yaml` do repositório (inclusive na ref base) é
+ignorado via MCP.
 
 ### Sandbox do `tb_run` no MCP
 
-O `tb_run` do MCP roda `sh -c` sob Landlock, como `tb router` e `tb bus run`.
+O `tb_run`, o `tb_verify_run` e o `tb_stack` (ao rodar a etapa `verify`) do MCP
+rodam comandos filhos `sh -c` sob Landlock, como `tb router` e `tb bus run`.
 O filho pode:
 
-- **escrever** na raiz do repositório (o diretório com `.toolbelt`, ou o
-  diretório de trabalho do servidor), no próprio `TMPDIR` (criado a cada chamada e
-  apagado depois) e nos caches de toolchain que existirem: `GOCACHE`, `GOMODCACHE`,
+- **escrever** na raiz do repositório/worktree (no `tb_run`, o diretório com
+  `.toolbelt` ou o diretório de trabalho do servidor; em `tb_verify_run`/`tb_stack`,
+  a raiz do git worktree verificado), no próprio `TMPDIR` (criado a cada comando e
+  apagado depois; além do diretório temporário privado de coverprofile durante a
+  cobertura Go) e nos caches de toolchain que existirem: `GOCACHE`, `GOMODCACHE`,
   `$GOPATH/pkg/sumdb`, os caches de npm, pip e uv, `$CARGO_HOME/registry`;
 - **ler** os diretórios do sistema (`/usr`, `/etc`, `/lib`...), toda entrada do
-  `PATH` exceto `/`, `$HOME` e seus ancestrais, o `GOROOT` e o diretório do
-  arquivo `GOENV`;
+  `PATH` exceto `/`, `$HOME` e seus ancestrais, o `GOROOT`, o diretório do
+  arquivo `GOENV` e (para git worktrees destacados/vinculados em
+  `tb_verify_run`/`tb_stack`) o diretório comum de metadados `.git` do worktree;
 - nada além disso: `$HOME` (`~/.ssh`, `~/.gitconfig`, histórico do shell), o `/tmp`
   compartilhado e outros repositórios ficam fechados. O git funciona, mas avisa
   que não consegue ler `~/.gitconfig`.
 
-O `cwd` precisa ser a raiz do repositório ou estar abaixo dela. Caminhos extras e
-o opt-out vêm só da config global, porque o repositório (e o
-`.toolbelt/config.yaml` dele) é gravável de dentro do sandbox:
+No `tb_run`, o `cwd` precisa ser a raiz do repositório ou estar abaixo dela.
+Caminhos extras e o opt-out vêm só da config global (ou `-c`), porque o
+repositório (e o `.toolbelt/config.yaml` dele) é gravável de dentro do sandbox:
 
 ```yaml
 # ~/.config/toolbelt/config.yaml
@@ -2340,9 +2385,12 @@ sandbox:
   allow_unsandboxed: false    # true: roda sem isolamento quando não há Landlock
 ```
 
-Sem Landlock (macOS, Windows, kernels sem o LSM), o `tb_run` falha fechado, a
-menos que `sandbox.allow_unsandboxed: true`. O resultado traz
-`sandboxed: true|false`. A rede não é restringida.
+Sem Landlock (macOS, Windows, kernels sem o LSM), `tb_run`, `tb_verify_run` e
+`tb_stack` (com `verify`) falham fechados, a menos que
+`sandbox.allow_unsandboxed: true` esteja na config global confiável
+(`dry_run: true` e ops sem `verify` no `tb_stack` não executam comandos de
+shell). O resultado de `tb_run` traz `sandboxed: true|false`. A rede não é
+restringida.
 
 ---
 
@@ -2355,6 +2403,7 @@ Todo documento JSON que o `tb` imprime no stdout com `--json`, e todo corpo de r
 | `error/1.0` | o corpo de erro (abaixo); erros de ferramentas MCP |
 | `version/1.0` | `tb version`, `tb_version` |
 | `init/1.0` | `tb init` |
+| `doctor/1.0` | `tb doctor` |
 | `mem/1.0` | `tb mem *`, `tb_mem_*` (uma lista é `{"v", "invariants": [...]}`) |
 | `verify/1.0` | `tb verify run`, `tb_verify_run` |
 | `guard/1.0` | `tb guard check`, `tb_guard_check` |
@@ -2384,8 +2433,8 @@ A tabela é estável (a 1.x pode acrescentar códigos, nunca mudar um significad
 
 | Código | Significado |
 |--------|-------------|
-| 0 | Sucesso: `PASS`/`SKIPPED` no verify; guard sem `SeverityError` ou com `--warn-only`; um check que passou |
-| 1 | O check rodou e falhou (`FAIL`/`ESCALATE` no verify, `SeverityError` no guard, vault check, egm `FAIL`), ou erro de runtime depois que o trabalho começou |
+| 0 | Sucesso: `PASS`/`SKIPPED` no verify; `tb doctor` saudável ou apenas com avisos; guard sem `SeverityError` ou com `--warn-only`; um check que passou |
+| 1 | O check rodou e falhou (`FAIL`/`ESCALATE` no verify, falha obrigatória no `tb doctor`, `SeverityError` no guard, vault check, egm `FAIL`), ou erro de runtime depois que o trabalho começou |
 | 2 | Erro de uso ou recusa antes de qualquer trabalho: flag ou argumento inválido, subcomando desconhecido, flag obrigatória ausente, `--ruler`/`--check` inválido (`tb verify run`, `tb stack`), motivos de recusa do egm/vault |
 | 3 | `tb egm`: o veredito não permite a operação (`receipt` é recusado sem `PASS`/`PASS_PARTIAL`) |
 | 124 | `tb sandbox run`: o filho estourou `--timeout` (também com `--json`; o documento tem `timed_out: true`) |
@@ -2416,6 +2465,7 @@ usava, então não aplicavam nada.
 # .toolbelt/config.yaml (exemplo)
 verify:
   test_cmd: "go test ./..."
+  require_env: []
 env:
   allow: [APP_ENV, CUSTOM_OK]
   pass: [GITHUB_TOKEN]

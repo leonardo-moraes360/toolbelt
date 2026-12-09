@@ -52,6 +52,7 @@ type Config struct {
 	DryRun         bool
 	EnvAllow       []string
 	EnvPass        []string
+	RequireEnv     []string
 	// TypecheckCmd and Checks are gate steps after build (R2, R3).
 	TypecheckCmd string
 	Checks       []config.VerifyCheck
@@ -72,6 +73,13 @@ type Config struct {
 	AppliedOverrides []string
 	// Visual configures the visual ruler; nil uses its defaults.
 	Visual *VisualConfig
+	// Sandbox, when non-nil, runs every verify child command (gates, checks,
+	// visible/hidden tests, coverage) inside the fail-closed Landlock sandbox
+	// (used by MCP tb_verify_run and tb_stack, M8ven finding 8).
+	Sandbox *SandboxOptions
+	// TrustedEnvPassOnly prevents base-ref .toolbelt/config.yaml from overlaying
+	// env.pass; only TrustedConfig's env.pass (global or -c) applies.
+	TrustedEnvPassOnly bool
 }
 
 type Result struct {
@@ -100,6 +108,9 @@ type Result struct {
 	// FilteredEnv lists the variable names (never values) the env allowlist
 	// removed from the child commands; set only when the verdict is not PASS.
 	FilteredEnv []string `json:"filtered_env,omitempty"`
+	// MissingEnv lists required environment variable names (never values) from
+	// verify.require_env that were unset or blocked before build/test ran.
+	MissingEnv []string `json:"missing_env,omitempty"`
 	// ConfigSource is "none" when R0 found no repository config at the base
 	// ref; omitted in the normal case.
 	ConfigSource string   `json:"config_source,omitempty"`
@@ -183,6 +194,16 @@ func runTests(ctx context.Context, st *RunState) (*Result, error) {
 
 	if cfg.DryRun {
 		return dryRunResult(res, &execCfg), nil
+	}
+	if len(execCfg.RequireEnv) > 0 {
+		envRep := CheckRequireEnv(execCfg.RequireEnv, os.Environ(), execenv.Options{Allow: cfg.EnvAllow, Pass: cfg.EnvPass})
+		if !envRep.OK() {
+			res.Verdict = VerdictFail
+			res.MissingEnv = envRep.Unsatisfied()
+			setFailure(res, "verify.require_env", envRep.FormatError())
+			res.FilteredEnv = execenv.Dropped(os.Environ(), execenv.Options{Allow: cfg.EnvAllow, Pass: cfg.EnvPass})
+			return res, nil
+		}
 	}
 	out, runErr := runVerifyLoops(ctx, &execCfg, res)
 	if out != nil && out.Verdict != VerdictPass {
@@ -577,6 +598,13 @@ func (t *tailBuffer) String() string {
 }
 
 func runConfiguredCmd(ctx context.Context, cfg *Config, command, configKey string) (ok bool, output string, err error) {
+	return runConfiguredCmdWithWrite(ctx, cfg, command, configKey)
+}
+
+func runConfiguredCmdWithWrite(ctx context.Context, cfg *Config, command, configKey string, extraWrite ...string) (ok bool, output string, err error) {
+	if cfg.Sandbox != nil {
+		return runConfiguredCmdInSandbox(ctx, cfg, command, configKey, extraWrite...)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, "sh", "-c", command) //nolint:gosec // operator-configured ruler

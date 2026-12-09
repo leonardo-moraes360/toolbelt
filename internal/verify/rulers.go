@@ -258,6 +258,11 @@ func prepareRun(ctx context.Context, cfg *Config, wantCoverage bool) (context.Co
 	if err := applyRunConfig(cfg, st); err != nil {
 		return ctx, nil, noop, err
 	}
+	if !cfg.DryRun && cfg.Sandbox != nil {
+		if err := ValidateSandbox(cfg.RepoDir, cfg.Sandbox); err != nil {
+			return ctx, nil, noop, err
+		}
+	}
 	st.Guard, st.GuardAborted, st.GuardReason, err = applyGuard(cfg)
 	if err != nil {
 		return ctx, nil, noop, err
@@ -333,7 +338,7 @@ func applyRunConfig(cfg *Config, st *RunState) error {
 		// config against uncommitted working-tree edits.
 		headForPinCheck = ""
 	}
-	rc, err := LoadVerifyConfig(cfg.RepoDir, cfg.BaseRef, headForPinCheck, cfg.TrustedConfig, config.File() != "")
+	rc, err := loadVerifyConfig(cfg.RepoDir, cfg.BaseRef, headForPinCheck, cfg.TrustedConfig, config.File() != "", cfg.TrustedEnvPassOnly)
 	if err != nil {
 		return err
 	}

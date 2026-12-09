@@ -22,6 +22,7 @@ const (
 	Error        = "error/1.0"
 	Version      = "version/1.0"
 	Init         = "init/1.0"
+	Doctor       = "doctor/1.0"
 	Mem          = "mem/1.0"
 	Verify       = "verify/1.0"
 	Guard        = "guard/1.0"
