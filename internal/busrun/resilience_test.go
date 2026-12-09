@@ -656,3 +656,106 @@ func TestRestReviewResetsOnBusProgress(t *testing.T) {
 		t.Fatalf("expected rest_review on 6th turn (3rd consecutive no-progress):\n%s", readAudit(t, e))
 	}
 }
+
+func TestStreamJSONFloodedStdoutDoesNotDeadlock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh required")
+	}
+	floodLoop := "i=0; while [ $i -lt 100 ]; do i=$((i+1)); echo '{\"type\":\"assistant\",\"n\":'$i'}'; done\n"
+
+	t.Run("toolbelt_failed_flood", func(t *testing.T) {
+		e := newEnv(t)
+		script := writeScript(t, t.TempDir(), "claude",
+			"IFS= read -r _\n"+
+				`echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"toolbelt","status":"failed"}]}'`+"\n"+
+				floodLoop+"sleep 10\n")
+		e.writeConfig(t, streamHarnessYAML(script, "", ""))
+		h := openResilienceHarness(t, e, nil, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := h.adapter.Wake(ctx, &Packet{Channel: "ch", Agent: "w"}, &State{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.ExitCode == 0 || !strings.Contains(out.Output, "session_in_use") {
+			t.Fatalf("expected session_in_use without deadlock, got %+v", out)
+		}
+	})
+
+	t.Run("cancel_with_flood", func(t *testing.T) {
+		e := newEnv(t)
+		script := writeScript(t, t.TempDir(), "claude", "IFS= read -r _\n"+floodLoop+"sleep 10\n")
+		e.writeConfig(t, streamHarnessYAML(script, "", ""))
+		h := openResilienceHarness(t, e, nil, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = h.adapter.Wake(ctx, &Packet{Channel: "ch", Agent: "w"}, &State{})
+			h.Close()
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("deadlocked canceling/closing flooded stream-json child")
+		}
+	})
+}
+
+func TestStreamJSONReusedChildImmediateEOFRespawns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh required")
+	}
+	e := newEnv(t)
+	argvLog := filepath.Join(e.root, "eof-argv.log")
+	// First spawn answers turn 1, then sleeps briefly without reading turn 2
+	// and exits 0 so turn 2's stdin write hits the kernel buffer and then EOF.
+	script := writeScript(t, t.TempDir(), "claude", `
+echo "$*" >> `+argvLog+`
+case "$*" in
+  *"--resume eof-s1"*)
+    while IFS= read -r _; do
+      echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"eof-s2"}'
+    done
+    ;;
+  *)
+    IFS= read -r _
+    echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"eof-s1"}'
+    sleep 0.08
+    exit 0
+    ;;
+esac
+`)
+	e.writeConfig(t, streamHarnessYAML(script, "", ""))
+	h := openResilienceHarness(t, e, nil, 1) // Attempts=1: must respawn transparently without failing!
+
+	e.send(t, bus.TypeQuery, "")
+	if err := h.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	// Trigger turn 2 immediately while spawn 1 is still alive in sleep 0.08.
+	e.send(t, bus.TypeQuery, "")
+	if err := h.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	h.Close()
+
+	if h.st.Session != "eof-s2" {
+		t.Fatalf("expected respawned session eof-s2, got %q\naudit:\n%s", h.st.Session, readAudit(t, e))
+	}
+	events := parseAuditEvents(t, e)
+	if got := len(findAuditEvents(events, "wake_ok")); got != 2 {
+		t.Fatalf("expected 2 wake_ok events, got %d:\n%s", got, readAudit(t, e))
+	}
+	if got := len(findAuditEvents(events, "wake_attempt_failed")); got != 0 {
+		t.Fatalf("expected 0 failed attempts on reused-child EOF respawn, got %d:\n%s", got, readAudit(t, e))
+	}
+	rawArgv, err := os.ReadFile(argvLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawArgv), "--resume eof-s1") {
+		t.Fatalf("expected respawn with --resume eof-s1, got:\n%s", rawArgv)
+	}
+}

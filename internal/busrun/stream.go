@@ -95,6 +95,8 @@ type claudeStreamAdapter struct {
 type streamProcess struct {
 	child      *sandbox.Process
 	lines      chan string
+	stopRead   chan struct{}
+	stopOnce   sync.Once
 	readDone   chan struct{}
 	onActivity atomic.Pointer[func()]
 }
@@ -208,6 +210,7 @@ func (a *claudeStreamAdapter) spawnLocked(p *Packet, session string) (*streamPro
 
 	sp := &streamProcess{
 		lines:    make(chan string, 32),
+		stopRead: make(chan struct{}),
 		readDone: make(chan struct{}),
 	}
 	sbCfg := sandbox.Config{
@@ -241,8 +244,16 @@ func (sp *streamProcess) readLoop() {
 	sc := bufio.NewScanner(sp.child.Stdout)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	for sc.Scan() {
-		sp.lines <- sc.Text()
+		select {
+		case sp.lines <- sc.Text():
+		case <-sp.stopRead:
+			return
+		}
 	}
+}
+
+func (sp *streamProcess) stopReader() {
+	sp.stopOnce.Do(func() { close(sp.stopRead) })
 }
 
 func (sp *streamProcess) exited() bool {
@@ -261,6 +272,7 @@ func (a *claudeStreamAdapter) dropProcLocked() {
 	sp := a.proc
 	a.proc = nil
 	sp.onActivity.Store(nil)
+	sp.stopReader()
 	_ = sp.child.Close()
 	<-sp.readDone
 }
@@ -272,6 +284,7 @@ func (a *claudeStreamAdapter) finishExitedLocked() (*sandbox.Result, error) {
 	sp := a.proc
 	a.proc = nil
 	sp.onActivity.Store(nil)
+	sp.stopReader()
 	res, err := sp.child.Wait()
 	_ = sp.child.Close()
 	<-sp.readDone
@@ -279,6 +292,7 @@ func (a *claudeStreamAdapter) finishExitedLocked() (*sandbox.Result, error) {
 }
 
 type streamTurnState struct {
+	sawLine   bool
 	sessionID string
 	rl        rateLimitSignal
 	nonJSON   []string
@@ -337,6 +351,7 @@ func (a *claudeStreamAdapter) processStreamLine(line string, st *streamTurnState
 	if t == "" {
 		return Outcome{}, false
 	}
+	st.sawLine = true
 	if !strings.HasPrefix(t, "{") || !json.Valid([]byte(t)) {
 		if len(st.nonJSON) < 32 {
 			st.nonJSON = append(st.nonJSON, t)
@@ -394,6 +409,11 @@ func (a *claudeStreamAdapter) handleStreamEOF(
 		}
 	}
 	combined := strings.Join(append(st.nonJSON, stderr), "\n")
+	if reused && !st.sawLine && !st.rl.Limited && len(st.nonJSON) == 0 && !detectTextRateLimit(stderr, "stderr").Limited {
+		// Reused child exited right after the liveness check while the wake
+		// line was buffered in the kernel pipe: respawn cleanly once.
+		return a.wakeLocked(ctx, p, session, allowReset)
+	}
 	if !reused && allowReset && session != "" && strings.Contains(combined, "No conversation found") {
 		a.h.audit(&Event{Event: "session_reset", FirstSeq: p.FirstSeq, LastSeq: p.LastSeq})
 		return a.wakeLocked(ctx, p, "", false)
