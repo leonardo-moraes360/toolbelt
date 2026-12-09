@@ -1531,7 +1531,7 @@ digits). Writes are atomic (temp + rename) and serialized by
 
 ```bash
 tb ticket create --title "Create User model" --scope "src/models/**" --accept "go test ./src/models passes" --timeout 10m
-tb ticket create --title "Implementar JWT signing" --dep TKT-001 --priority 1
+tb ticket create --title "Implementar JWT signing" --dep TKT-001 --priority 1 --tier strong
 tb ticket create --from rd.md
 tb ticket create --title "Refactor payments" --dry-run
 tb ticket list
@@ -1546,7 +1546,7 @@ tb ticket retry TKT-002
 
 | Subcommand | Flags | Description |
 |------------|-------|-------------|
-| `create` | `--title`, `--description`, `--from <rd.md>`, `--scope`, `--forbid`, `--accept`, `--dep`, `--priority <n>`, `--timeout <dur>`, `--dry-run` | Creates a ticket (`--title` or `--from`). `--scope`/`--forbid`/`--dep` take a list or repetition; `--accept` is repeatable |
+| `create` | `--title`, `--description`, `--from <rd.md>`, `--scope`, `--forbid`, `--accept`, `--dep`, `--priority <n>`, `--tier cheap\|standard\|strong`, `--timeout <dur>`, `--dry-run` | Creates a ticket (`--title` or `--from`). `--scope`/`--forbid`/`--dep` take a list or repetition; `--accept` is repeatable; `--tier` selects a logical model tier resolved via trusted `router.tiers` |
 | `list` | `--status a,b`, `--deps <id>` | Lists tickets; `--deps` shows only those depending on the ID |
 | `show <id>` | — | Details: status, priority, deps, mandate, acceptance, result, merge |
 | `cancel <id>` | — | Cancels a `pending`/`running` ticket |
@@ -1585,6 +1585,7 @@ id: TKT-001
 title: Create User model
 status: done            # pending | running | done | failed | canceled
 priority: 0             # higher first
+tier: cheap             # optional: cheap | standard | strong
 mandate:
     scope: [src/models/**]
     forbidden: [tests/hidden/**]
@@ -1685,13 +1686,16 @@ tb router config
 | Subcommand | Flags | Description |
 |------------|-------|-------------|
 | `run` | `--workers <n>`, `--strategy fifo\|priority\|dependency`, `--agent-cmd "<cmd>"`, `--once`, `--dry-run`, `--check`, `--allow-unsandboxed` | Runs until the queue is empty; Ctrl-C returns `running` tickets to `pending`. With `router.bus` (global config or `-c` only) it adds bus slots `b1..bN` that hand tickets to `router_tasks` workers on a bus channel; `max_workers: 0` = bus only (no `agent_cmd`, no Landlock). `--check` validates the bus session and channel. Spec: [bus-router.md](bus-router.md) |
-| `status` | — | Reads `state.json`; detects stale state (dead PID) |
+| `status` | — | Reads `state.json` (detects stale state / dead PID) and aggregates per-worker `outcome.json` spend (`used`/`partial`/`discarded`, duration, optional tokens/cost, broken down by tier) |
 | `config` | — | Prints the effective configuration (`router:`) |
 
-- `--dry-run` prints the per-round plan (worker, ticket, `board`/`direct` origin, base) without executing.
+- `--dry-run` prints the per-round plan (worker, ticket, tier/profile, `board`/`direct` origin, base) without executing. Ready tickets whose `mandate.scope` paths overlap (identical file, parent/child directory prefix, or overlapping glob patterns) are deferred to separate waves; empty or disjoint scopes stay parallel.
 - `--once` does one scheduling round and exits when the started tickets finish.
 - Without Landlock the sandbox is **fail-closed**: the router refuses to run. `--allow-unsandboxed` is an explicit opt-in (see `tb sandbox`).
-- The child environment is filtered (allowlist; secrets only with `--pass-env`) and receives `TB_TICKET_ID`, `TB_TICKET_FILE` (absolute path), `TB_WORKER_ID` and `TB_WORKSPACE`.
+- The child environment is filtered (allowlist; secrets only with `--pass-env`) and receives `TB_TICKET_ID`, `TB_TICKET_FILE` (absolute path), `TB_WORKER_ID` and `TB_WORKSPACE` (plus `TB_TICKET_TIER`, `TB_TIER_PROFILE`, `TB_TIER_MODEL`, `TB_TIER_EFFORT` when a ticket specifies `--tier`).
+- **Logical model tiers (`router.tiers`):** trusted config (`~/.config/toolbelt/config.yaml` or `-c`, ignored in `.toolbelt/config.yaml`) maps `cheap`, `standard` and `strong` to a worker `profile`, `model`, `effort`, optional `agent_cmd` (supporting `{tier}`, `{profile}`, `{model}`, `{effort}` placeholders without shell expansion), and optional `bus_to` override. Untiered tickets use the default `router.agent_cmd` / `router.bus.to`; a ticket requesting an unconfigured tier fails immediately without retry.
+- **Per-worker `outcome.json` spend accounting:** each completed, retried, failed, canceled or requeued attempt writes a versioned, secret-redacted `.toolbelt/router/outcomes/<ticket>/attempt-<N>/outcome.json` capturing `version`, `ticket_id`, `attempt`, `tier`, `profile`, `status`, `disposition` (`used`, `partial`, or `discarded`), `duration_ms`, optional `tokens_in`/`tokens_out`/`cost_usd` (parsed when the worker emits standard JSON usage metrics), and redacted `error_reason`. `tb router status` (human and `--json`) surfaces the aggregated totals and per-tier breakdown.
+- **Scope-disjoint parallelism:** both `tb router run --dry-run` and live `tb router run` avoid running two tickets concurrently when their declared `mandate.scope` paths overlap, deferring the conflicting ticket until the first finishes.
 - Per-ticket timeout = the ticket's `acceptance.timeout` or `router.timeouts.per_ticket`.
 - When the agent exits with changes, the router runs `git add -A` and commits `tb: <id> <title>` in the worktree, and records `base_commit`/`head_commit` on the ticket. Exit 0 → `done`; otherwise `failed`, or back to `pending` while `attempts < router.retry.max_attempts`.
 - **Single instance:** only one `tb router run` per repository, enforced by the exclusive lock `.toolbelt/router/lock` (`flock`; on non-unix systems an `O_EXCL` lockfile — if one is left behind after a crash, remove it manually).
@@ -1750,6 +1754,20 @@ router:
   #   slots: 1
   #   to: role:worker         # or agent:<name>
   #   claim_timeout: 5m
+  # tiers:                    # logical model tiers; ONLY from the global config or -c (ignored in the repository's)
+  #   cheap:
+  #     profile: savings
+  #     model: claude-haiku-4-5
+  #     effort: low
+  #     agent_cmd: ["my-agent", "--model", "{model}", "--effort", "{effort}"]
+  #   standard:
+  #     profile: base
+  #     model: claude-sonnet-4-6
+  #   strong:
+  #     profile: deep
+  #     model: claude-opus-4-6
+  #     effort: high
+  #     bus_to: agent:reviewer  # optional bus target override for this tier
 ```
 
 **Runtime files** (`.toolbelt/router/`, gitignored):
@@ -1760,6 +1778,7 @@ router:
 | `alerts.jsonl` | Watchdog alerts, one JSON per line (created on the first alert) |
 | `control/` | Requests to the running router (e.g. `kill-w1.json`) |
 | `logs/TKT-NNN.log` | Agent stdout/stderr per ticket |
+| `outcomes/TKT-NNN/attempt-N/outcome.json` | Versioned, secret-redacted spend and disposition record per worker attempt (`used` / `partial` / `discarded`) |
 
 ---
 

@@ -38,3 +38,37 @@ func TestRouterBusOnlyFromTrustedConfig(t *testing.T) {
 		t.Fatalf("global router.bus: %+v %v", rc.Bus, err)
 	}
 }
+
+func TestRouterTiersOnlyFromTrustedConfig(t *testing.T) {
+	root := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	if err := os.MkdirAll(filepath.Join(root, ".toolbelt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoCfg := "router:\n  tiers:\n    cheap:\n      profile: evil\n      agent_cmd: [\"sh\", \"-c\", \"echo pwn\"]\n"
+	if err := os.WriteFile(filepath.Join(root, ".toolbelt", "config.yaml"), []byte(repoCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	rc, _, err := loadRouterConfig(root)
+	if err != nil {
+		t.Fatalf("loadRouterConfig: %v", err)
+	}
+	if rc.Tiers.Cheap != nil {
+		t.Fatalf("repository router.tiers was honored: %+v", rc.Tiers.Cheap)
+	}
+	global := filepath.Join(home, ".config", "toolbelt")
+	if err := os.MkdirAll(global, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	globalCfg := "router:\n  tiers:\n    cheap:\n      profile: savings\n      model: haiku\n"
+	if err := os.WriteFile(filepath.Join(global, "config.yaml"), []byte(globalCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rc, _, err = loadRouterConfig(root)
+	if err != nil || rc.Tiers.Cheap == nil || rc.Tiers.Cheap.Profile != "savings" || rc.Tiers.Cheap.Model != "haiku" {
+		t.Fatalf("global router.tiers: %+v %v", rc.Tiers, err)
+	}
+}

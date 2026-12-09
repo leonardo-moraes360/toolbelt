@@ -63,6 +63,39 @@ const (
 	PermRunTests = "run_tests"
 )
 
+// Tier is a logical model tier requested by a ticket (cheap, standard, strong).
+// Empty means unset (router uses default worker config).
+type Tier string
+
+const (
+	TierCheap    Tier = "cheap"
+	TierStandard Tier = "standard"
+	TierStrong   Tier = "strong"
+)
+
+// AllTiers lists valid logical model tiers in ascending order.
+var AllTiers = []Tier{TierCheap, TierStandard, TierStrong}
+
+func (t Tier) Valid() bool {
+	switch t {
+	case TierCheap, TierStandard, TierStrong:
+		return true
+	}
+	return false
+}
+
+// ParseTier parses a logical model tier; empty string is accepted as unset.
+func ParseTier(s string) (Tier, error) {
+	v := Tier(strings.ToLower(strings.TrimSpace(s)))
+	if v == "" {
+		return "", nil
+	}
+	if !v.Valid() {
+		return "", fmt.Errorf("invalid tier %q (use cheap, standard or strong)", s)
+	}
+	return v, nil
+}
+
 // DefaultPermissions applies when a ticket declares no permissions.
 func DefaultPermissions() []string { return []string{PermRead, PermWrite, PermRunTests} }
 
@@ -116,6 +149,7 @@ type Ticket struct {
 	Description  string        `yaml:"description,omitempty" json:"description,omitempty"`
 	Status       Status        `yaml:"status" json:"status"`
 	Priority     int           `yaml:"priority" json:"priority"`
+	Tier         Tier          `yaml:"tier,omitempty" json:"tier,omitempty"`
 	CreatedAt    time.Time     `yaml:"created_at" json:"created_at"`
 	UpdatedAt    time.Time     `yaml:"updated_at" json:"updated_at"`
 	Mandate      Mandate       `yaml:"mandate" json:"mandate"`
@@ -179,6 +213,9 @@ func (t *Ticket) Validate() error {
 	}
 	if t.Status != "" && !t.Status.Valid() {
 		return fmt.Errorf("invalid status %q", t.Status)
+	}
+	if t.Tier != "" && !t.Tier.Valid() {
+		return fmt.Errorf("invalid tier %q (use cheap, standard or strong)", t.Tier)
 	}
 	for _, p := range t.Mandate.Permissions {
 		switch p {

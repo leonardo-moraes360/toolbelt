@@ -60,6 +60,7 @@ func registerTicketTools() {
 				"accept":      {Type: "array", Items: &Property{Type: "string"}, Description: "Acceptance criteria"},
 				"dep":         {Type: "array", Items: &Property{Type: "string"}, Description: "Dependency IDs"},
 				"priority":    {Type: "integer", Description: "Priority (highest first)", Default: 0},
+				"tier":        {Type: "string", Description: "Logical model tier: cheap|standard|strong"},
 				"timeout":     {Type: "string", Description: "Timeout (ex.: 10m)"},
 				"dry_run":     {Type: "boolean", Description: "Validates without writing", Default: false},
 				"cwd":         cwdProp,
@@ -117,10 +118,15 @@ func handleTicketCreate(_ context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	tier, err := ticket.ParseTier(StringArg(args, "tier"))
+	if err != nil {
+		return nil, err
+	}
 	t := ticket.Ticket{
 		Title:        StringArg(args, "title"),
 		Description:  StringArg(args, "description"),
 		Priority:     IntArg(args, "priority", 0),
+		Tier:         tier,
 		Dependencies: StringSliceArg(args, "dep", nil),
 	}
 	t.Mandate.Scope = StringSliceArg(args, "scope", nil)
