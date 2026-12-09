@@ -36,8 +36,10 @@ func TestSandboxStartInteractivePipesAndClose(t *testing.T) {
 	}
 	var stderrHits atomic.Int32
 	sb := newTestSandbox(t, func() { stderrHits.Add(1) })
+	// Emit stderr before stdout so reading the stdout reply guarantees the
+	// child already wrote stderr before proc.Close() kills the process group.
 	proc, err := sb.Start(context.Background(), "sh", "-c",
-		`while IFS= read -r line; do echo "pid=$$:$line"; echo "err:$line" >&2; done`)
+		`while IFS= read -r line; do echo "err:$line" >&2; echo "pid=$$:$line"; done`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +70,7 @@ func TestSandboxStartInteractivePipesAndClose(t *testing.T) {
 	if err := proc.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	if stderrHits.Load() == 0 || !strings.Contains(proc.Stderr(), "err:turn-2") {
+	if stderrHits.Load() == 0 || !strings.Contains(proc.Stderr(), "err:turn-1") || !strings.Contains(proc.Stderr(), "err:turn-2") {
 		t.Fatalf("stderr hook/capture failed: hits=%d stderr=%q", stderrHits.Load(), proc.Stderr())
 	}
 }
