@@ -247,13 +247,8 @@ func validateOptions(opts *Options) error {
 			return err
 		}
 	}
-	if opts.Worktree {
-		if opts.Head != "" {
-			return &verify.UsageError{Msg: "--worktree cannot be combined with --head"}
-		}
-		if opts.ApprovedSHA != "" || opts.RequireApprovedSHA {
-			return &verify.UsageError{Msg: "--worktree cannot be combined with --approved-sha or --require-approved-sha"}
-		}
+	if err := validateWorktreeOptions(opts); err != nil {
+		return err
 	}
 	if _, err := verifyRulers(opts.Ruler); err != nil {
 		return err
@@ -270,16 +265,31 @@ func validateOptions(opts *Options) error {
 	}); err != nil {
 		return err
 	}
-	if !opts.DryRun && opts.VerifySandbox != nil && slices.Contains(opts.Ops, OpVerify) {
-		repo, err := resolveRepoDir(opts.RepoDir)
-		if err != nil {
-			return err
-		}
-		if err := verify.ValidateSandbox(repo, opts.VerifySandbox); err != nil {
-			return err
-		}
+	return validateVerifySandbox(opts)
+}
+
+func validateWorktreeOptions(opts *Options) error {
+	if !opts.Worktree {
+		return nil
+	}
+	if opts.Head != "" {
+		return &verify.UsageError{Msg: "--worktree cannot be combined with --head"}
+	}
+	if opts.ApprovedSHA != "" || opts.RequireApprovedSHA {
+		return &verify.UsageError{Msg: "--worktree cannot be combined with --approved-sha or --require-approved-sha"}
 	}
 	return nil
+}
+
+func validateVerifySandbox(opts *Options) error {
+	if opts.DryRun || opts.VerifySandbox == nil || !slices.Contains(opts.Ops, OpVerify) {
+		return nil
+	}
+	repo, err := resolveRepoDir(opts.RepoDir)
+	if err != nil {
+		return err
+	}
+	return verify.ValidateSandbox(repo, opts.VerifySandbox)
 }
 
 // verifyRulers parses the verify op's ruler list; visual needs a browser and

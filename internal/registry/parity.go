@@ -904,16 +904,9 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := StringArg(args, "base")
-	head := StringArg(args, "head")
-	worktree := BoolArg(args, "worktree", false)
-	if worktree {
-		if HasArg(args, "head") && head != "" {
-			return nil, &verify.UsageError{Msg: "worktree cannot be combined with head"}
-		}
-		head = ""
-	} else if head == "" {
-		head = "HEAD"
+	base, head, worktree, err := resolveStackRefsArg(args)
+	if err != nil {
+		return nil, err
 	}
 	timeoutStr := StringArg(args, "timeout")
 	if timeoutStr == "" {
@@ -991,6 +984,22 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 		TrustedEnvPassOnly: true,
 	}
 	return stack.Run(ctx, opts)
+}
+
+func resolveStackRefsArg(args map[string]any) (base, head string, worktree bool, err error) {
+	base = StringArg(args, "base")
+	head = StringArg(args, "head")
+	worktree = BoolArg(args, "worktree", false)
+	if worktree {
+		if HasArg(args, "head") && head != "" {
+			return "", "", false, &verify.UsageError{Msg: "worktree cannot be combined with head"}
+		}
+		return base, "", true, nil
+	}
+	if head == "" {
+		head = "HEAD"
+	}
+	return base, head, false, nil
 }
 
 func stackVerifySandbox(ops []stack.Op) (*verify.SandboxOptions, error) {
