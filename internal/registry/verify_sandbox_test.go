@@ -207,6 +207,7 @@ func TestTBVerifyAndStackSandboxConfigReadPath(t *testing.T) {
 	}{
 		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "test_cmd": cmd, "max_iter": 1}},
 		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "base": "HEAD", "head": "HEAD", "test_cmd": cmd, "max_iter": 1}},
+		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "worktree": true, "test_cmd": cmd, "max_iter": 1}},
 	} {
 		_ = os.Remove(probe)
 		_, errText := callToolMap(t, tc.tool, tc.args)
@@ -267,6 +268,7 @@ func TestTBVerifyAndStackFailsClosedWithoutLandlock(t *testing.T) {
 		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "test_cmd": "touch " + marker, "max_iter": 1}},
 		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "ruler": "coverage", "coverage_cmd": "touch " + marker, "coverage_pattern": `(\d+)%`, "min_coverage": 10}},
 		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "base": "HEAD", "head": "HEAD", "test_cmd": "touch " + marker, "max_iter": 1}},
+		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "worktree": true, "test_cmd": "touch " + marker, "max_iter": 1}},
 	} {
 		_, errText := callToolMap(t, tc.tool, tc.args)
 		if !strings.Contains(errText, "allow_unsandboxed") {
@@ -344,6 +346,7 @@ func TestTBVerifyAndStackEnvPassTrustBoundary(t *testing.T) {
 	}{
 		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "test_cmd": cmd, "max_iter": 1}},
 		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "base": "HEAD", "head": "HEAD", "test_cmd": cmd, "max_iter": 1}},
+		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "worktree": true, "test_cmd": cmd, "max_iter": 1}},
 	} {
 		assertEnvPassTrustBoundary(t, tc.tool, tc.args, envFile, outside)
 	}
@@ -419,5 +422,40 @@ func assertEnvPassArgEnforcement(t *testing.T, tool string, args map[string]any)
 	}
 	if _, errText := callToolMap(t, tool, withGoodPass); errText != "" {
 		t.Fatalf("%s: pass_env for trusted key should succeed, got %q", tool, errText)
+	}
+}
+
+// TestTBStackWorktreeRequireEnvAndLandlock verifies that MCP tb_stack with
+// worktree: true enforces base-ref verify.require_env before execution and
+// passes under Landlock once the required variable is set.
+func TestTBStackWorktreeRequireEnvAndLandlock(t *testing.T) {
+	requireLandlock(t)
+	useGlobalConfig(t, "")
+
+	repo := gitRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, ".toolbelt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, ".toolbelt", "config.yaml"), "verify:\n  test_cmd: \"true\"\n  require_env: [TB_WT_REQ]\nenv:\n  allow: [TB_WT_REQ]\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-m", "require_env config")
+	writeFile(t, filepath.Join(repo, "dirty.txt"), "uncommitted\n")
+
+	args := map[string]any{"cwd": repo, "ops": []any{"verify"}, "worktree": true, "max_iter": 1}
+
+	t.Setenv("TB_WT_REQ", "")
+	payload, errText := callToolMap(t, "tb_stack", args)
+	if errText != "" || payload["ok"] != false || payload["worktree"] != true {
+		t.Fatalf("tb_stack worktree missing require_env: err=%q payload=%v", errText, payload)
+	}
+	raw, _ := json.Marshal(payload)
+	if !strings.Contains(string(raw), `"missing_env":["TB_WT_REQ"]`) {
+		t.Fatalf("expected missing_env=[TB_WT_REQ], got %s", raw)
+	}
+
+	t.Setenv("TB_WT_REQ", "ready")
+	payload, errText = callToolMap(t, "tb_stack", args)
+	if errText != "" || payload["ok"] != true || payload["worktree"] != true {
+		t.Fatalf("tb_stack worktree with require_env set: err=%q payload=%v", errText, payload)
 	}
 }

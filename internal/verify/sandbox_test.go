@@ -72,6 +72,14 @@ func TestValidateSandboxFailsClosed(t *testing.T) {
 		t.Fatalf("coverage ruler must fail closed with SandboxError, got %v", err)
 	}
 
+	// Worktree mode must validate Landlock BEFORE the cfg.Worktree early return.
+	wtCfg := rulerCfg(dir)
+	wtCfg.Worktree = true
+	wtCfg.Sandbox = &SandboxOptions{ToolName: "tb_verify_run"}
+	if _, err := Run(context.Background(), &wtCfg); !IsSandboxError(err) {
+		t.Fatalf("worktree run must fail closed with SandboxError, got %v", err)
+	}
+
 	// Opting in via AllowUnsandboxed succeeds.
 	if err := ValidateSandbox(dir, &SandboxOptions{AllowUnsandboxed: true, ToolName: "tb_verify_run"}); err != nil {
 		t.Fatalf("AllowUnsandboxed should succeed, got %v", err)
@@ -117,5 +125,49 @@ func TestRunConfiguredCmdInSandboxTimeout(t *testing.T) {
 	// Ensure no stale temp dirs remain from our test's repo.
 	if _, err := os.Stat(filepath.Join(dir, "README")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorktreeSandboxTrustedEnvPassAndRequireEnv(t *testing.T) {
+	dir := goldenRepo(t)
+	base := commitConfig(t, dir, "verify:\n  test_cmd: \"true\"\n  require_env: [WORKTREE_REQ]\nenv:\n  allow: [WORKTREE_REQ]\n  pass: [REPO_SECRET]\n")
+	user := config.DefaultConfig()
+	user.Env.Pass = []string{"TRUSTED_SECRET"}
+
+	makeCfg := func() Config {
+		cfg := rulerCfg(dir)
+		cfg.BaseRef = base
+		cfg.Worktree = true
+		cfg.TrustedConfig = user
+		cfg.TrustedEnvPassOnly = true
+		cfg.Sandbox = &SandboxOptions{AllowUnsandboxed: true, ToolName: "tb_verify_run"}
+		return cfg
+	}
+
+	t.Setenv("WORKTREE_REQ", "")
+	cfg := makeCfg()
+	res, err := Run(context.Background(), &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictFail || res.Iterations != 0 || !slices.Equal(res.MissingEnv, []string{"WORKTREE_REQ"}) {
+		t.Fatalf("want pre-flight require_env FAIL with missing_env=[WORKTREE_REQ], got %+v", res)
+	}
+	warnings := strings.Join(res.Warnings, "\n")
+	if !strings.Contains(warnings, "ignored .toolbelt/config.yaml env.pass over MCP") {
+		t.Fatalf("want TrustedEnvPassOnly warning in worktree mode, got %v", res.Warnings)
+	}
+	if strings.Contains(warnings, "base resolves to head") {
+		t.Fatalf("worktree mode should not emit base-resolves-to-head warning: %v", res.Warnings)
+	}
+
+	t.Setenv("WORKTREE_REQ", "ok")
+	cfg = makeCfg()
+	res, err = Run(context.Background(), &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictPass || !slices.Equal(cfg.EnvPass, []string{"TRUSTED_SECRET"}) {
+		t.Fatalf("want PASS with trusted env.pass only, got verdict=%s env.pass=%v", res.Verdict, cfg.EnvPass)
 	}
 }

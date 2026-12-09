@@ -179,3 +179,59 @@ func TestStackCLINoBuildWithTestCmdOverride(t *testing.T) {
 		t.Fatal("stack --test-cmd + --no-build não deve rodar build do config")
 	}
 }
+
+func TestStackCLIWorktreeMode(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	tbBin := buildTB(t)
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "t@t")
+	git("config", "user.name", "t")
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-m", "base")
+
+	// Uncommitted edits (modified + untracked) evaluated with --worktree.
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\nfunc X() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package a\nfunc Y() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ticket := filepath.Join(t.TempDir(), "rd.md")
+	if err := os.WriteFile(ticket, []byte("---\ntitle: t\nscope:\n  - a.go\n  - b.go\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(tbBin, "stack", "guard", "drift", "--worktree", "--ticket", ticket)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("stack --worktree: %v\n%s", err, out)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(out, &payload); err != nil {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	if payload["ok"] != true || payload["worktree"] != true || payload["base_source"] != "head" {
+		t.Fatalf("unexpected stack --worktree payload: %s", out)
+	}
+
+	// Conflicting --worktree + --head -> exit 2.
+	out2, code := runTBCapture(t, tbBin, dir, "stack", "guard", "--worktree", "--head", "HEAD")
+	if code != 2 {
+		t.Fatalf("--worktree + --head must exit 2, got %d\n%s", code, out2)
+	}
+}

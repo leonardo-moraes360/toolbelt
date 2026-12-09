@@ -162,6 +162,47 @@ func TestResolveGuardRange(t *testing.T) {
 	}
 }
 
+func TestGuardCheckWorktreeCLI(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	tbBin := buildTB(t)
+	dir, _, _ := setupProtectedDiff(t)
+
+	// Clean worktree against HEAD -> exit 0, head_ref=WORKTREE, 0 violations.
+	out, err := runGuardFlags(tbBin, dir, "--worktree", "--json")
+	if err != nil {
+		t.Fatalf("clean worktree should exit 0: %v\n%s", err, out)
+	}
+	var res guard.CheckResult
+	if err := json.Unmarshal(extractJSONObject(out), &res); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, out)
+	}
+	if res.HeadRef != guard.WorktreeRef || len(res.Violations) != 0 {
+		t.Fatalf("clean worktree: got %+v", res)
+	}
+
+	// Uncommitted edit to protected path -> exit 1 with protected_path.
+	if err := os.WriteFile(filepath.Join(dir, "tests", "hidden", "sentinel.txt"), []byte("uncommitted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runGuardFlags(tbBin, dir, "--worktree", "--json")
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
+		t.Fatalf("protected uncommitted edit must exit 1, got %v\n%s", err, out)
+	}
+	assertGuardJSON(t, out, true)
+
+	// Conflicting flags -> exit 2 (usage error).
+	out, err = runGuardFlags(tbBin, dir, "--worktree", "--head", "HEAD")
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+		t.Fatalf("--worktree + --head must exit 2, got %v\n%s", err, out)
+	}
+	out, err = runGuardErr(tbBin, dir, "HEAD~1..HEAD", "--worktree")
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+		t.Fatalf("--worktree + positional range must exit 2, got %v\n%s", err, out)
+	}
+}
+
 func buildTB(t *testing.T) string {
 	t.Helper()
 	root := findModuleRoot(t)

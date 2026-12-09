@@ -250,11 +250,10 @@ func prepareRun(ctx context.Context, cfg *Config, wantCoverage bool) (context.Co
 	if cfg.MaxIterations == 0 {
 		cfg.MaxIterations = 3
 	}
-	base, head, err := gitref.ResolvePair(cfg.RepoDir, cfg.BaseRef, cfg.HeadRef)
+	base, head, err := resolveVerifyRefs(cfg)
 	if err != nil {
 		return ctx, nil, noop, err
 	}
-	cfg.BaseRef, cfg.HeadRef = base, head
 	st := &RunState{Config: cfg, BaseSHA: base, HeadSHA: head, WorkDir: cfg.RepoDir}
 	if err := applyRunConfig(cfg, st); err != nil {
 		return ctx, nil, noop, err
@@ -279,6 +278,9 @@ func prepareRun(ctx context.Context, cfg *Config, wantCoverage bool) (context.Co
 		st.BaseThresholds = &th
 		dropNoopMinCoverage(cfg, st, th)
 	}
+	if cfg.Worktree {
+		return ctx, st, noop, nil
+	}
 	hw, err := attachHeadWorkDir(cfg.RepoDir, head)
 	if err != nil {
 		return ctx, nil, noop, err
@@ -297,6 +299,27 @@ func prepareRun(ctx context.Context, cfg *Config, wantCoverage bool) (context.Co
 	return ctx, st, cleanup, nil
 }
 
+func resolveVerifyRefs(cfg *Config) (base, head string, err error) {
+	if cfg.Worktree {
+		head, err = gitref.Resolve(cfg.RepoDir, "HEAD")
+		if err != nil {
+			return "", "", fmt.Errorf("head: %w", err)
+		}
+		base, err = gitref.ResolveBase(cfg.RepoDir, cfg.BaseRef)
+		if err != nil {
+			return "", "", err
+		}
+		cfg.BaseRef, cfg.HeadRef = base, guard.WorktreeRef
+		return base, head, nil
+	}
+	base, head, err = gitref.ResolvePair(cfg.RepoDir, cfg.BaseRef, cfg.HeadRef)
+	if err != nil {
+		return "", "", err
+	}
+	cfg.BaseRef, cfg.HeadRef = base, head
+	return base, head, nil
+}
+
 // applyRunConfig applies R0 when the caller supplied a trusted config (the
 // verify and env sections; -c skips the repository file), then the caller's
 // overrides. Refs are already resolved to SHAs.
@@ -309,7 +332,13 @@ func applyRunConfig(cfg *Config, st *RunState) error {
 		st.Overrides = cfg.AppliedOverrides
 		return err
 	}
-	rc, err := loadVerifyConfig(cfg.RepoDir, cfg.BaseRef, cfg.HeadRef, cfg.TrustedConfig, config.File() != "", cfg.TrustedEnvPassOnly)
+	headForPinCheck := cfg.HeadRef
+	if cfg.Worktree {
+		// In --worktree mode, base (even when equal to HEAD) pins the committed
+		// config against uncommitted working-tree edits.
+		headForPinCheck = ""
+	}
+	rc, err := loadVerifyConfig(cfg.RepoDir, cfg.BaseRef, headForPinCheck, cfg.TrustedConfig, config.File() != "", cfg.TrustedEnvPassOnly)
 	if err != nil {
 		return err
 	}

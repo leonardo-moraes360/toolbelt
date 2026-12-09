@@ -9,6 +9,7 @@ import (
 
 	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
+	"github.com/leonardo-moraes360/toolbelt/internal/verify"
 )
 
 var guardCmd = &cobra.Command{
@@ -18,20 +19,33 @@ var guardCmd = &cobra.Command{
 
 var guardCheckCmd = &cobra.Command{
 	Use:   "check [base..head]",
-	Short: "Analyzes the diff between commits",
+	Short: "Analyzes the diff between commits (or the working tree with --worktree)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		base, head, err := resolveGuardRange(cmd, args)
-		if err != nil {
-			return err
-		}
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
 		}
-		res, err := guard.NewChecker(cwd).Check(base, head)
-		if err != nil {
-			return err
+		worktree, _ := cmd.Flags().GetBool("worktree")
+		var res *guard.CheckResult
+		if worktree {
+			base, err := resolveGuardWorktreeBase(cmd, args)
+			if err != nil {
+				return err
+			}
+			res, err = guard.NewChecker(cwd).CheckWorktree(base)
+			if err != nil {
+				return err
+			}
+		} else {
+			base, head, err := resolveGuardRange(cmd, args)
+			if err != nil {
+				return err
+			}
+			res, err = guard.NewChecker(cwd).Check(base, head)
+			if err != nil {
+				return err
+			}
 		}
 		if jsonOutput {
 			if err := emitJSON(envelope.Guard, res); err != nil {
@@ -46,6 +60,23 @@ var guardCheckCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+func resolveGuardWorktreeBase(cmd *cobra.Command, args []string) (string, error) {
+	if len(args) > 0 {
+		return "", &verify.UsageError{Msg: "--worktree cannot be combined with a positional base..head range; use --base <ref>"}
+	}
+	if cmd.Flags().Changed("head") {
+		return "", &verify.UsageError{Msg: "--worktree cannot be combined with --head"}
+	}
+	base, _ := cmd.Flags().GetString("base")
+	if !cmd.Flags().Changed("base") {
+		base = "HEAD"
+	}
+	if strings.TrimSpace(base) == "" {
+		return "", &verify.UsageError{Msg: "--base must not be empty"}
+	}
+	return base, nil
 }
 
 func printGuardText(res *guard.CheckResult) {
@@ -84,7 +115,8 @@ func hasStrictError(violations []guard.Violation) bool {
 
 func init() {
 	guardCheckCmd.Flags().Bool("warn-only", false, "do not fail the exit code on SeverityError (opt-out of the CI-safe default)")
-	guardCheckCmd.Flags().String("base", "HEAD~1", "base ref")
+	guardCheckCmd.Flags().String("base", "HEAD~1", "base ref (defaults to HEAD with --worktree)")
 	guardCheckCmd.Flags().String("head", "HEAD", "head ref")
+	guardCheckCmd.Flags().Bool("worktree", false, "evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head")
 	guardCmd.AddCommand(guardCheckCmd)
 }

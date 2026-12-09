@@ -15,8 +15,12 @@ func runEgm(ctx context.Context, opts *Options, shared *Shared) (StepResult, err
 	if err != nil {
 		return StepResult{}, err
 	}
+	egmHead := shared.Head
+	if shared.Worktree && shared.HeadSHA != "" {
+		egmHead = shared.HeadSHA
+	}
 	res, err := egm.Gate(ctx, &egm.GateOptions{
-		RepoDir: repo, Base: shared.Base, Head: shared.Head, Docs: opts.EgmDocs, Strict: opts.Strict,
+		RepoDir: repo, Base: shared.Base, Head: egmHead, Docs: opts.EgmDocs, Strict: opts.Strict,
 		ConfigFile: opts.EgmConfig, Mode: opts.EgmMode, AllowOffline: opts.EgmAllowOffline,
 	})
 	if err != nil {

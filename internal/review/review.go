@@ -63,6 +63,7 @@ type Config struct {
 	RepoDir            string
 	BaseRef            string
 	HeadRef            string
+	Worktree           bool
 	ApprovedSHA        string
 	ApprovedBase       string
 	RequireApprovedSHA bool
@@ -121,7 +122,8 @@ func Run(cfg *Config) (*Report, error) {
 		return nil, err
 	}
 	applyTicketBaseRef(cfg, ticket)
-	if err := pinGitRefs(cfg); err != nil {
+	headCommit, err := pinGitRefs(cfg)
+	if err != nil {
 		return nil, err
 	}
 
@@ -146,7 +148,7 @@ func Run(cfg *Config) (*Report, error) {
 	}
 
 	drift := DetectDrift(ticket, changed, cfg.BaseRef)
-	enrichDriftBase(cfg.RepoDir, drift, cfg.HeadRef)
+	enrichDriftBase(cfg.RepoDir, drift, headCommit)
 	report.Drift = drift
 
 	if err := attachPinnedApproval(cfg, report, drift); err != nil {
@@ -169,6 +171,17 @@ func applyTicketBaseRef(cfg *Config, ticket *TicketScope) {
 }
 
 func attachPinnedApproval(cfg *Config, report *Report, drift *DriftReport) error {
+	if cfg.Worktree {
+		if cfg.RequireApprovedSHA || strings.TrimSpace(cfg.ApprovedSHA) != "" {
+			return fmt.Errorf("--worktree cannot be combined with --approved-sha or --require-approved-sha")
+		}
+		pinned := &PinnedApproval{Checked: false}
+		report.PinnedApproval = pinned
+		if drift != nil {
+			drift.PinnedApproval = pinned
+		}
+		return nil
+	}
 	if cfg.RequireApprovedSHA && strings.TrimSpace(cfg.ApprovedSHA) == "" {
 		return fmt.Errorf("approved-sha required (require_approved_sha)")
 	}
@@ -1371,19 +1384,35 @@ func loadInvariants(repo string) ([]mem.Invariant, error) {
 	return mem.NewStore(dir).List("", false)
 }
 
-func pinGitRefs(cfg *Config) error {
+func pinGitRefs(cfg *Config) (string, error) {
+	if cfg.Worktree {
+		headCommit, err := gitref.Resolve(cfg.RepoDir, "HEAD")
+		if err != nil {
+			return "", fmt.Errorf("head: %w", err)
+		}
+		base, err := gitref.ResolveBase(cfg.RepoDir, cfg.BaseRef)
+		if err != nil {
+			return "", err
+		}
+		cfg.BaseRef = base
+		cfg.HeadRef = git.WorktreeRef
+		return headCommit, nil
+	}
 	base, head, err := gitref.ResolvePair(cfg.RepoDir, cfg.BaseRef, cfg.HeadRef)
 	if err != nil {
-		return err
+		return "", err
 	}
 	cfg.BaseRef = base
 	cfg.HeadRef = head
-	return nil
+	return head, nil
 }
 
 func resolveChanged(cfg *Config) ([]string, error) {
 	if cfg.Shared != nil && cfg.Shared.HasChanged {
 		return cfg.Shared.Changed, nil
+	}
+	if cfg.Worktree {
+		return git.WorktreeChangedFiles(cfg.RepoDir, cfg.BaseRef)
 	}
 	return listChangedFiles(cfg.RepoDir, cfg.BaseRef, cfg.HeadRef)
 }
@@ -1391,6 +1420,9 @@ func resolveChanged(cfg *Config) ([]string, error) {
 func resolveDiff(cfg *Config) (string, error) {
 	if cfg.Shared != nil && cfg.Shared.HasDiff {
 		return cfg.Shared.Diff, nil
+	}
+	if cfg.Worktree {
+		return git.WorktreeUnifiedDiff(cfg.RepoDir, cfg.BaseRef, -1)
 	}
 	return gitDiff(cfg.RepoDir, cfg.BaseRef, cfg.HeadRef)
 }

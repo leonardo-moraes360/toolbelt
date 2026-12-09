@@ -835,6 +835,11 @@
             "type": "boolean",
             "description": "true to not set strict_fail on SeverityError (opt-out)",
             "default": false
+          },
+          "worktree": {
+            "type": "boolean",
+            "description": "Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against base instead of head",
+            "default": false
           }
         }
       },
@@ -1592,6 +1597,11 @@
           "warn_only": {
             "type": "boolean",
             "description": "guard: does not flag failure on SeverityError",
+            "default": false
+          },
+          "worktree": {
+            "type": "boolean",
+            "description": "Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against base instead of head",
             "default": false
           }
         },

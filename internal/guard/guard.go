@@ -77,16 +77,54 @@ var defaultProtectedPaths = []string{
 	".toolbelt/guard.yaml",
 }
 
+// WorktreeRef is the HeadRef reported when guard evaluates uncommitted
+// working-tree changes instead of a committed head ref.
+const WorktreeRef = git.WorktreeRef
+
+// CheckOptions configures a guard check. When Worktree is true, the working
+// tree (staged, unstaged, and untracked non-ignored files) is compared against
+// BaseRef instead of comparing BaseRef to HeadRef.
+type CheckOptions struct {
+	BaseRef        string
+	HeadRef        string
+	Worktree       bool
+	NameStatus     string
+	UnifiedDiff    string
+	HasUnifiedDiff bool
+}
+
 func NewChecker(repoDir string) *Checker {
 	return &Checker{repoDir: repoDir}
 }
 
 func (c *Checker) Check(baseRef, headRef string) (*CheckResult, error) {
-	return c.CheckDiff(baseRef, headRef, "")
+	return c.CheckWithOptions(&CheckOptions{BaseRef: baseRef, HeadRef: headRef})
 }
 
 func (c *Checker) CheckDiff(baseRef, headRef, nameStatus string) (*CheckResult, error) {
-	base, head, err := gitref.ResolvePair(c.repoDir, baseRef, headRef)
+	return c.CheckWithOptions(&CheckOptions{BaseRef: baseRef, HeadRef: headRef, NameStatus: nameStatus})
+}
+
+// CheckWorktree checks uncommitted working-tree changes (staged, unstaged, and
+// untracked non-ignored files) against baseRef. Protected paths and the base
+// verify config are still anchored to the committed baseRef.
+func (c *Checker) CheckWorktree(baseRef string) (*CheckResult, error) {
+	return c.CheckWithOptions(&CheckOptions{BaseRef: baseRef, Worktree: true})
+}
+
+// CheckWithOptions runs guard using the given options.
+func (c *Checker) CheckWithOptions(opts *CheckOptions) (*CheckResult, error) {
+	if opts == nil {
+		opts = &CheckOptions{}
+	}
+	if opts.Worktree {
+		return c.checkWorktree(opts)
+	}
+	return c.checkCommitted(opts)
+}
+
+func (c *Checker) checkCommitted(opts *CheckOptions) (*CheckResult, error) {
+	base, head, err := gitref.ResolvePair(c.repoDir, opts.BaseRef, opts.HeadRef)
 	if err != nil {
 		return nil, err
 	}
@@ -96,12 +134,16 @@ func (c *Checker) CheckDiff(baseRef, headRef, nameStatus string) (*CheckResult, 
 	}
 	c.protectedPaths = paths
 
-	diff := nameStatus
+	diff := opts.NameStatus
 	if diff == "" {
 		diff, err = c.gitDiff(base, head)
 		if err != nil {
 			return nil, err
 		}
+	}
+	addedByFile, err := c.committedAddedLines(base, head, opts)
+	if err != nil {
+		return nil, err
 	}
 	res := &CheckResult{
 		BaseRef:      base,
@@ -109,7 +151,95 @@ func (c *Checker) CheckDiff(baseRef, headRef, nameStatus string) (*CheckResult, 
 		RulesChecked: len(c.protectedPaths),
 		Violations:   []Violation{},
 	}
-	for _, cf := range parseDiff(diff) {
+	c.evaluateChanges(res, parseDiff(diff), addedByFile, nil, func(path string) (string, error) {
+		return c.gitShow(head, path)
+	})
+	vcv, err := c.checkVerifyConfig(base, head)
+	if err != nil {
+		return nil, err
+	}
+	res.Violations = append(res.Violations, vcv...)
+	return res, nil
+}
+
+func (c *Checker) checkWorktree(opts *CheckOptions) (*CheckResult, error) {
+	base, err := gitref.ResolveBase(c.repoDir, opts.BaseRef)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := c.loadProtectedPaths(base)
+	if err != nil {
+		return nil, err
+	}
+	c.protectedPaths = paths
+
+	repoRoot := git.Toplevel(c.repoDir)
+	diff := opts.NameStatus
+	var untrackedSet map[string]bool
+	if diff == "" {
+		var untracked []string
+		diff, untracked, err = git.WorktreeNameStatus(repoRoot, base)
+		if err != nil {
+			return nil, err
+		}
+		if len(untracked) > 0 {
+			untrackedSet = make(map[string]bool, len(untracked))
+			for _, u := range untracked {
+				untrackedSet[filepath.ToSlash(u)] = true
+			}
+		}
+	}
+	addedByFile, err := c.worktreeAddedLines(repoRoot, base, opts)
+	if err != nil {
+		return nil, err
+	}
+	res := &CheckResult{
+		BaseRef:      base,
+		HeadRef:      WorktreeRef,
+		RulesChecked: len(c.protectedPaths),
+		Violations:   []Violation{},
+	}
+	c.evaluateChanges(res, parseDiff(diff), addedByFile, untrackedSet, func(path string) (string, error) {
+		return readWorktreeFile(repoRoot, path)
+	})
+	vcv, err := c.checkVerifyConfigWorktree(repoRoot, base)
+	if err != nil {
+		return nil, err
+	}
+	res.Violations = append(res.Violations, vcv...)
+	return res, nil
+}
+
+func (c *Checker) committedAddedLines(base, head string, opts *CheckOptions) (map[string]map[int]bool, error) {
+	if opts.HasUnifiedDiff {
+		return parseAddedLines(opts.UnifiedDiff), nil
+	}
+	udiff, err := c.gitUnifiedDiff(base, head)
+	if err != nil {
+		return nil, err
+	}
+	return parseAddedLines(udiff), nil
+}
+
+func (c *Checker) worktreeAddedLines(repoRoot, base string, opts *CheckOptions) (map[string]map[int]bool, error) {
+	if opts.HasUnifiedDiff {
+		return parseAddedLines(opts.UnifiedDiff), nil
+	}
+	udiff, err := git.WorktreeUnifiedDiff(repoRoot, base, 0)
+	if err != nil {
+		return nil, err
+	}
+	return parseAddedLines(udiff), nil
+}
+
+func (c *Checker) evaluateChanges(
+	res *CheckResult,
+	changes []changed,
+	addedByFile map[string]map[int]bool,
+	untrackedSet map[string]bool,
+	readContent func(path string) (string, error),
+) {
+	for _, cf := range changes {
 		if cf.testRemoved {
 			res.Violations = append(res.Violations, Violation{
 				Type: ViolationTestDeletion, File: cf.path, Message: "test removed", Severity: SeverityError,
@@ -128,18 +258,13 @@ func (c *Checker) CheckDiff(baseRef, headRef, nameStatus string) (*CheckResult, 
 		if cf.deleted {
 			continue
 		}
-		content, showErr := c.gitShow(head, cf.path)
-		if showErr != nil {
+		content, readErr := readContent(cf.path)
+		if readErr != nil {
 			continue
 		}
-		res.Violations = append(res.Violations, c.scanContent(content, cf.path)...)
+		slashPath := filepath.ToSlash(cf.path)
+		res.Violations = append(res.Violations, c.scanContent(content, cf.path, addedByFile[slashPath], untrackedSet[slashPath])...)
 	}
-	vcv, err := c.checkVerifyConfig(base, head)
-	if err != nil {
-		return nil, err
-	}
-	res.Violations = append(res.Violations, vcv...)
-	return res, nil
 }
 
 func (c *Checker) loadProtectedPaths(baseRef string) ([]protectedEntry, error) {
@@ -213,6 +338,11 @@ type changed struct {
 
 func (c *Checker) gitDiff(base, head string) (string, error) {
 	out, err := git.Output(c.repoDir, "diff", "--name-status", "-z", "-M", "--end-of-options", base+".."+head)
+	return string(out), err
+}
+
+func (c *Checker) gitUnifiedDiff(base, head string) (string, error) {
+	out, err := git.Output(c.repoDir, "-c", "core.quotepath=false", "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--end-of-options", base+".."+head)
 	return string(out), err
 }
 
@@ -431,40 +561,75 @@ func nextGlobPiece(pattern string, i int) (next int, piece string, err error) {
 	}
 }
 
-func (c *Checker) scanContent(content, rel string) []Violation {
+func (c *Checker) scanContent(content, rel string, addedLines map[int]bool, allAdded bool) []Violation {
 	switch strings.ToLower(filepath.Ext(rel)) {
 	case ".go":
-		return c.scanGo(content, rel)
+		return c.scanGo(content, rel, addedLines, allAdded)
 	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs":
-		return scanJS(content, rel)
+		return scanJS(content, rel, addedLines, allAdded)
 	default:
 		return nil
 	}
 }
 
-func (c *Checker) scanGo(content, rel string) []Violation {
+func (c *Checker) scanGo(content, rel string, addedLines map[int]bool, allAdded bool) []Violation {
 	var v []Violation
 	fset := token.NewFileSet()
-	node, err := parser.ParseFile(fset, rel, content, 0)
+	node, err := parser.ParseFile(fset, rel, content, parser.ParseComments)
 	if err != nil {
 		return v
 	}
+	envSkipLines := goEnvSkipCommentLines(fset, node.Comments)
 	ast.Inspect(node, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if ok && sel.Sel.Name == "Skip" {
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "t" {
-				pos := fset.Position(call.Pos())
-				v = append(v, Violation{Type: ViolationTestSkip, File: rel, Line: pos.Line, Message: "t.Skip()", Severity: SeverityWarning})
-			}
+		if !ok || sel.Sel.Name != "Skip" {
+			return true
 		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok || id.Name != "t" {
+			return true
+		}
+		startLine := fset.Position(call.Pos()).Line
+		endLine := fset.Position(call.End()).Line
+		if !lineRangeAdded(startLine, endLine, addedLines, allAdded) {
+			return true
+		}
+		if envSkipLines[startLine] || envSkipLines[endLine] || envSkipLines[startLine-1] {
+			return true
+		}
+		v = append(v, Violation{Type: ViolationTestSkip, File: rel, Line: startLine, Message: "t.Skip()", Severity: SeverityWarning})
 		return true
 	})
 	v = append(v, scanEnv(content, rel)...)
 	return v
+}
+
+func goEnvSkipCommentLines(fset *token.FileSet, groups []*ast.CommentGroup) map[int]bool {
+	lines := map[int]bool{}
+	for _, g := range groups {
+		for _, cm := range g.List {
+			if isEnvSkipComment(cm.Text) {
+				lines[fset.Position(cm.Pos()).Line] = true
+			}
+		}
+	}
+	return lines
+}
+
+func lineRangeAdded(startLine, endLine int, addedLines map[int]bool, allAdded bool) bool {
+	if allAdded {
+		return true
+	}
+	for line := startLine; line <= endLine; line++ {
+		if addedLines[line] {
+			return true
+		}
+	}
+	return false
 }
 
 var envPatterns = []*regexp.Regexp{
@@ -503,23 +668,27 @@ var (
 	}
 )
 
-func scanJS(content, rel string) []Violation {
+func scanJS(content, rel string, addedLines map[int]bool, allAdded bool) []Violation {
 	var v []Violation
-	for i, line := range strings.Split(content, "\n") {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		for _, re := range jsSkipRes {
-			if re.MatchString(line) {
-				v = append(v, Violation{
-					Type: ViolationTestSkip, File: rel, Line: i + 1,
-					Message: "weakened JS/TS test (skip/only)", Severity: SeverityWarning,
-					Context: trimmed,
-				})
-				break
+		lineNo := i + 1
+		if (allAdded || addedLines[lineNo]) && !hasJSEnvSkip(lines, i) {
+			for _, re := range jsSkipRes {
+				if re.MatchString(line) {
+					v = append(v, Violation{
+						Type: ViolationTestSkip, File: rel, Line: lineNo,
+						Message: "weakened JS/TS test (skip/only)", Severity: SeverityWarning,
+						Context: trimmed,
+					})
+					break
+				}
 			}
 		}
 		if trivialJSAssert(line) {
 			v = append(v, Violation{
-				Type: ViolationTrivialAssert, File: rel, Line: i + 1,
+				Type: ViolationTrivialAssert, File: rel, Line: lineNo,
 				Message: "trivial JS/TS assertion", Severity: SeverityError,
 				Context: trimmed,
 			})

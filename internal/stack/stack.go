@@ -76,6 +76,7 @@ type Options struct {
 	RepoDir            string
 	Base               string
 	Head               string
+	Worktree           bool
 	Ops                []Op
 	FailFast           bool
 	Jobs               int
@@ -149,6 +150,10 @@ type Shared struct {
 	RepoDir string
 	Base    string
 	Head    string
+	// HeadSHA is the resolved HEAD commit SHA (equals Head in committed mode,
+	// or the current HEAD commit when Worktree is true).
+	HeadSHA  string
+	Worktree bool
 	// BaseSource says where Base came from (BaseSource* constants).
 	BaseSource string
 	FileConfig *config.Config
@@ -186,10 +191,11 @@ type Result struct {
 	OK   bool `json:"ok"`
 	Warn bool `json:"warn,omitempty"`
 	// Base is the resolved base SHA and BaseSource where it came from:
-	// flag, ticket, merge-base or parent (HEAD~1). Empty when the refs
+	// flag, ticket, merge-base, head or parent (HEAD~1). Empty when the refs
 	// could not be resolved.
 	Base            string       `json:"base,omitempty"`
 	BaseSource      string       `json:"base_source,omitempty"`
+	Worktree        bool         `json:"worktree,omitempty"`
 	Steps           []StepResult `json:"steps"`
 	TotalDurationMs float64      `json:"total_duration_ms"`
 }
@@ -241,6 +247,9 @@ func validateOptions(opts *Options) error {
 			return err
 		}
 	}
+	if err := validateWorktreeOptions(opts); err != nil {
+		return err
+	}
 	if _, err := verifyRulers(opts.Ruler); err != nil {
 		return err
 	}
@@ -256,16 +265,31 @@ func validateOptions(opts *Options) error {
 	}); err != nil {
 		return err
 	}
-	if !opts.DryRun && opts.VerifySandbox != nil && slices.Contains(opts.Ops, OpVerify) {
-		repo, err := resolveRepoDir(opts.RepoDir)
-		if err != nil {
-			return err
-		}
-		if err := verify.ValidateSandbox(repo, opts.VerifySandbox); err != nil {
-			return err
-		}
+	return validateVerifySandbox(opts)
+}
+
+func validateWorktreeOptions(opts *Options) error {
+	if !opts.Worktree {
+		return nil
+	}
+	if opts.Head != "" {
+		return &verify.UsageError{Msg: "--worktree cannot be combined with --head"}
+	}
+	if opts.ApprovedSHA != "" || opts.RequireApprovedSHA {
+		return &verify.UsageError{Msg: "--worktree cannot be combined with --approved-sha or --require-approved-sha"}
 	}
 	return nil
+}
+
+func validateVerifySandbox(opts *Options) error {
+	if opts.DryRun || opts.VerifySandbox == nil || !slices.Contains(opts.Ops, OpVerify) {
+		return nil
+	}
+	repo, err := resolveRepoDir(opts.RepoDir)
+	if err != nil {
+		return err
+	}
+	return verify.ValidateSandbox(repo, opts.VerifySandbox)
 }
 
 // verifyRulers parses the verify op's ruler list; visual needs a browser and
@@ -308,7 +332,7 @@ func Run(ctx context.Context, opts *Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	out.Base, out.BaseSource = shared.Base, shared.BaseSource
+	out.Base, out.BaseSource, out.Worktree = shared.Base, shared.BaseSource, shared.Worktree
 	for i := range out.Steps {
 		out.Warn = out.Warn || out.Steps[i].Warn
 	}
@@ -531,16 +555,20 @@ func Prepare(ctx context.Context, opts *Options) (*Shared, error) {
 	if err != nil {
 		return nil, err
 	}
-	base, head, baseSource, err := resolveStackRefs(repo, opts)
+	base, head, headSHA, baseSource, err := resolveStackRefs(repo, opts)
 	if err != nil {
 		return nil, err
 	}
 	loaders := opts.Loaders
 	if loaders == nil {
-		loaders = defaultLoaders()
+		if opts.Worktree {
+			loaders = worktreeLoaders()
+		} else {
+			loaders = defaultLoaders()
+		}
 	}
 
-	shared := &Shared{RepoDir: repo, Base: base, Head: head, BaseSource: baseSource}
+	shared := &Shared{RepoDir: repo, Base: base, Head: head, HeadSHA: headSHA, Worktree: opts.Worktree, BaseSource: baseSource}
 	if fileCfg, err := config.Load(); err == nil {
 		shared.FileConfig = fileCfg
 	}
@@ -571,24 +599,36 @@ func resolveRepoDir(repo string) (string, error) {
 	return os.Getwd()
 }
 
-func resolveStackRefs(repo string, opts *Options) (base, head, source string, err error) {
+func resolveStackRefs(repo string, opts *Options) (base, head, headSHA, source string, err error) {
+	if opts.Worktree {
+		headSHA, err = gitref.Resolve(repo, "HEAD")
+		if err != nil {
+			return "", "", "", "", fmt.Errorf("head: %w", err)
+		}
+		base, source = resolveEffectiveBase(repo, opts.Base, "HEAD", opts.Ticket, true)
+		base, err = gitref.ResolveBase(repo, base)
+		if err != nil {
+			return "", "", "", "", err
+		}
+		return base, git.WorktreeRef, headSHA, source, nil
+	}
 	head = opts.Head
 	if head == "" {
 		head = "HEAD"
 	}
-	base, source = resolveEffectiveBase(repo, opts.Base, head, opts.Ticket)
+	base, source = resolveEffectiveBase(repo, opts.Base, head, opts.Ticket, false)
 	base, head, err = gitref.ResolvePair(repo, base, head)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	if opts.ApprovedSHA != "" {
 		approved, resolveErr := gitref.Resolve(repo, opts.ApprovedSHA)
 		if resolveErr != nil {
-			return "", "", "", fmt.Errorf("approved-sha: %w", resolveErr)
+			return "", "", "", "", fmt.Errorf("approved-sha: %w", resolveErr)
 		}
 		opts.ApprovedSHA = approved
 	}
-	return base, head, source, nil
+	return base, head, head, source, nil
 }
 
 func defaultLoaders() *Loaders {
@@ -601,8 +641,25 @@ func defaultLoaders() *Loaders {
 	}
 }
 
+func worktreeLoaders() *Loaders {
+	return &Loaders{
+		UnifiedDiff: func(repo, base, _ string) (string, error) {
+			return git.WorktreeUnifiedDiff(repo, base, -1)
+		},
+		NameStatus: func(repo, base, _ string) (string, error) {
+			ns, _, err := git.WorktreeNameStatus(repo, base)
+			return ns, err
+		},
+		ChangedFiles: func(repo, base, _ string) ([]string, error) {
+			return git.WorktreeChangedFiles(repo, base)
+		},
+		Invariants: loadInvariants,
+		GraphIndex: loadGraphIndex,
+	}
+}
+
 func gitUnifiedDiff(repo, base, head string) (string, error) {
-	out, err := git.Output(repo, "diff", "--end-of-options", base+"..."+head)
+	out, err := git.Output(repo, "-c", "core.quotepath=false", "diff", "-M", "--no-color", "--no-ext-diff", "--end-of-options", base+"..."+head)
 	if err != nil {
 		return "", err
 	}
@@ -701,7 +758,10 @@ func buildVerifyConfig(opts *Options, shared *Shared) (verify.Config, error) {
 	cfg := verify.DefaultConfig(shared.RepoDir)
 	cfg.BaseRef = shared.Base
 	cfg.HeadRef = shared.Head
+	cfg.Worktree = shared.Worktree
 	cfg.NameStatusDiff = shared.NameStatus
+	cfg.UnifiedDiff = shared.Diff
+	cfg.HasUnifiedDiff = true
 	cfg.DryRun = opts.DryRun
 	trusted, err := config.LoadTrusted()
 	if err != nil {
@@ -794,6 +854,7 @@ func runReview(ctx context.Context, opts *Options, shared *Shared) (StepResult, 
 	cfg.BaseRef = shared.Base
 	cfg.BaseExplicit = true
 	cfg.HeadRef = shared.Head
+	cfg.Worktree = shared.Worktree
 	cfg.ApprovedSHA = opts.ApprovedSHA
 	cfg.ApprovedBase = opts.ApprovedBase
 	cfg.RequireApprovedSHA = opts.RequireApprovedSHA
@@ -829,6 +890,7 @@ func runDrift(ctx context.Context, opts *Options, shared *Shared) (StepResult, e
 	cfg.BaseRef = shared.Base
 	cfg.BaseExplicit = true
 	cfg.HeadRef = shared.Head
+	cfg.Worktree = shared.Worktree
 	cfg.ApprovedSHA = opts.ApprovedSHA
 	cfg.ApprovedBase = opts.ApprovedBase
 	cfg.RequireApprovedSHA = opts.RequireApprovedSHA
@@ -855,7 +917,14 @@ func runGuard(ctx context.Context, opts *Options, shared *Shared) (StepResult, e
 	if err := ctx.Err(); err != nil {
 		return StepResult{}, err
 	}
-	res, err := guard.NewChecker(shared.RepoDir).CheckDiff(shared.Base, shared.Head, shared.NameStatus)
+	res, err := guard.NewChecker(shared.RepoDir).CheckWithOptions(&guard.CheckOptions{
+		BaseRef:        shared.Base,
+		HeadRef:        shared.Head,
+		Worktree:       shared.Worktree,
+		NameStatus:     shared.NameStatus,
+		UnifiedDiff:    shared.Diff,
+		HasUnifiedDiff: true,
+	})
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -985,6 +1054,7 @@ const (
 	BaseSourceFlag      = "flag"
 	BaseSourceTicket    = "ticket"
 	BaseSourceMergeBase = "merge-base"
+	BaseSourceHead      = "head"
 	BaseSourceParent    = "parent"
 )
 
@@ -995,11 +1065,11 @@ var defaultBranchCandidates = []string{"origin/HEAD", "origin/main", "origin/mas
 // resolveEffectiveBase picks the base. An explicit ref other than HEAD~1
 // is used as is. Otherwise the ticket's base_commit wins; then, only when
 // no base was given at all, the merge-base of head with the default
-// branch, so a branch is checked as a whole and not only its last commit;
-// HEAD~1 is the last resort (head on the default branch, no default branch,
-// unrelated histories). An explicit HEAD~1 keeps its old meaning: the
-// ticket's base_commit still wins, and no merge-base is looked up.
-func resolveEffectiveBase(repo, base, head, ticket string) (ref, source string) {
+// branch, so a branch is checked as a whole and not only its last commit.
+// In worktree mode, when no base was given and HEAD is already on the default
+// branch (or no default branch exists), HEAD is used so only uncommitted
+// changes are evaluated; otherwise HEAD~1 is the last resort.
+func resolveEffectiveBase(repo, base, head, ticket string, worktree bool) (ref, source string) {
 	if base != "" && base != gitref.DefaultBase {
 		return base, BaseSourceFlag
 	}
@@ -1010,6 +1080,9 @@ func resolveEffectiveBase(repo, base, head, ticket string) (ref, source string) 
 	if base == "" {
 		if mb, ok := defaultBranchMergeBase(repo, head); ok {
 			return mb, BaseSourceMergeBase
+		}
+		if worktree {
+			return "HEAD", BaseSourceHead
 		}
 	}
 	return gitref.DefaultBase, BaseSourceParent
