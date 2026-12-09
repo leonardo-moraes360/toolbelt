@@ -22,7 +22,7 @@ func TestNew(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("content:\n%s", b)
 	}
-	if c := check(t, v); !c.OK || c.Notes != 1 || len(c.Issues) != 0 {
+	if c := check(t, v); !c.OK || c.Notes != 1 || c.Errors != 0 || codes(c)["orphan_note"] != 1 {
 		t.Fatalf("check after new: %+v", c)
 	}
 	_, err = v.New(&NewOptions{Title: "SQLite adiado"})

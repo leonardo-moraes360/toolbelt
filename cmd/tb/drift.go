@@ -110,6 +110,7 @@ func printDriftReport(drift *review.DriftReport) {
 	for _, f := range drift.ForbiddenHit {
 		fmt.Printf("  - %s\n", f)
 	}
+	printVaultDecisions(drift.VaultDecisions)
 	if len(drift.OutOfScope) == 0 && len(drift.ForbiddenHit) == 0 && !drift.BaseMismatch &&
 		!pinnedApprovalMismatch(drift.PinnedApproval) {
 		fmt.Println("OK: no scope/base drift")

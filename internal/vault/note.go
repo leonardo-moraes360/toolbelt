@@ -53,9 +53,13 @@ type Note struct {
 	Name       string // file name without ".md"
 	Title      string
 	Type       string
+	Status     string
 	Source     string
 	Tags       []string
 	Aliases    []string
+	Refs       []string
+	Root       bool
+	Pinned     bool
 	Confidence *float64
 	Created    string
 	Updated    string
@@ -157,8 +161,12 @@ func (n *Note) frontmatter(src string, types []string) {
 var fieldParsers = map[string]func(n *Note, v *yaml.Node, types []string) string{
 	"title":      (*Note).parseTitle,
 	"type":       (*Note).parseType,
+	"status":     (*Note).parseStatus,
 	"tags":       (*Note).parseTags,
 	"aliases":    (*Note).parseAliases,
+	"refs":       (*Note).parseRefs,
+	"root":       func(n *Note, v *yaml.Node, _ []string) string { return parseBool(v, &n.Root) },
+	"pinned":     func(n *Note, v *yaml.Node, _ []string) string { return parseBool(v, &n.Pinned) },
 	"source":     (*Note).parseSource,
 	"confidence": (*Note).parseConfidence,
 	"created":    func(n *Note, v *yaml.Node, _ []string) string { return parseDate(v, &n.Created) },
@@ -220,6 +228,94 @@ func (n *Note) parseAliases(v *yaml.Node, _ []string) string {
 	}
 	n.Aliases = list
 	return ""
+}
+
+// validStatuses lists recognized frontmatter status values. Active statuses
+// map to true; inactive/closed statuses map to false.
+var validStatuses = map[string]bool{
+	"active":     true,
+	"accepted":   true,
+	"proposed":   true,
+	"superseded": false,
+	"deprecated": false,
+	"retired":    false,
+	"archived":   false,
+	"rejected":   false,
+}
+
+// IsActiveStatus reports whether a frontmatter status denotes an active note.
+// An empty status defaults to active.
+func IsActiveStatus(status string) bool {
+	if status == "" {
+		return true
+	}
+	active, ok := validStatuses[strings.ToLower(status)]
+	return ok && active
+}
+
+// IsActive reports whether the note is active (not superseded, deprecated,
+// retired, archived or rejected).
+func (n *Note) IsActive() bool {
+	return IsActiveStatus(n.Status)
+}
+
+func (n *Note) parseStatus(v *yaml.Node, _ []string) string {
+	s, ok := str(v)
+	if !ok {
+		return "must be a string"
+	}
+	lower := strings.ToLower(strings.TrimSpace(s))
+	if _, valid := validStatuses[lower]; !valid {
+		return "must be active, accepted, proposed, superseded, deprecated, retired, archived or rejected"
+	}
+	n.Status = lower
+	return ""
+}
+
+func (n *Note) parseRefs(v *yaml.Node, _ []string) string {
+	list, ok := strs(v)
+	if !ok {
+		return "must be a string or a list of strings"
+	}
+	seen := map[string]bool{}
+	for _, raw := range list {
+		clean, valid := cleanRef(raw)
+		if !valid {
+			n.issue("bad_ref", LevelError, n.line, raw, "")
+			continue
+		}
+		if !seen[clean] {
+			seen[clean] = true
+			n.Refs = append(n.Refs, clean)
+		}
+	}
+	return ""
+}
+
+func parseBool(v *yaml.Node, dst *bool) string {
+	if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
+		return "must be a boolean"
+	}
+	b, err := strconv.ParseBool(v.Value)
+	if err != nil {
+		return "must be a boolean"
+	}
+	*dst = b
+	return ""
+}
+
+// isOrphanExempt reports whether n is exempt from orphan_note warnings:
+// frontmatter root/pinned or an index/readme/home entry-point note.
+func (n *Note) isOrphanExempt() bool {
+	if n.Root || n.Pinned {
+		return true
+	}
+	switch strings.ToLower(n.Name) {
+	case "index", "readme", "home":
+		return true
+	default:
+		return false
+	}
 }
 
 func (n *Note) parseSource(v *yaml.Node, _ []string) string {

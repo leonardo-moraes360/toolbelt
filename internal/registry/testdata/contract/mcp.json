@@ -1875,7 +1875,7 @@
     {
       "name": "tb_vault_check",
       "tier": "experimental",
-      "description": "[experimental] Validates the vault; exit_code 1 on broken or ambiguous links, bad frontmatter or oversized notes (parity with tb vault check)",
+      "description": "[experimental] Validates the vault; exit_code 1 on broken or ambiguous links, bad frontmatter, missing invariants, bad refs or oversized notes (parity with tb vault check)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1895,7 +1895,7 @@
     {
       "name": "tb_vault_links",
       "tier": "experimental",
-      "description": "[experimental] Lists a note's outgoing wikilinks with state ok, broken, ambiguous, broken_fragment, attachment, missing_attachment (parity with tb vault links)",
+      "description": "[experimental] Lists a note's outgoing wikilinks with state ok, broken, ambiguous, broken_fragment, attachment, missing_attachment, invariant, retired_invariant, missing_invariant (parity with tb vault links)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1974,6 +1974,13 @@
             "type": "string",
             "description": "Subdirectory of the vault"
           },
+          "refs": {
+            "type": "array",
+            "description": "Repository-relative file or directory refs",
+            "items": {
+              "type": "string"
+            }
+          },
           "tags": {
             "type": "array",
             "description": "Tags matching ^[a-z0-9][a-z0-9/_-]*$",
@@ -1999,6 +2006,40 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "tb_vault_refs",
+      "tier": "experimental",
+      "description": "[experimental] Lists vault notes whose frontmatter refs match the given repository-relative paths or directory prefixes (parity with tb vault refs)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Absolute directory inside the repository; the vault is found from it (default: the server's working directory)"
+          },
+          "paths": {
+            "type": "array",
+            "description": "Repository-relative file paths or directory prefixes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string",
+            "description": "Only notes of this type (e.g. decision)"
+          }
+        },
+        "required": [
+          "paths"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       }
     },
