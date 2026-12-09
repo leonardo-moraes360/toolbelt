@@ -465,3 +465,44 @@ func TestFormatVersion(t *testing.T) {
 		t.Fatalf("newer version must be refused: %v", err)
 	}
 }
+
+func TestTicketTierParseValidateAndPersist(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Tier
+	}{
+		{"", ""},
+		{"cheap", TierCheap},
+		{" STANDARD ", TierStandard},
+		{"Strong", TierStrong},
+	} {
+		got, err := ParseTier(tc.in)
+		if err != nil || got != tc.want {
+			t.Fatalf("ParseTier(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
+		}
+	}
+	if _, err := ParseTier("ultra"); err == nil {
+		t.Fatal("ParseTier(ultra) should fail")
+	}
+
+	s := newStore(t)
+	created, err := s.Create(&Ticket{Title: "tiered", Tier: TierStrong})
+	if err != nil || created.Tier != TierStrong {
+		t.Fatalf("create tiered: %v %+v", err, created)
+	}
+	got, err := s.Get(created.ID)
+	if err != nil || got.Tier != TierStrong {
+		t.Fatalf("get tiered: %v %+v", err, got)
+	}
+	plain, err := s.Create(&Ticket{Title: "plain"})
+	if err != nil || plain.Tier != "" {
+		t.Fatalf("create plain: %v %+v", err, plain)
+	}
+	raw, err := os.ReadFile(s.Path(plain.ID))
+	if err != nil || strings.Contains(string(raw), "tier:") {
+		t.Fatalf("empty tier should be omitted in YAML: %v\n%s", err, raw)
+	}
+	if _, err := s.Create(&Ticket{Title: "bad", Tier: Tier("mega")}); err == nil {
+		t.Fatal("invalid tier should fail Create")
+	}
+}

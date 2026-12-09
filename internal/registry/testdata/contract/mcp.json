@@ -1670,6 +1670,10 @@
               "type": "string"
             }
           },
+          "tier": {
+            "type": "string",
+            "description": "Logical model tier: cheap|standard|strong"
+          },
           "timeout": {
             "type": "string",
             "description": "Timeout (ex.: 10m)"

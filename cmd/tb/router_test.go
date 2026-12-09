@@ -194,3 +194,69 @@ func TestRouterRunStalledExitsNonZero(t *testing.T) {
 		t.Fatalf("stalled deveria sair != 0 listando TKT-002: %v\n%s", err, out)
 	}
 }
+
+func TestRouterTiersSpendAndDisjointWavesCLI(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	c := &routerCLI{t: t, bin: buildTB(t), dir: routerTestRepo(t)}
+	c.must("ticket", "create", "--title", "cheap a", "--tier", "cheap", "--scope", "internal/a.go")
+	c.must("ticket", "create", "--title", "cheap overlap", "--tier", "cheap", "--scope", "internal/**")
+	c.must("ticket", "create", "--title", "strong disjoint", "--tier", "strong", "--scope", "docs/x.md")
+
+	if out := c.must("ticket", "show", "TKT-001"); !strings.Contains(out, "tier:") || !strings.Contains(out, "cheap") {
+		t.Fatalf("ticket show missing tier:\n%s", out)
+	}
+
+	trustedCfg := filepath.Join(t.TempDir(), "trusted.yaml")
+	cfgBody := `router:
+  max_workers: 2
+  tiers:
+    cheap:
+      profile: savings
+      model: mini
+      agent_cmd: ["sh", "-c", "echo ok > out-$TB_TICKET_ID.txt; echo '{\"tokens_in\":120,\"tokens_out\":30,\"cost_usd\":0.002}'"]
+    strong:
+      profile: deep
+      model: opus
+      agent_cmd: ["sh", "-c", "echo ok > out-$TB_TICKET_ID.txt; echo '{\"tokens_in\":400,\"tokens_out\":100,\"cost_usd\":0.02}'"]
+`
+	if err := os.WriteFile(trustedCfg, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Dry-run splits overlapping scope tickets (TKT-001 & TKT-002) into separate rounds.
+	var plan map[string]any
+	rawPlan := c.must("-c", trustedCfg, "router", "run", "--dry-run", "--json")
+	if err := json.Unmarshal([]byte(rawPlan), &plan); err != nil {
+		t.Fatalf("plan json: %v\n%s", err, rawPlan)
+	}
+	rounds := plan["rounds"].([]any)
+	if len(rounds) != 2 {
+		t.Fatalf("expected 2 disjoint rounds, got %d:\n%s", len(rounds), rawPlan)
+	}
+
+	// Real run records outcome.json and exposes spend summary in router status.
+	c.must("-c", trustedCfg, "router", "run", "--allow-unsandboxed")
+	assertRouterStatusSpend(t, c)
+}
+
+func assertRouterStatusSpend(t *testing.T, c *routerCLI) {
+	t.Helper()
+	var st map[string]any
+	rawStatus := c.must("router", "status", "--json")
+	if err := json.Unmarshal([]byte(rawStatus), &st); err != nil {
+		t.Fatalf("status json: %v\n%s", err, rawStatus)
+	}
+	spend, ok := st["spend"].(map[string]any)
+	if !ok || spend["attempts"] != float64(3) || spend["used"] != float64(3) || spend["tokens_in"] != float64(640) {
+		t.Fatalf("unexpected status spend: %v", st["spend"])
+	}
+	byTier, ok := spend["by_tier"].(map[string]any)
+	if !ok || byTier["cheap"] == nil || byTier["strong"] == nil {
+		t.Fatalf("unexpected by_tier: %v", spend["by_tier"])
+	}
+	if out := c.must("router", "status"); !strings.Contains(out, "spend:") || !strings.Contains(out, "tier cheap:") || !strings.Contains(out, "tier strong:") {
+		t.Fatalf("human status missing spend breakdown:\n%s", out)
+	}
+}

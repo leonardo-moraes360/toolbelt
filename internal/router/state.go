@@ -64,8 +64,9 @@ type State struct {
 
 type StatusReport struct {
 	State
-	Alive bool `json:"alive"`
-	Stale bool `json:"stale"` // state says running but the PID no longer exists
+	Alive bool          `json:"alive"`
+	Stale bool          `json:"stale"` // state says running but the PID no longer exists
+	Spend *SpendSummary `json:"spend,omitempty"`
 }
 
 func ReadState(root string) (*State, error) {
@@ -91,6 +92,9 @@ func LoadStatus(root string) (*StatusReport, error) {
 	rep := &StatusReport{State: *st}
 	rep.Alive = st.Status == StateRunning && PidAlive(st.PID)
 	rep.Stale = st.Status == StateRunning && !rep.Alive
+	if spend, err := SummarizeOutcomes(root); err == nil {
+		rep.Spend = spend
+	}
 	return rep, nil
 }
 

@@ -51,11 +51,13 @@ func loadRouterConfig(root string) (config.RouterConfig, *config.Config, error) 
 			cfg = fc
 		}
 	}
-	// router.bus only from trusted config: an agent that can write the
-	// repository must not repoint the router (docs/bus-router.md, B4b).
+	// router.bus and router.tiers only from trusted config: an agent that can
+	// write the repository must not repoint the router or swap worker commands.
 	cfg.Router.Bus = config.RouterBus{}
+	cfg.Router.Tiers = config.RouterTiers{}
 	if trusted, err := config.LoadTrusted(); err == nil {
 		cfg.Router.Bus = trusted.Router.Bus
+		cfg.Router.Tiers = trusted.Router.Tiers
 	}
 	if err := cfg.Router.Validate(); err != nil {
 		return cfg.Router, cfg, err
@@ -173,7 +175,14 @@ func renderPlan(p *router.Plan) {
 	for _, rd := range p.Rounds {
 		fmt.Printf("Round %d\n", rd.Round)
 		for _, a := range rd.Assignments {
-			fmt.Printf("  %-3s %-8s %s  [%s, base %s]\n", a.Worker, a.Ticket, a.Title, a.Via, a.Base)
+			tierInfo := ""
+			if a.Tier != "" {
+				tierInfo = ", tier " + a.Tier
+				if a.Profile != "" && a.Profile != a.Tier {
+					tierInfo += "/" + a.Profile
+				}
+			}
+			fmt.Printf("  %-3s %-8s %s  [%s, base %s%s]\n", a.Worker, a.Ticket, a.Title, a.Via, a.Base, tierInfo)
 		}
 	}
 	if len(p.Unschedulable) > 0 {
@@ -199,6 +208,22 @@ func renderSummary(s *router.Summary) {
 		fmt.Printf("  returned to pending: %s\n", strings.Join(s.Requeued, ", "))
 	}
 	fmt.Printf("  alerts: %d  duration: %s\n", s.Alerts, (time.Duration(s.DurationMS) * time.Millisecond).Round(time.Millisecond))
+	if s.Spend != nil && s.Spend.Attempts > 0 {
+		fmt.Printf("  spend: %s\n", formatSpendTotals(s.Spend.SpendTotals))
+	}
+}
+
+func formatSpendTotals(st router.SpendTotals) string {
+	line := fmt.Sprintf("%d attempts (used %d, partial %d, discarded %d)  duration %s",
+		st.Attempts, st.Used, st.Partial, st.Discarded,
+		(time.Duration(st.DurationMS) * time.Millisecond).Round(time.Millisecond))
+	if st.TokensIn > 0 || st.TokensOut > 0 {
+		line += fmt.Sprintf("  tokens %din/%dout", st.TokensIn, st.TokensOut)
+	}
+	if st.CostUSD > 0 {
+		line += fmt.Sprintf("  cost $%.4f", st.CostUSD)
+	}
+	return line
 }
 
 func listOrDash(l []string) string {
@@ -273,6 +298,19 @@ func renderRouterStatus(rep *router.StatusReport, onlyWorker string) {
 			line += "  reservations: " + strings.Join(w.Subscriptions, ", ")
 		}
 		fmt.Println(line)
+	}
+	if onlyWorker == "" {
+		renderRouterSpend(rep.Spend)
+	}
+}
+
+func renderRouterSpend(sp *router.SpendSummary) {
+	if sp == nil || sp.Attempts == 0 {
+		return
+	}
+	fmt.Printf("  spend: %s\n", formatSpendTotals(sp.SpendTotals))
+	for _, tier := range router.OrderedTierKeys(sp.ByTier) {
+		fmt.Printf("    tier %-8s %s\n", tier+":", formatSpendTotals(sp.ByTier[tier]))
 	}
 }
 

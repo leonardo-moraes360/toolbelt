@@ -12,6 +12,7 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
+	"github.com/leonardo-moraes360/toolbelt/internal/router"
 	"github.com/leonardo-moraes360/toolbelt/internal/sandbox"
 	"github.com/leonardo-moraes360/toolbelt/internal/verify"
 	"github.com/leonardo-moraes360/toolbelt/internal/version"
@@ -138,6 +139,33 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			}},
 		},
 		version.Get(),
+		router.Outcome{
+			Version:     router.OutcomeVersion,
+			TicketID:    "TKT-001",
+			Attempt:     1,
+			Worker:      "w1",
+			Tier:        "cheap",
+			Profile:     "savings",
+			Status:      "done",
+			Disposition: router.DispositionUsed,
+			DurationMS:  120,
+			TokensIn:    100,
+			TokensOut:   40,
+			CostUSD:     0.002,
+			RecordedAt:  time.Unix(0, 0).UTC(),
+		},
+		router.StatusReport{
+			State: router.State{
+				PID:       1,
+				StartedAt: time.Unix(0, 0).UTC(),
+				Status:    router.StateStopped,
+				Strategy:  "dependency",
+			},
+			Spend: &router.SpendSummary{
+				SpendTotals: router.SpendTotals{Attempts: 1, Used: 1, DurationMS: 120, TokensIn: 100, TokensOut: 40, CostUSD: 0.002},
+				ByTier:      map[string]router.SpendTotals{"cheap": {Attempts: 1, Used: 1, DurationMS: 120}},
+			},
+		},
 	}
 
 	for i, sample := range samples {
