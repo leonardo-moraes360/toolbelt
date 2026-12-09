@@ -115,6 +115,7 @@ func printReviewReport(rep *review.Report) {
 	fmt.Println("═══════════════════════════════════════════════════════════")
 	printPinnedApproval(rep.PinnedApproval)
 	printDriftSection(rep.Drift)
+	printVaultDecisions(rep.VaultDecisions)
 	if len(rep.Findings) == 0 {
 		fmt.Println("No findings.")
 		return
@@ -181,6 +182,18 @@ func printDriftSection(d *review.DriftReport) {
 	}
 	if !d.BaseMismatch && len(d.OutOfScope) == 0 && len(d.ForbiddenHit) == 0 {
 		fmt.Println("  none")
+	}
+	fmt.Println()
+}
+
+func printVaultDecisions(decisions []review.VaultDecision) {
+	if len(decisions) == 0 {
+		return
+	}
+	fmt.Printf("VAULT DECISIONS (%d):\n", len(decisions))
+	for i := range decisions {
+		d := &decisions[i]
+		fmt.Printf("  - %s: %s (refs: %s)\n", one(d.Path), one(d.Title), ones(d.MatchedRefs))
 	}
 	fmt.Println()
 }

@@ -23,6 +23,7 @@ type NewOptions struct {
 	Title      string
 	Type       string   // default "fact"
 	Tags       []string // each must match the tag pattern
+	Refs       []string // repository-relative file or directory refs
 	Source     string   // default "manual"; MCP always passes "inferred"
 	Confidence *float64 // required with source "inferred"
 	Dir        string   // relative to the vault
@@ -43,6 +44,7 @@ type newFrontmatter struct {
 	Title      string   `yaml:"title"`
 	Type       string   `yaml:"type"`
 	Tags       []string `yaml:"tags,omitempty"`
+	Refs       []string `yaml:"refs,omitempty"`
 	Source     string   `yaml:"source"`
 	Confidence *float64 `yaml:"confidence,omitempty"`
 	Created    string   `yaml:"created"`
@@ -211,6 +213,21 @@ func (v *Vault) newFields(o *NewOptions) (*newFrontmatter, error) {
 		}
 	}
 	fm.Tags = o.Tags
+	if len(o.Refs) > 0 {
+		refs := make([]string, 0, len(o.Refs))
+		seen := map[string]bool{}
+		for _, r := range o.Refs {
+			c, ok := cleanRef(r)
+			if !ok {
+				return nil, errorf(ExitError, "bad_ref", "ref %q must be a clean repository-relative path", Redact(r))
+			}
+			if !seen[c] {
+				seen[c] = true
+				refs = append(refs, c)
+			}
+		}
+		fm.Refs = refs
+	}
 	now := time.Now
 	if o.Now != nil {
 		now = o.Now

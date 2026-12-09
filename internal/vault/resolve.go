@@ -2,13 +2,16 @@ package vault
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/leonardo-moraes360/toolbelt/internal/config"
 	"github.com/leonardo-moraes360/toolbelt/internal/mdparse"
+	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 )
 
-// Link states (R14).
+// Link states (R14, Phase B).
 const (
 	StateOK                = "ok"
 	StateBroken            = "broken"
@@ -19,24 +22,30 @@ const (
 	// StateAmbiguousAttachment is several attachments matching one target:
 	// a warning, since attachments are never errors (R8).
 	StateAmbiguousAttachment = "ambiguous_attachment"
+	// Invariant wikilink states ([[inv:<id>]], Phase B).
+	StateInvariant        = "invariant"
+	StateRetiredInvariant = "retired_invariant"
+	StateMissingInvariant = "missing_invariant"
 )
 
 // reAttachmentExt is an extension that makes a target an attachment
 // candidate: "pic.png", "v1.2", but not "Dr. Smith" or "v2.0 release".
 var reAttachmentExt = regexp.MustCompile(`^\.[A-Za-z0-9]{1,8}$`)
 
-// index resolves wikilink targets over one scan (R8).
+// index resolves wikilink targets over one scan (R8, Phase B).
 type index struct {
-	notes     []*Note
-	byPath    map[string][]*Note // lower note path, and every "/"-suffix of it
-	byName    map[string][]*Note // lower note name
-	attPath   map[string][]string
-	attName   map[string][]string
-	headings  map[*Note]map[string]bool
-	backlinks map[*Note][]Backlink
+	notes      []*Note
+	byPath     map[string][]*Note // lower note path, and every "/"-suffix of it
+	byName     map[string][]*Note // lower note name
+	attPath    map[string][]string
+	attName    map[string][]string
+	headings   map[*Note]map[string]bool
+	backlinks  map[*Note][]Backlink
+	invariants map[string]mem.Invariant
+	invErr     error
 }
 
-func newIndex(sc *scan) *index {
+func newIndex(sc *scan, root string) *index {
 	ix := &index{notes: sc.notes, byPath: map[string][]*Note{}, byName: map[string][]*Note{},
 		attPath: map[string][]string{}, attName: map[string][]string{}, headings: map[*Note]map[string]bool{}}
 	for _, n := range append(append([]*Note{}, sc.notes...), sc.unread...) {
@@ -56,7 +65,42 @@ func newIndex(sc *scan) *index {
 		}
 		ix.attName[strings.ToLower(path.Base(a))] = append(ix.attName[strings.ToLower(path.Base(a))], a)
 	}
+	if root != "" && hasInvariantLink(sc.notes) {
+		ix.loadInvariants(root)
+	}
 	return ix
+}
+
+func hasInvariantLink(notes []*Note) bool {
+	for _, n := range notes {
+		for _, w := range n.Links {
+			if _, ok := parseInvariantTarget(w.Target); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (ix *index) loadInvariants(root string) {
+	store := mem.NewStore(filepath.Join(root, config.DefaultConfigDir))
+	f, err := store.Load()
+	if err != nil {
+		ix.invErr = err
+		return
+	}
+	ix.invariants = make(map[string]mem.Invariant, len(f.Invariants))
+	for _, inv := range f.Invariants {
+		ix.invariants[inv.ID] = inv
+	}
+}
+
+// parseInvariantTarget parses an [[inv:<id>]] wikilink target.
+func parseInvariantTarget(target string) (string, bool) {
+	if len(target) < 4 || !strings.EqualFold(target[:4], "inv:") {
+		return "", false
+	}
+	return strings.TrimSpace(target[4:]), true
 }
 
 // pathKeys are the lower-cased path and each of its suffixes that still
@@ -124,6 +168,10 @@ type Backlink struct {
 // so a note named "v1.2" still wins over an attachment.
 func (ix *index) resolve(from *Note, w mdparse.Wikilink) (Link, *Note) {
 	l := Link{Line: w.Line, Col: w.Col, Embed: w.Embed, Data: LinkData{Target: w.Target, Fragment: w.Fragment, Label: w.Label}}
+	if id, ok := parseInvariantTarget(w.Target); ok {
+		ix.resolveInvariant(&l, id)
+		return l, nil
+	}
 	var to *Note
 	if w.Target == "" {
 		to = from
@@ -148,6 +196,24 @@ func (ix *index) resolve(from *Note, w mdparse.Wikilink) (Link, *Note) {
 		l.State = StateBrokenFragment
 	}
 	return l, to
+}
+
+func (ix *index) resolveInvariant(l *Link, id string) {
+	if id == "" || ix.invErr != nil {
+		l.State = StateMissingInvariant
+		return
+	}
+	inv, ok := ix.invariants[id]
+	if !ok {
+		l.State = StateMissingInvariant
+		return
+	}
+	l.To = "inv:" + inv.ID
+	if inv.Retired {
+		l.State = StateRetiredInvariant
+		return
+	}
+	l.State = StateInvariant
 }
 
 func (ix *index) attachment(l *Link, t string) {

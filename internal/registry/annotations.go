@@ -94,6 +94,7 @@ var toolAnnotations = map[string]ToolAnnotations{
 	"tb_vault_search":    annReadOnly,
 	"tb_vault_links":     annReadOnly,
 	"tb_vault_backlinks": annReadOnly,
+	"tb_vault_refs":      annReadOnly,
 	"tb_vault_check":     annReadOnly,
 	"tb_vault_new":       annAppend,
 

@@ -33,6 +33,7 @@ func TestDefaultHasCLIParityTools(t *testing.T) {
 		"tb_vault_search",
 		"tb_vault_links",
 		"tb_vault_backlinks",
+		"tb_vault_refs",
 		"tb_vault_check",
 		"tb_vault_new",
 		"tb_graph_impact",

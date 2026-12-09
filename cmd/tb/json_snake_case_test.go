@@ -15,6 +15,7 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
 	"github.com/leonardo-moraes360/toolbelt/internal/router"
 	"github.com/leonardo-moraes360/toolbelt/internal/sandbox"
+	"github.com/leonardo-moraes360/toolbelt/internal/vault"
 	"github.com/leonardo-moraes360/toolbelt/internal/verify"
 	"github.com/leonardo-moraes360/toolbelt/internal/version"
 	"github.com/leonardo-moraes360/toolbelt/internal/workspace"
@@ -107,7 +108,22 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 					Match:            boolPtr(false),
 					RangeDiffSummary: "1:  aaa ! 1:  bbb",
 				},
+				VaultDecisions: []review.VaultDecision{{
+					Path:        "dec-1",
+					File:        ".toolbelt/vault/dec-1.md",
+					Title:       "Keep Local",
+					Status:      "accepted",
+					MatchedRefs: []string{"internal/vault"},
+					Tags:        []string{"arch"},
+				}},
 			},
+			VaultDecisions: []review.VaultDecision{{
+				Path:        "dec-1",
+				File:        ".toolbelt/vault/dec-1.md",
+				Title:       "Keep Local",
+				Status:      "accepted",
+				MatchedRefs: []string{"internal/vault"},
+			}},
 			PinnedApproval: &review.PinnedApproval{
 				Checked:     true,
 				ApprovedSHA: "abc",
@@ -193,6 +209,36 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 				SpendTotals: router.SpendTotals{Attempts: 1, Used: 1, DurationMS: 120, TokensIn: 100, TokensOut: 40, CostUSD: 0.002},
 				ByTier:      map[string]router.SpendTotals{"cheap": {Attempts: 1, Used: 1, DurationMS: 120}},
 			},
+		},
+		&vault.CheckResult{
+			OK:       false,
+			Vault:    ".toolbelt/vault",
+			Notes:    1,
+			Errors:   1,
+			Warnings: 1,
+			Issues: []vault.Issue{{
+				Code:  "missing_invariant",
+				Level: vault.LevelError,
+				File:  ".toolbelt/vault/a.md",
+				Line:  3,
+				Col:   1,
+				Data:  &vault.IssueData{Target: "inv:missing", Detail: "not found"},
+			}},
+			ExitCode: 1,
+		},
+		&vault.RefsResult{
+			Paths: []string{"internal/vault/check.go"},
+			Matches: []vault.RefMatch{{
+				Note: vault.NoteInfo{
+					Path:   "dec-1",
+					File:   ".toolbelt/vault/dec-1.md",
+					Type:   "decision",
+					Status: "accepted",
+					Source: vault.SourceManual,
+					Data:   vault.NoteData{Title: "Keep Local", Refs: []string{"internal/vault"}},
+				},
+				MatchedRefs: []string{"internal/vault"},
+			}},
 		},
 	}
 

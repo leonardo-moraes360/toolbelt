@@ -241,11 +241,22 @@ graph:
 ## Open questions
 
 - Q1 (resolved): the divergences from ADR-006 (`.tb/vault/`, SQLite index, sync, `tb md`) and ADR-003 (SQLite+FTS5 as derived index) are recorded in [ADR-016](../adr/016-vault-fase-a.md), which partially supersedes both for Phase A.
-- Q2: wikilink to an invariant (`[[inv:<id>]]`) resolving into `invariants.yaml`? Proposal: Phase B.
-- Q3: should `tb review` and `tb drift` read `type: decision` notes linked to the ticket? Out of Phase A. Notes are never `tb egm` sources: egm excludes `.toolbelt/**` from sources, which also keeps note text out of reviewer packets.
+- Q2 (resolved in Phase B): wikilinks to invariants (`[[inv:<id>]]`) resolve against `.toolbelt/invariants.yaml` via `internal/mem`. Active invariants resolve as `invariant`; retired invariants resolve as `retired_invariant` (`retired_invariant` warning in `check`); missing IDs (or an unreadable `invariants.yaml`) resolve as `missing_invariant` (`missing_invariant` error in `check`).
+- Q3 (resolved in Phase B): when a vault exists, `tb review` and `tb drift` include active `type: decision` notes whose `refs:` match changed files in the diff as informational `vault_decisions` context (no-op when no vault exists; never blocks review or drift). Notes are never `tb egm` sources: egm excludes `.toolbelt/**` from sources, which also keeps note text out of reviewer packets.
 - Q4: the golden fixture (G1) has to be checked once in real Obsidian before R8 is frozen; until then R8's partial-path and attachment rules are the expected behavior, not a verified one.
 - Q5: the graph walk outside the vault has the same weakness as R21 (`readSource` follows symlinks and reads FIFOs). Worth a separate fix, using the same safe reader, for all indexers.
-- Deferred to Phase B (cut from this round to keep Phase A small): `refs` frontmatter with `bad_ref`/`ref_missing` and the `Store.Impact` step for notes, `orphan_note`, `check --strict`.
+- Remaining deferred items: the `Store.Impact` graph step for notes and `check --strict`.
+
+## Phase B additions (implemented, experimental)
+
+- **Frontmatter fields:**
+  - `refs`: string or list of repository-relative file paths or directory prefixes (e.g. `internal/vault/` or `internal/vault/check.go`). Invalid or unsafe paths (empty, absolute, `..`/`.` segments, backslashes, colons, control chars, or symlinks resolving outside the repo root) produce `bad_ref` (`error`, exit 1). Missing files or dangling symlinks on disk produce `ref_missing` (`warning`, exit 0).
+  - `status`: optional string (`active`, `accepted`, `proposed`, `superseded`, `deprecated`, `retired`, `archived`, `rejected`; omitted defaults to active). Non-matching values produce `bad_frontmatter` (`error`).
+  - `root` / `pinned`: optional booleans exempting a note from `orphan_note`.
+- **`orphan_note` validation (`tb vault check`):** notes with zero incoming backlinks from other notes (broken, ambiguous, self-links `[[#h]]`, invariant links, and `refs:` do not count as backlinks) emit `orphan_note` (`warning`, exit 0), excluding notes with frontmatter `root: true` or `pinned: true` and entry-point names `index`, `readme`, `home` (case-insensitive).
+- **`[[inv:<id>]]` invariant links:** validated against `.toolbelt/invariants.yaml` via `internal/mem` (`invariant`, `retired_invariant` warning, `missing_invariant` error).
+- **Refs impact query (`tb vault refs <path>... [--type T]` and read-only MCP `tb_vault_refs`):** lists all vault notes whose `refs:` match any given repository-relative path or directory prefix (segment-boundary safe), sorted deterministically by note path, with note text inside `data` and redacted. `tb vault new` also accepts repeatable `--ref` (`refs` over MCP `tb_vault_new`).
+- **Decision awareness in `review` and `drift`:** when a vault exists in the repository, `tb review` and `tb drift` attach matching active `type: decision` notes (`status` absent, `active`, `accepted`, or `proposed`) under `vault_decisions` as structured informational context; zero-cost no-op when no vault exists.
 
 ## Detailed Implementation Plan
 
