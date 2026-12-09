@@ -58,7 +58,7 @@ func (v *Vault) New(o *NewOptions) (*NewResult, error) {
 	if int64(len(o.Title)+len(o.Body)) > v.Cfg.MaxNoteBytes {
 		return nil, errorf(ExitError, "note_too_large", "title and body exceed vault.max_note_bytes (%d)", v.Cfg.MaxNoteBytes)
 	}
-	fm, err := v.newFields(o)
+	fm, refsRedacted, err := v.newFields(o)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func (v *Vault) New(o *NewOptions) (*NewResult, error) {
 		}
 		return nil, err
 	}
-	return &NewResult{Path: notePath, File: path.Join(v.Rel, notePath) + ".md", Redacted: title != o.Title || body != o.Body}, nil
+	return &NewResult{Path: notePath, File: path.Join(v.Rel, notePath) + ".md", Redacted: title != o.Title || body != o.Body || refsRedacted}, nil
 }
 
 // writeNew creates rel's directories (refusing any existing component that
@@ -190,9 +190,9 @@ func badTitleRune(r rune) bool {
 	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
-func (v *Vault) newFields(o *NewOptions) (*newFrontmatter, error) {
+func (v *Vault) newFields(o *NewOptions) (*newFrontmatter, bool, error) {
 	if strings.TrimSpace(o.Title) == "" || strings.IndexFunc(o.Title, badTitleRune) >= 0 {
-		return nil, errorf(ExitError, "bad_title", "the title must be non-empty and have no control or invisible characters (newlines included)")
+		return nil, false, errorf(ExitError, "bad_title", "the title must be non-empty and have no control or invisible characters (newlines included)")
 	}
 	fm := &newFrontmatter{Type: o.Type, Source: o.Source, Confidence: o.Confidence}
 	if fm.Type == "" {
@@ -202,28 +202,33 @@ func (v *Vault) newFields(o *NewOptions) (*newFrontmatter, error) {
 		fm.Source = SourceManual
 	}
 	if !contains(v.Cfg.Types, fm.Type) {
-		return nil, errorf(ExitError, "usage", "--type must be one of vault.types (%s)", strings.Join(v.Cfg.Types, ", "))
+		return nil, false, errorf(ExitError, "usage", "--type must be one of vault.types (%s)", strings.Join(v.Cfg.Types, ", "))
 	}
 	if err := checkProvenance(fm.Source, fm.Confidence); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, t := range o.Tags {
 		if !reTag.MatchString(t) {
-			return nil, errorf(ExitError, "usage", "tag %q must match %s", Redact(t), reTag)
+			return nil, false, errorf(ExitError, "usage", "tag %q must match %s", Redact(t), reTag)
 		}
 	}
 	fm.Tags = o.Tags
+	refsRedacted := false
 	if len(o.Refs) > 0 {
 		refs := make([]string, 0, len(o.Refs))
 		seen := map[string]bool{}
 		for _, r := range o.Refs {
 			c, ok := cleanRef(r)
 			if !ok {
-				return nil, errorf(ExitError, "bad_ref", "ref %q must be a clean repository-relative path", Redact(r))
+				return nil, false, errorf(ExitError, "bad_ref", "ref %q must be a clean repository-relative path", Redact(r))
 			}
-			if !seen[c] {
-				seen[c] = true
-				refs = append(refs, c)
+			redacted := Redact(c)
+			if redacted != c {
+				refsRedacted = true
+			}
+			if !seen[redacted] {
+				seen[redacted] = true
+				refs = append(refs, redacted)
 			}
 		}
 		fm.Refs = refs
@@ -233,7 +238,7 @@ func (v *Vault) newFields(o *NewOptions) (*newFrontmatter, error) {
 		now = o.Now
 	}
 	fm.Created = now().UTC().Format(time.RFC3339)
-	return fm, nil
+	return fm, refsRedacted, nil
 }
 
 func checkProvenance(source string, confidence *float64) error {

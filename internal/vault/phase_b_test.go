@@ -112,38 +112,52 @@ func TestRefsValidation(t *testing.T) {
 		"good.md":    "---\nrefs:\n  - internal/app.go\n  - internal/sub/\n---\n# Good\n",
 		"missing.md": "---\nrefs:\n  - internal/gone.go\n  - internal/dangling\n---\n# Missing\n",
 		"bad.md":     "---\nrefs:\n  - ../outside.go\n  - internal/../secret.go\n  - /etc/passwd\n  - a\\b.go\n  - C:foo\n  - .\n  - \"\"\n---\n# Bad\n",
-		"escape.md":  "---\nrefs: [internal/escape-link]\n---\n# Escape\n",
+		"escape.md":  "---\nrefs:\n  - internal/escape-link\n  - internal/escape-dir/nonexistent\n  - internal/escape-dangling/sub\n---\n# Escape\n",
 		"badtype.md": "---\nrefs: 123\n---\n# BadType\n",
 	})
 	write(t, filepath.Join(root, "internal", "app.go"), "package internal\n")
 	write(t, filepath.Join(root, "internal", "sub", "x.go"), "package sub\n")
-	outside := filepath.Join(t.TempDir(), "secret.txt")
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "secret.txt")
 	write(t, outside, "nope\n")
-	if err := os.Symlink(outside, filepath.Join(root, "internal", "escape-link")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(root, "internal", "does-not-exist"), filepath.Join(root, "internal", "dangling")); err != nil {
-		t.Fatal(err)
+	for link, target := range map[string]string{
+		"escape-link":     outside,
+		"escape-dir":      outsideDir,
+		"escape-dangling": filepath.Join(outsideDir, "missing-dir"),
+		"dangling":        filepath.Join(root, "internal", "does-not-exist"),
+	} {
+		if err := os.Symlink(target, filepath.Join(root, "internal", link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	res := check(t, v)
 	c := codes(res)
-	if c["ref_missing"] != 2 || c["bad_ref"] != 8 || c["bad_frontmatter"] != 1 || res.OK || res.ExitCode != ExitFail {
+	if c["ref_missing"] != 2 || c["bad_ref"] != 10 || c["bad_frontmatter"] != 1 || res.OK || res.ExitCode != ExitFail {
 		t.Fatalf("refs check codes = %v (res %+v)", c, res)
 	}
+	wantLevel := map[string]string{"ref_missing": LevelWarning, "bad_ref": LevelError}
 	for _, is := range res.Issues {
-		if is.Code == "ref_missing" && is.Level != LevelWarning {
-			t.Fatalf("ref_missing level = %s, want warning", is.Level)
-		}
-		if is.Code == "bad_ref" && is.Level != LevelError {
-			t.Fatalf("bad_ref level = %s, want error", is.Level)
+		if want, ok := wantLevel[is.Code]; ok && is.Level != want {
+			t.Fatalf("%s level = %s, want %s", is.Code, is.Level, want)
 		}
 	}
+}
 
-	// New with valid and invalid refs.
+func TestNewRefsAndRedaction(t *testing.T) {
+	root, v := newRepo(t, nil)
 	created, err := v.New(&NewOptions{Title: "With Refs", Type: "decision", Refs: []string{"internal/app.go", "internal/sub/"}})
-	if err != nil || created.Path != "with-refs" {
+	if err != nil || created.Path != "with-refs" || created.Redacted {
 		t.Fatalf("new with refs: %+v %v", created, err)
+	}
+	secretRef := "internal/ghp_" + strings.Repeat("s", 30) + ".go"
+	redactedNote, err := v.New(&NewOptions{Title: "Secret Ref", Refs: []string{secretRef}})
+	if err != nil || !redactedNote.Redacted {
+		t.Fatalf("new with secret ref: %+v %v", redactedNote, err)
+	}
+	diskBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(redactedNote.File)))
+	if err != nil || strings.Contains(string(diskBytes), "ghp_ssss") || !strings.Contains(string(diskBytes), "[REDACTED]") {
+		t.Fatalf("secret ref not redacted on disk (%v):\n%s", err, diskBytes)
 	}
 	_, err = v.New(&NewOptions{Title: "Bad Ref New", Refs: []string{"../escape"}})
 	wantReason(t, err, "bad_ref", ExitError)
