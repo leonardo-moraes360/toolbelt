@@ -71,6 +71,10 @@ type Config struct {
 	// abstract unix socket and signal scoping). New fails closed when
 	// NetworkDenyAvailable is false, unless AllowUnsandboxed.
 	DenyNetwork bool
+	// OnOutput, when non-nil, is invoked whenever the child writes non-empty
+	// bytes to stdout or stderr (used by silence watchdogs). Must be safe for
+	// concurrent calls.
+	OnOutput func()
 }
 
 type PathAccess struct {
@@ -151,13 +155,7 @@ func New(config Config) (*Sandbox, error) { //nolint:gocritic // stable public A
 	return s, nil
 }
 
-func (s *Sandbox) Run(ctx context.Context, command string, args ...string) (*Result, error) {
-	if s.config.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, s.config.Timeout)
-		defer cancel()
-	}
-
+func resolveCommand(command string) (string, error) {
 	// Resolved before the Landlock helper starts, so a bare name and a path
 	// fail the same way.
 	bin, err := exec.LookPath(command)
@@ -166,19 +164,34 @@ func (s *Sandbox) Run(ctx context.Context, command string, args ...string) (*Res
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			kind = "not found"
 		}
-		return nil, fmt.Errorf("%w (%s): %w", ErrCommand, kind, err)
+		return "", fmt.Errorf("%w (%s): %w", ErrCommand, kind, err)
 	}
-
-	if s.landlockOK {
-		return s.runIsolated(ctx, bin, args...)
-	}
-	return s.runPlain(ctx, bin, args...)
+	return bin, nil
 }
 
-func (s *Sandbox) runPlain(ctx context.Context, bin string, args ...string) (*Result, error) {
+func (s *Sandbox) buildCmd(ctx context.Context, bin string, args ...string) (*exec.Cmd, bool, error) {
+	if s.landlockOK {
+		self, err := os.Executable()
+		if err != nil {
+			return nil, false, fmt.Errorf("current executable: %w", err)
+		}
+		cfg := s.config
+		if !s.netDenyOK {
+			// Reached only with AllowUnsandboxed (New refuses otherwise); the result
+			// says the requested isolation was not applied.
+			cfg.DenyNetwork = false
+		}
+		env, err := prepareChildEnv(&cfg, bin, args)
+		if err != nil {
+			return nil, false, err
+		}
+		cmd := exec.CommandContext(ctx, self) //nolint:gosec // re-exec of our own binary as the Landlock trampoline
+		cmd.Dir = s.config.WorkDir
+		cmd.Env = env
+		return cmd, s.netDenyOK, nil
+	}
 	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // sandbox explicitly invoked by the operator
 	cmd.Dir = s.config.WorkDir
-	cmd.Stdin = s.config.Stdin
 	if s.config.Env != nil || s.config.hasEnvOverrides() {
 		base := s.config.Env
 		if base == nil {
@@ -186,29 +199,26 @@ func (s *Sandbox) runPlain(ctx context.Context, bin string, args ...string) (*Re
 		}
 		cmd.Env = s.config.applyEnvOverrides(base)
 	}
-	return finishRun(ctx, cmd, false, &s.config)
+	return cmd, false, nil
 }
 
-func (s *Sandbox) runIsolated(ctx context.Context, bin string, args ...string) (*Result, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("current executable: %w", err)
+func (s *Sandbox) Run(ctx context.Context, command string, args ...string) (*Result, error) {
+	if s.config.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.config.Timeout)
+		defer cancel()
 	}
-	cfg := s.config
-	if !s.netDenyOK {
-		// Reached only with AllowUnsandboxed (New refuses otherwise); the result
-		// says the requested isolation was not applied.
-		cfg.DenyNetwork = false
-	}
-	env, err := prepareChildEnv(&cfg, bin, args)
+
+	bin, err := resolveCommand(command)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, self) //nolint:gosec // re-exec of our own binary as the Landlock trampoline
-	cmd.Dir = s.config.WorkDir
+	cmd, sandboxed, err := s.buildCmd(ctx, bin, args...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stdin = s.config.Stdin
-	cmd.Env = env
-	return finishRun(ctx, cmd, s.netDenyOK, &s.config)
+	return finishRun(ctx, cmd, sandboxed, &s.config)
 }
 
 func (c *Config) hasEnvOverrides() bool {
@@ -255,9 +265,13 @@ type limitedWriter struct {
 	max      int
 	written  int
 	overflow bool
+	onWrite  func()
 }
 
 func (l *limitedWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && l.onWrite != nil {
+		l.onWrite()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n := len(p)
@@ -297,9 +311,13 @@ type tailBuffer struct {
 	max       int
 	buf       []byte
 	truncated bool
+	onWrite   func()
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
+	if len(p) > 0 && t.onWrite != nil {
+		t.onWrite()
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
@@ -334,7 +352,7 @@ func finishRun(ctx context.Context, cmd *exec.Cmd, sandboxed bool, cfg *Config) 
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 	}
-	out := &tailBuffer{max: MaxOutputBytes}
+	out := &tailBuffer{max: MaxOutputBytes, onWrite: cfg.OnOutput}
 	cmd.Stderr = out
 	stdout := attachStdout(cmd, cfg, out)
 	start := time.Now()
@@ -372,7 +390,7 @@ func attachStdout(cmd *exec.Cmd, cfg *Config, out *tailBuffer) *limitedWriter {
 	if limit <= 0 {
 		limit = MaxOutputBytes
 	}
-	lw := &limitedWriter{w: cfg.Stdout, max: limit}
+	lw := &limitedWriter{w: cfg.Stdout, max: limit, onWrite: cfg.OnOutput}
 	cmd.Stdout = lw
 	return lw
 }

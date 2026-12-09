@@ -21,19 +21,22 @@ var DefaultWakeOn = []bus.Type{bus.TypeTaskAssign, bus.TypeQuery, bus.TypeReply,
 
 // Config is the wake file (see ConfigPath).
 type Config struct {
-	Adapter     string        `yaml:"adapter"`
-	WakeOn      []bus.Type    `yaml:"wake_on"`
-	WakeTopics  *bool         `yaml:"wake_topics"` // nil = true; false: topic:* never wakes
-	Coalesce    Coalesce      `yaml:"coalesce"`
-	Budget      Budget        `yaml:"budget"`
-	RewakeAfter time.Duration `yaml:"rewake_after"`
-	Timeout     time.Duration `yaml:"timeout"`
-	PassEnv     []string      `yaml:"pass_env"`
-	SecretFiles []string      `yaml:"secret_files"` // KEY=VALUE files whose values the audit redacts
-	Sandbox     SandboxPaths  `yaml:"sandbox"`
-	Exec        ExecConfig    `yaml:"exec"`
-	Harness     HarnessConfig `yaml:"harness"`
-	Notify      NotifyConfig  `yaml:"notify"`
+	Adapter        string           `yaml:"adapter"`
+	WakeOn         []bus.Type       `yaml:"wake_on"`
+	WakeTopics     *bool            `yaml:"wake_topics"` // nil = true; false: topic:* never wakes
+	Coalesce       Coalesce         `yaml:"coalesce"`
+	Budget         Budget           `yaml:"budget"`
+	RewakeAfter    time.Duration    `yaml:"rewake_after"`
+	Timeout        time.Duration    `yaml:"timeout"`
+	SilenceTimeout time.Duration    `yaml:"silence_timeout"` // 0 = disabled; kills active child silent past threshold
+	Quota          QuotaConfig      `yaml:"quota"`           // rate_limit_event backoff guard
+	RestReview     RestReviewConfig `yaml:"rest_review"`     // stop-fingerprint loop guard
+	PassEnv        []string         `yaml:"pass_env"`
+	SecretFiles    []string         `yaml:"secret_files"` // KEY=VALUE files whose values the audit redacts
+	Sandbox        SandboxPaths     `yaml:"sandbox"`
+	Exec           ExecConfig       `yaml:"exec"`
+	Harness        HarnessConfig    `yaml:"harness"`
+	Notify         NotifyConfig     `yaml:"notify"`
 	// RouterTasks: tasks from the router run confined to the ticket worktree,
 	// with the harness doing the bus work (docs/bus-router.md, B4a).
 	RouterTasks *RouterTasksConfig `yaml:"router_tasks"`
@@ -60,6 +63,20 @@ type Budget struct {
 	Per      time.Duration `yaml:"per"`
 }
 
+// QuotaConfig configures backoff when a child emits rate_limit_event or a
+// rate-limit error.
+type QuotaConfig struct {
+	Cooldown    time.Duration `yaml:"cooldown"`     // fallback backoff when event has no retry_after/resetsAt (default 1m)
+	MaxCooldown time.Duration `yaml:"max_cooldown"` // cap on computed backoff (default 30m)
+}
+
+// RestReviewConfig configures the stop-fingerprint loop guard: consecutive
+// identical no-progress stops pause the harness and emit rest_review.
+type RestReviewConfig struct {
+	MaxIdenticalStops int           `yaml:"max_identical_stops"` // 0 = disabled (defaults to 3 when cooldown is set)
+	Cooldown          time.Duration `yaml:"cooldown"`            // pause duration (default: rewake_after)
+}
+
 // SandboxPaths are extra paths Landlock grants the child.
 type SandboxPaths struct {
 	Read  []string `yaml:"read"`
@@ -78,6 +95,7 @@ type HarnessConfig struct {
 	AllowedTools   []string `yaml:"allowed_tools"`
 	Model          string   `yaml:"model"`
 	Workdir        string   `yaml:"workdir"`
+	StreamJSON     bool     `yaml:"stream_json"` // opt-in persistent NDJSON mode (--input-format/--output-format stream-json)
 }
 
 // NotifyConfig: the notify adapter pings the human, never the agent
@@ -181,8 +199,24 @@ func (c *Config) applyDefaults() {
 		c.Budget.Per = time.Hour
 	}
 	c.timingDefaults()
+	c.resilienceDefaults()
 	c.adapterDefaults()
 	c.routerTaskDefaults()
+}
+
+func (c *Config) resilienceDefaults() {
+	if c.Quota.Cooldown == 0 {
+		c.Quota.Cooldown = time.Minute
+	}
+	if c.Quota.MaxCooldown == 0 {
+		c.Quota.MaxCooldown = max(30*time.Minute, c.Quota.Cooldown)
+	}
+	if c.RestReview.Cooldown > 0 && c.RestReview.MaxIdenticalStops == 0 {
+		c.RestReview.MaxIdenticalStops = 3
+	}
+	if c.RestReview.MaxIdenticalStops > 0 && c.RestReview.Cooldown == 0 {
+		c.RestReview.Cooldown = c.RewakeAfter
+	}
 }
 
 func (c *Config) routerTaskDefaults() {
@@ -296,10 +330,26 @@ func (c *Config) validateCommon() error {
 	if c.Budget.MaxWakes < 1 || c.Budget.Per <= 0 || c.RewakeAfter <= 0 || c.Timeout <= 0 {
 		return errors.New("budget.max_wakes, budget.per, rewake_after and timeout must be positive")
 	}
+	if err := c.validateResilience(); err != nil {
+		return err
+	}
 	if err := absPaths("secret_files", c.SecretFiles); err != nil {
 		return err
 	}
 	return absPaths("sandbox", append(append([]string{}, c.Sandbox.Read...), c.Sandbox.Write...))
+}
+
+func (c *Config) validateResilience() error {
+	if c.SilenceTimeout < 0 {
+		return errors.New("silence_timeout must not be negative")
+	}
+	if c.Quota.Cooldown <= 0 || c.Quota.MaxCooldown < c.Quota.Cooldown {
+		return errors.New("quota: cooldown must be positive and max_cooldown >= cooldown")
+	}
+	if c.RestReview.MaxIdenticalStops < 0 || c.RestReview.Cooldown < 0 {
+		return errors.New("rest_review: max_identical_stops and cooldown must not be negative")
+	}
+	return nil
 }
 
 // foreignBlocks refuses mixing notify with another adapter's block: a
@@ -391,6 +441,9 @@ func (c *Config) validateRouterTasks() error {
 	}
 	if c.Adapter == AdapterNotify {
 		return errors.New("router_tasks is not allowed with adapter notify (the agent cannot be confined)")
+	}
+	if c.Harness.StreamJSON {
+		return errors.New("harness.stream_json is not supported with router_tasks")
 	}
 	if err := bus.ValidName("router_tasks.from", rt.From); err != nil {
 		return err

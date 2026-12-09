@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -186,6 +188,9 @@ func (h *Harness) Check() error {
 }
 
 func (h *Harness) Close() {
+	if closer, ok := h.adapter.(io.Closer); ok {
+		_ = closer.Close()
+	}
 	if h.unlock != nil {
 		h.unlock()
 		h.unlock = nil
@@ -320,6 +325,7 @@ func (h *Harness) step(ctx context.Context, once bool) (bool, error) {
 	if h.idle(v, now) {
 		return false, nil
 	}
+	h.clearExpiredRetry(now)
 	h.lastVersion = v
 	cursor, err := h.store.Cursor(h.member)
 	if err != nil {
@@ -376,6 +382,12 @@ func (h *Harness) channelOpen(now time.Time) (bool, error) {
 		log.Info("bus harness: channel reopened", "channel", h.member.Channel)
 	}
 	return true, nil
+}
+
+func (h *Harness) clearExpiredRetry(now time.Time) {
+	if !h.retryAfter.IsZero() && !now.Before(h.retryAfter) {
+		h.retryAfter = time.Time{}
+	}
 }
 
 // idle: the store is unchanged and no wake, rewake or retry is pending.
@@ -443,37 +455,11 @@ func (h *Harness) wake(ctx context.Context, reason string, msgs []bus.Message, n
 		return false, err
 	}
 	p := newPacket(h.member, reason, msgs)
-	var out Outcome
-	var err error
 	for attempt := 1; attempt <= h.opts.Attempts; attempt++ {
 		p.Attempt = attempt
-		h.audit(&Event{Event: "wake_start", Backend: h.backend(), FirstSeq: p.FirstSeq, LastSeq: p.LastSeq, Attempt: attempt})
-		start := h.now()
-		out, err = h.adapter.Wake(ctx, p, &h.st)
-		ok := err == nil && out.ExitCode == 0 && !out.TimedOut
-		code := out.ExitCode
-		ev := &Event{Backend: h.backend(), FirstSeq: p.FirstSeq, LastSeq: p.LastSeq, Attempt: attempt, ExitCode: &code,
-			DurationMS: h.now().Sub(start).Milliseconds(), Detail: out.Output}
-		if err != nil {
-			ev.Detail = err.Error()
-		}
-		if ok {
-			ev.Event = "wake_ok"
-			h.audit(ev)
-			if out.Session != "" {
-				h.st.Session = out.Session
-			}
-			if reason == "messages" {
-				h.st.NotifiedSeq, h.st.NotifiedAt = p.LastSeq, h.now()
-				h.st.Rewaked, h.st.Unread, h.st.Read = false, false, false
-			}
-			h.firstSeen, h.retryAfter = time.Time{}, time.Time{}
-			return true, h.save()
-		}
-		ev.Event = "wake_attempt_failed"
-		h.audit(ev)
-		if ctx.Err() != nil {
-			return false, nil
+		woke, stop, err := h.runWakeAttempt(ctx, p, reason)
+		if stop {
+			return woke, err
 		}
 		if attempt < h.opts.Attempts {
 			select {
@@ -484,6 +470,125 @@ func (h *Harness) wake(ctx context.Context, reason string, msgs []bus.Message, n
 		}
 	}
 	return false, h.fail(p)
+}
+
+func (h *Harness) runWakeAttempt(ctx context.Context, p *Packet, reason string) (woke, stop bool, err error) {
+	h.audit(&Event{Event: "wake_start", Backend: h.backend(), FirstSeq: p.FirstSeq, LastSeq: p.LastSeq, Attempt: p.Attempt})
+	before := h.snapshotProgress()
+	start := h.now()
+	out, wakeErr := h.adapter.Wake(ctx, p, &h.st)
+	durMS := h.now().Sub(start).Milliseconds()
+
+	if out.RateLimited {
+		return false, true, h.handleRateLimit(p, &out, durMS)
+	}
+	if ctx.Err() != nil && !out.SilentTimeout && !out.TimedOut {
+		return false, true, nil
+	}
+	rr := h.evaluateStop(&out, wakeErr, h.snapshotProgress().advancedFrom(before))
+	h.auditSilenceIfTripped(p, &out, durMS)
+
+	code := out.ExitCode
+	ev := &Event{Backend: h.backend(), FirstSeq: p.FirstSeq, LastSeq: p.LastSeq, Attempt: p.Attempt, ExitCode: &code,
+		DurationMS: durMS, Detail: out.Output}
+	if wakeErr != nil {
+		ev.Detail = wakeErr.Error()
+	}
+	if wakeErr == nil && out.ExitCode == 0 && !out.TimedOut && !out.SilentTimeout {
+		return true, true, h.handleWakeSuccess(p, reason, &out, ev, rr)
+	}
+	ev.Event = "wake_attempt_failed"
+	h.audit(ev)
+	if rr.triggered {
+		return false, true, h.enterRestReview(p, code, durMS, rr)
+	}
+	if h.cfg.RestReview.MaxIdenticalStops > 0 {
+		_ = h.save()
+	}
+	return false, ctx.Err() != nil, nil
+}
+
+func (h *Harness) auditSilenceIfTripped(p *Packet, out *Outcome, durMS int64) {
+	if !out.SilentTimeout {
+		return
+	}
+	code := out.ExitCode
+	h.audit(&Event{
+		Event:      "silence_timeout",
+		Backend:    h.backend(),
+		FirstSeq:   p.FirstSeq,
+		LastSeq:    p.LastSeq,
+		Attempt:    p.Attempt,
+		ExitCode:   &code,
+		DurationMS: durMS,
+		Detail:     fmt.Sprintf("silence_timeout=%s child terminated", h.cfg.SilenceTimeout),
+	})
+}
+
+func (h *Harness) handleRateLimit(p *Packet, out *Outcome, durMS int64) error {
+	cooldown := computeQuotaCooldown(rateLimitSignal{
+		Limited:    true,
+		RetryAfter: out.RetryAfter,
+		Detail:     out.RateLimitDetail,
+	}, h.cfg.Quota)
+	code := out.ExitCode
+	detail := strings.TrimSpace(out.RateLimitDetail + " cooldown=" + cooldown.Round(time.Millisecond).String())
+	h.audit(&Event{
+		Event:      "rate_limited",
+		Backend:    h.backend(),
+		FirstSeq:   p.FirstSeq,
+		LastSeq:    p.LastSeq,
+		Attempt:    p.Attempt,
+		ExitCode:   &code,
+		DurationMS: durMS,
+		Detail:     detail,
+	})
+	if out.Session != "" {
+		h.st.Session = out.Session
+	}
+	h.retryAfter = h.now().Add(cooldown)
+	h.firstSeen = time.Time{}
+	return h.save()
+}
+
+func (h *Harness) handleWakeSuccess(p *Packet, reason string, out *Outcome, ev *Event, rr restReviewResult) error {
+	ev.Event = "wake_ok"
+	h.audit(ev)
+	if out.Session != "" {
+		h.st.Session = out.Session
+	}
+	if reason == "messages" {
+		h.st.NotifiedSeq, h.st.NotifiedAt = p.LastSeq, h.now()
+		h.st.Rewaked, h.st.Unread, h.st.Read = false, false, false
+	}
+	if rr.triggered {
+		return h.enterRestReview(p, out.ExitCode, ev.DurationMS, rr)
+	}
+	h.firstSeen, h.retryAfter = time.Time{}, time.Time{}
+	return h.save()
+}
+
+func (h *Harness) enterRestReview(p *Packet, exitCode int, durMS int64, rr restReviewResult) error {
+	cooldown := h.cfg.RestReview.Cooldown
+	shortFP := rr.fingerprint
+	if len(shortFP) > 16 {
+		shortFP = shortFP[:16]
+	}
+	detail := fmt.Sprintf("fingerprint=%s consecutive_stops=%d exit_class=%s stop_reason=%s cooldown=%s",
+		shortFP, rr.consecutive, rr.exitClass, rr.stopReason, cooldown.Round(time.Millisecond))
+	h.audit(&Event{
+		Event:      "rest_review",
+		Backend:    h.backend(),
+		FirstSeq:   p.FirstSeq,
+		LastSeq:    p.LastSeq,
+		Attempt:    p.Attempt,
+		ExitCode:   &exitCode,
+		DurationMS: durMS,
+		Detail:     detail,
+	})
+	h.retryAfter = h.now().Add(cooldown)
+	h.firstSeen = time.Time{}
+	return h.save()
 }
 
 func (h *Harness) fail(p *Packet) error {
