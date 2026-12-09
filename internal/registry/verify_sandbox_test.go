@@ -51,68 +51,25 @@ func callToolMap(t *testing.T, tool string, args map[string]any) (payload map[st
 // (including /tmp and $HOME) can be neither read nor written, while the repo
 // workdir and the child's own TMPDIR are writable (M8ven review, finding 8).
 func TestTBVerifyRunSandboxConfinesFilesystem(t *testing.T) {
-	requireLandlock(t)
-	useGlobalConfig(t, "")
-
-	repo := gitRepo(t)
-	outside := t.TempDir()
-	secret := filepath.Join(outside, "secret.txt")
-	if err := os.WriteFile(secret, []byte("s3cr3t-outside-verify"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	probe := filepath.Join(repo, "probe.out")
-	cmd := "cat " + secret + " >> " + probe + " 2>&1; " +
-		"touch " + filepath.Join(outside, "escaped") + " 2>/dev/null && echo WROTE-OUTSIDE >> " + probe + "; " +
-		"ls \"$HOME\" >/dev/null 2>&1 && echo HOME-READ >> " + probe + "; " +
-		"touch \"$TMPDIR/ok\" && echo TMPDIR-OK >> " + probe
-
-	payload, errText := callToolMap(t, "tb_verify_run", map[string]any{
-		"cwd":      repo,
-		"base":     "HEAD",
-		"head":     "HEAD",
-		"test_cmd": cmd,
-		"max_iter": 1,
-		"timeout":  "15s",
-	})
-	if errText != "" {
-		t.Fatalf("tb_verify_run error: %s", errText)
-	}
-	if payload["verdict"] != "PASS" {
-		t.Fatalf("want PASS, got %v", payload)
-	}
-	data, err := os.ReadFile(probe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := string(data)
-	if strings.Contains(out, "s3cr3t-outside-verify") {
-		t.Fatalf("tb_verify_run read file outside repository:\n%s", out)
-	}
-	if strings.Contains(out, "WROTE-OUTSIDE") {
-		t.Fatalf("tb_verify_run wrote outside repository:\n%s", out)
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" && !strings.HasPrefix(repo, home+string(filepath.Separator)) && strings.Contains(out, "HOME-READ") {
-		t.Fatalf("tb_verify_run listed $HOME:\n%s", out)
-	}
-	if _, err := os.Stat(filepath.Join(outside, "escaped")); err == nil {
-		t.Fatal("tb_verify_run created file outside repository")
-	}
-	if !strings.Contains(out, "TMPDIR-OK") {
-		t.Fatalf("own TMPDIR should be writable:\n%s", out)
-	}
+	assertSandboxConfinesFilesystem(t, "tb_verify_run", nil, "verdict", "PASS", "s3cr3t-outside-verify")
 }
 
 // TestTBStackVerifySandboxConfinesFilesystem verifies that MCP tb_stack runs
 // its verify step inside Landlock with the same confinement as tb_run and
 // tb_verify_run.
 func TestTBStackVerifySandboxConfinesFilesystem(t *testing.T) {
+	assertSandboxConfinesFilesystem(t, "tb_stack", map[string]any{"ops": []any{"verify"}}, "ok", true, "s3cr3t-outside-stack")
+}
+
+func assertSandboxConfinesFilesystem(t *testing.T, tool string, extraArgs map[string]any, okKey string, okVal any, secretToken string) {
+	t.Helper()
 	requireLandlock(t)
 	useGlobalConfig(t, "")
 
 	repo := gitRepo(t)
 	outside := t.TempDir()
 	secret := filepath.Join(outside, "secret.txt")
-	if err := os.WriteFile(secret, []byte("s3cr3t-outside-stack"), 0o600); err != nil {
+	if err := os.WriteFile(secret, []byte(secretToken), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	probe := filepath.Join(repo, "probe.out")
@@ -121,40 +78,49 @@ func TestTBStackVerifySandboxConfinesFilesystem(t *testing.T) {
 		"ls \"$HOME\" >/dev/null 2>&1 && echo HOME-READ >> " + probe + "; " +
 		"touch \"$TMPDIR/ok\" && echo TMPDIR-OK >> " + probe
 
-	payload, errText := callToolMap(t, "tb_stack", map[string]any{
+	args := map[string]any{
 		"cwd":      repo,
-		"ops":      []any{"verify"},
 		"base":     "HEAD",
 		"head":     "HEAD",
 		"test_cmd": cmd,
 		"max_iter": 1,
 		"timeout":  "15s",
-	})
+	}
+	for k, v := range extraArgs {
+		args[k] = v
+	}
+
+	payload, errText := callToolMap(t, tool, args)
 	if errText != "" {
-		t.Fatalf("tb_stack error: %s", errText)
+		t.Fatalf("%s error: %s", tool, errText)
 	}
-	if payload["ok"] != true {
-		t.Fatalf("want ok:true, got %v", payload)
+	if payload[okKey] != okVal {
+		t.Fatalf("%s want %s=%v, got %v", tool, okKey, okVal, payload)
 	}
+	assertFilesystemConfinementProbe(t, tool, repo, outside, probe, secretToken)
+}
+
+func assertFilesystemConfinementProbe(t *testing.T, tool, repo, outside, probe, secretToken string) {
+	t.Helper()
 	data, err := os.ReadFile(probe)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := string(data)
-	if strings.Contains(out, "s3cr3t-outside-stack") {
-		t.Fatalf("tb_stack verify read file outside repository:\n%s", out)
+	if strings.Contains(out, secretToken) {
+		t.Fatalf("%s read file outside repository:\n%s", tool, out)
 	}
 	if strings.Contains(out, "WROTE-OUTSIDE") {
-		t.Fatalf("tb_stack verify wrote outside repository:\n%s", out)
+		t.Fatalf("%s wrote outside repository:\n%s", tool, out)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" && !strings.HasPrefix(repo, home+string(filepath.Separator)) && strings.Contains(out, "HOME-READ") {
-		t.Fatalf("tb_stack verify listed $HOME:\n%s", out)
+		t.Fatalf("%s listed $HOME:\n%s", tool, out)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "escaped")); err == nil {
-		t.Fatal("tb_stack verify created file outside repository")
+		t.Fatalf("%s created file outside repository", tool)
 	}
 	if !strings.Contains(out, "TMPDIR-OK") {
-		t.Fatalf("own TMPDIR should be writable:\n%s", out)
+		t.Fatalf("%s own TMPDIR should be writable:\n%s", tool, out)
 	}
 }
 
