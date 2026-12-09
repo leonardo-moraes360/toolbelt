@@ -78,24 +78,10 @@ func (PythonIndexer) IndexFile(root, rel string) ([]Node, []Edge, error) {
 }
 
 func pyNamedRanges(code, raw string, re *regexp.Regexp) []namedRange {
-	codeIdx := newLineIndex(code)
 	rawIdx := newLineIndex(raw)
-	seen := map[string]bool{}
-	var out []namedRange
-	for _, m := range re.FindAllStringSubmatchIndex(code, -1) {
-		if len(m) < 4 || m[2] < 0 || m[3] <= m[2] {
-			continue
-		}
-		name := code[m[2]:m[3]]
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		startLine := codeIdx.lineAt(m[2])
-		endLine := indentBlockEndLine(rawIdx, startLine, "#")
-		out = append(out, namedRange{name: name, startLine: startLine, endLine: endLine})
-	}
-	return out
+	return collectRegexRanges(code, []*regexp.Regexp{re}, func(_ *lineIndex, _ []int, startLine int) int {
+		return indentBlockEndLine(rawIdx, startLine, "#")
+	})
 }
 
 func extractPyCalls(fileID string, funcIDs map[string]string, src string) []Edge {

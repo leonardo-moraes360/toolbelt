@@ -142,18 +142,11 @@ func appendNamedNodes(
 	idPrefix string,
 	conf float64,
 ) ([]Node, []Edge) {
-	slash := filepath.ToSlash(relPath)
-	for _, name := range names {
-		id := idPrefix + ":" + modName + "." + name
-		nodes = append(nodes, Node{
-			ID: id, Type: nodeType, Path: slash,
-			Title: name, Package: modName, Source: "extracted", Confidence: conf,
-		})
-		edges = append(edges, Edge{
-			SourceID: fileID, TargetID: id, Type: EdgeDefines, Source: "extracted", Confidence: conf,
-		})
+	items := make([]namedRange, len(names))
+	for i, name := range names {
+		items[i] = namedRange{name: name}
 	}
-	return nodes, edges
+	return appendNamedNodesWithRanges(nodes, edges, fileID, modName, relPath, items, nodeType, idPrefix, conf)
 }
 
 // appendJSImportEdges is appendImportEdges for JS-family sources: relative,

@@ -90,20 +90,19 @@ func (li *lineIndex) trimEndLine(startLine, endLine int, commentPrefix string) i
 	return endLine
 }
 
-// markdownSectionRanges computes 1-based inclusive [start, end] line ranges
-// for Markdown/vault headings: each section starts on its heading line and ends
-// on the line before the next heading of the same or higher level (or EOF).
-func markdownSectionRanges(headings []mdparse.Heading, totalLines int) [][2]int {
-	if len(headings) == 0 {
+// sectionRanges computes 1-based inclusive [start, end] line ranges for
+// ordered headings: each section runs through the line before the next heading
+// with level <= its own level (or totalLines if none).
+func sectionRanges(starts, levels []int, totalLines int) [][2]int {
+	if len(starts) == 0 {
 		return nil
 	}
-	out := make([][2]int, len(headings))
-	for i, h := range headings {
-		start := h.Line
+	out := make([][2]int, len(starts))
+	for i, start := range starts {
 		end := totalLines
-		for j := i + 1; j < len(headings); j++ {
-			if headings[j].Level <= h.Level {
-				end = headings[j].Line - 1
+		for j := i + 1; j < len(starts); j++ {
+			if levels[j] <= levels[i] {
+				end = starts[j] - 1
 				break
 			}
 		}
@@ -115,6 +114,17 @@ func markdownSectionRanges(headings []mdparse.Heading, totalLines int) [][2]int 
 	return out
 }
 
+// markdownSectionRanges computes 1-based inclusive [start, end] line ranges
+// for Markdown/vault headings.
+func markdownSectionRanges(headings []mdparse.Heading, totalLines int) [][2]int {
+	starts := make([]int, len(headings))
+	levels := make([]int, len(headings))
+	for i, h := range headings {
+		starts[i], levels[i] = h.Line, h.Level
+	}
+	return sectionRanges(starts, levels, totalLines)
+}
+
 // htmlSectionRanges computes 1-based inclusive [start, end] line ranges for
 // regex matches of reHTMLHeading.
 func htmlSectionRanges(src string, matches [][]int) [][2]int {
@@ -122,37 +132,21 @@ func htmlSectionRanges(src string, matches [][]int) [][2]int {
 		return nil
 	}
 	li := newLineIndex(src)
-	total := li.totalLines()
-	levels := make([]int, len(matches))
 	starts := make([]int, len(matches))
+	levels := make([]int, len(matches))
 	for i, m := range matches {
 		lvl, _ := strconv.Atoi(src[m[2]:m[3]])
 		if lvl <= 0 {
 			lvl = 1
 		}
-		levels[i] = lvl
-		starts[i] = li.lineAt(m[0])
+		starts[i], levels[i] = li.lineAt(m[0]), lvl
 	}
-	out := make([][2]int, len(matches))
-	for i := range matches {
-		end := total
-		for j := i + 1; j < len(matches); j++ {
-			if levels[j] <= levels[i] {
-				end = starts[j] - 1
-				break
-			}
-		}
-		if end < starts[i] {
-			end = starts[i]
-		}
-		out[i] = [2]int{starts[i], end}
-	}
-	return out
+	return sectionRanges(starts, levels, li.totalLines())
 }
 
-// regexNodeRanges extracts unique named declarations with 1-based inclusive
-// start/end line ranges from src using res in order.
-func regexNodeRanges(src string, res []*regexp.Regexp, style blockStyle) []namedRange {
+// collectRegexRanges extracts unique named declarations from src across res
+// in order, delegating end-line calculation to endFn.
+func collectRegexRanges(src string, res []*regexp.Regexp, endFn func(li *lineIndex, m []int, startLine int) int) []namedRange {
 	li := newLineIndex(src)
 	seen := map[string]bool{}
 	var out []namedRange
@@ -170,11 +164,18 @@ func regexNodeRanges(src string, res []*regexp.Regexp, style blockStyle) []named
 			}
 			seen[name] = true
 			startLine := li.lineAt(m[2])
-			endLine := declarationEndLine(src, li, m[0], m[1], startLine, style)
-			out = append(out, namedRange{name: name, startLine: startLine, endLine: endLine})
+			out = append(out, namedRange{name: name, startLine: startLine, endLine: endFn(li, m, startLine)})
 		}
 	}
 	return out
+}
+
+// regexNodeRanges extracts unique named declarations with 1-based inclusive
+// start/end line ranges from src using res in order.
+func regexNodeRanges(src string, res []*regexp.Regexp, style blockStyle) []namedRange {
+	return collectRegexRanges(src, res, func(li *lineIndex, m []int, startLine int) int {
+		return declarationEndLine(src, li, m[0], m[1], startLine, style)
+	})
 }
 
 func declarationEndLine(src string, li *lineIndex, matchStart, matchEnd, startLine int, style blockStyle) int {
