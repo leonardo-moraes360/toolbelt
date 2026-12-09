@@ -89,7 +89,7 @@ func gitOut(dir string, args ...string) (string, error) {
 
 // execute runs in the worker goroutine. It never touches router state;
 // everything is returned through workerDone.
-func (r *Router) execute(ctx context.Context, s *slot, worker string, t *ticket.Ticket, base string) workerDone {
+func (r *Router) execute(ctx context.Context, s *slot, worker string, t *ticket.Ticket, base string, rt *resolvedTier) workerDone {
 	ev := workerDone{slot: s, id: t.ID, base: base, branch: "tb-workspace/" + t.ID, exit: -1}
 	logRel := filepath.Join(".toolbelt", "router", "logs", t.ID+".log")
 	ev.log = filepath.ToSlash(logRel)
@@ -114,6 +114,7 @@ func (r *Router) execute(ctx context.Context, s *slot, worker string, t *ticket.
 		"TB_WORKER_ID="+worker,
 		"TB_WORKSPACE="+ws.Path,
 	)
+	env = append(env, tierEnvVars(rt)...)
 	sb, err := sandbox.New(sandbox.Config{
 		WorkDir:          ws.Path,
 		AllowUnsandboxed: r.opts.AllowUnsandboxed,
@@ -129,12 +130,13 @@ func (r *Router) execute(ctx context.Context, s *slot, worker string, t *ticket.
 	r.takeEscaped(t.ID) // a stale mark from a previous attempt must not poison this one
 	r.markActive(t.ID, worker)
 	defer r.unmarkActive(t.ID)
-	res, err := sb.Run(ctx, r.argv[0], r.argv[1:]...)
+	res, err := sb.Run(ctx, rt.argv[0], rt.argv[1:]...)
 	if res != nil {
 		r.appendLog(ev.log, worker, t.ID, res.Output)
 		ev.exit = res.ExitCode
 		ev.canceled = res.Canceled
 		ev.timedOut = res.TimedOut
+		ev.metrics = ParseWorkerMetrics(res.Output)
 	}
 	// Descendants that escaped the group (setsid/setpgid) were already killed by
 	// Sweep. Fail THIS ticket only if an escape was attributed to it (via

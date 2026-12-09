@@ -40,13 +40,17 @@ func TestTicketToolsFlow(t *testing.T) {
 		return m
 	}
 
-	res, text := callTool(t, "tb_ticket_create", with(map[string]any{"title": "um", "priority": 2, "scope": []any{"internal/**"}}))
+	res, text := callTool(t, "tb_ticket_create", with(map[string]any{"title": "um", "priority": 2, "tier": "cheap", "scope": []any{"internal/**"}}))
 	if res.IsError {
 		t.Fatal(text)
 	}
 	var a ticket.Ticket
-	if err := json.Unmarshal([]byte(text), &a); err != nil || a.ID != "TKT-001" || a.Priority != 2 {
+	if err := json.Unmarshal([]byte(text), &a); err != nil || a.ID != "TKT-001" || a.Priority != 2 || a.Tier != ticket.TierCheap {
 		t.Fatalf("create: %v %s", err, text)
+	}
+	res, text = callTool(t, "tb_ticket_create", with(map[string]any{"title": "bad-tier", "tier": "ultra"}))
+	if !res.IsError || !strings.Contains(text, "invalid tier") {
+		t.Fatalf("invalid tier should fail: %v %s", res.IsError, text)
 	}
 	res, text = callTool(t, "tb_ticket_create", with(map[string]any{"title": "dois", "dep": []any{"TKT-001"}}))
 	if res.IsError {

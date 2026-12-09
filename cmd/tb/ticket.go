@@ -39,10 +39,16 @@ var ticketCreateCmd = &cobra.Command{
 		accept, _ := f.GetStringArray("accept")
 		deps, _ := f.GetStringSlice("dep")
 		prio, _ := f.GetInt("priority")
+		tierRaw, _ := f.GetString("tier")
 		timeout, _ := f.GetString("timeout")
 		dry, _ := f.GetBool("dry-run")
 
-		t := ticket.Ticket{Title: title, Description: desc, Priority: prio}
+		tier, err := ticket.ParseTier(tierRaw)
+		if err != nil {
+			return err
+		}
+
+		t := ticket.Ticket{Title: title, Description: desc, Priority: prio, Tier: tier}
 		if from != "" {
 			sc, err := review.LoadTicket(from)
 			if err != nil {
@@ -212,6 +218,9 @@ func parseStatusList(s string) ([]ticket.Status, error) {
 
 func ticketLine(t *ticket.Ticket) string {
 	line := fmt.Sprintf("%s\t%-9s\tp%d\t%s", t.ID, t.Status, t.Priority, t.Title)
+	if t.Tier != "" {
+		line += "\t(" + string(t.Tier) + ")"
+	}
 	if len(t.Dependencies) > 0 {
 		line += "\t(deps: " + strings.Join(t.Dependencies, ",") + ")"
 	}
@@ -225,6 +234,9 @@ func printTicketDetail(t *ticket.Ticket) {
 	fmt.Printf("%s  %s\n", t.ID, t.Title)
 	fmt.Printf("status:      %s\n", t.Status)
 	fmt.Printf("priority:    %d\n", t.Priority)
+	if t.Tier != "" {
+		fmt.Printf("tier:        %s\n", t.Tier)
+	}
 	fmt.Printf("created:     %s\n", t.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Printf("updated:     %s\n", t.UpdatedAt.Format("2006-01-02 15:04:05"))
 	if t.Source != "" {
@@ -278,6 +290,7 @@ func init() {
 	c.StringArray("accept", nil, "acceptance criterion (repeatable)")
 	c.StringSlice("dep", nil, "ID of the ticket this one depends on (repeatable)")
 	c.Int("priority", 0, "priority (higher first)")
+	c.String("tier", "", "logical model tier: cheap|standard|strong")
 	c.String("timeout", "", "execution timeout (e.g. 10m)")
 	c.Bool("dry-run", false, "validates without saving")
 

@@ -1554,7 +1554,7 @@ arquivo YAML versionável em `.toolbelt/tickets/TKT-NNN.yaml` (IDs monotônicos,
 
 ```bash
 tb ticket create --title "Criar modelo User" --scope "src/models/**" --accept "go test ./src/models passa" --timeout 10m
-tb ticket create --title "Implementar JWT signing" --dep TKT-001 --priority 1
+tb ticket create --title "Implementar JWT signing" --dep TKT-001 --priority 1 --tier strong
 tb ticket create --from rd.md
 tb ticket create --title "Refatorar pagamentos" --dry-run
 tb ticket list
@@ -1569,7 +1569,7 @@ tb ticket retry TKT-002
 
 | Subcomando | Flags | Descrição |
 |------------|-------|-----------|
-| `create` | `--title`, `--description`, `--from <rd.md>`, `--scope`, `--forbid`, `--accept`, `--dep`, `--priority <n>`, `--timeout <dur>`, `--dry-run` | Cria ticket (`--title` ou `--from`). `--scope`/`--forbid`/`--dep` aceitam lista ou repetição; `--accept` é repetível |
+| `create` | `--title`, `--description`, `--from <rd.md>`, `--scope`, `--forbid`, `--accept`, `--dep`, `--priority <n>`, `--tier cheap\|standard\|strong`, `--timeout <dur>`, `--dry-run` | Cria ticket (`--title` ou `--from`). `--scope`/`--forbid`/`--dep` aceitam lista ou repetição; `--accept` é repetível; `--tier` escolhe o tier lógico de modelo resolvido via `router.tiers` confiável |
 | `list` | `--status a,b`, `--deps <id>` | Lista tickets; `--deps` mostra só os que dependem do ID |
 | `show <id>` | — | Detalhes: status, prioridade, deps, mandato, aceite, resultado, merge |
 | `cancel <id>` | — | Cancela ticket `pending`/`running` |
@@ -1608,6 +1608,7 @@ id: TKT-001
 title: Criar modelo User
 status: done            # pending | running | done | failed | canceled
 priority: 0             # maior primeiro
+tier: cheap             # opcional: cheap | standard | strong
 mandate:
     scope: [src/models/**]
     forbidden: [tests/hidden/**]
@@ -1707,13 +1708,16 @@ tb router config
 | Subcomando | Flags | Descrição |
 |------------|-------|-----------|
 | `run` | `--workers <n>`, `--strategy fifo\|priority\|dependency`, `--agent-cmd "<cmd>"`, `--once`, `--dry-run`, `--check`, `--allow-unsandboxed` | Executa até esvaziar a fila; Ctrl-C devolve tickets `running` para `pending`. Com `router.bus` (só config global ou `-c`) acrescenta slots do barramento `b1..bN` que entregam tickets a workers com `router_tasks` num canal do barramento; `max_workers: 0` = só barramento (sem `agent_cmd`, sem Landlock). `--check` valida a sessão e o canal do barramento. Spec: [bus-router.md](bus-router.md) |
-| `status` | — | Lê `state.json`; detecta estado obsoleto (PID morto) |
+| `status` | — | Lê `state.json` (detecta estado obsoleto / PID morto) e agrega gasto de `outcome.json` por worker (`used`/`partial`/`discarded`, duração, tokens/custo opcionais, quebrado por tier) |
 | `config` | — | Imprime a configuração efetiva (`router:`) |
 
-- `--dry-run` mostra o plano por rodada (worker, ticket, origem `board`/`direct`, base) sem executar.
+- `--dry-run` mostra o plano por rodada (worker, ticket, tier/perfil, origem `board`/`direct`, base) sem executar. Tickets prontos cujos caminhos em `mandate.scope` se sobrepõem (mesmo arquivo, prefixo pai/filho ou globs sobrepostos) são adiados para rodadas separadas; escopos vazios ou disjuntos seguem em paralelo.
 - `--once` faz uma rodada de agendamento e sai quando os tickets iniciados terminam.
 - Sem Landlock o sandbox é **fail-closed**: o router recusa executar. `--allow-unsandboxed` é opt-in explícito (veja `tb sandbox`).
-- O ambiente do filho é filtrado (allowlist; segredos só com `--pass-env`) e recebe `TB_TICKET_ID`, `TB_TICKET_FILE` (caminho absoluto), `TB_WORKER_ID` e `TB_WORKSPACE`.
+- O ambiente do filho é filtrado (allowlist; segredos só com `--pass-env`) e recebe `TB_TICKET_ID`, `TB_TICKET_FILE` (caminho absoluto), `TB_WORKER_ID` e `TB_WORKSPACE` (além de `TB_TICKET_TIER`, `TB_TIER_PROFILE`, `TB_TIER_MODEL` e `TB_TIER_EFFORT` quando o ticket declara `--tier`).
+- **Tiers lógicos de modelo (`router.tiers`):** configuração confiável (`~/.config/toolbelt/config.yaml` ou `-c`, ignorada em `.toolbelt/config.yaml`) mapeia `cheap`, `standard` e `strong` para um `profile`, `model`, `effort`, `agent_cmd` opcional (com placeholders `{tier}`, `{profile}`, `{model}`, `{effort}` sem expansão de shell) e `bus_to` opcional. Tickets sem tier usam o `router.agent_cmd` / `router.bus.to` padrão; um ticket que pede um tier não configurado falha imediatamente sem retry.
+- **Contabilidade de gasto por worker (`outcome.json`):** cada tentativa concluída, re-tentada, falha, cancelada ou devolvida grava `.toolbelt/router/outcomes/<ticket>/attempt-<N>/outcome.json` versionado e sem segredos, com `version`, `ticket_id`, `attempt`, `tier`, `profile`, `status`, `disposition` (`used`, `partial` ou `discarded`), `duration_ms`, `tokens_in`/`tokens_out`/`cost_usd` opcionais (lidos quando o worker emite métricas JSON padrão) e `error_reason` redigido. `tb router status` (texto e `--json`) exibe os totais agregados e a quebra por tier.
+- **Paralelismo por escopo disjunto:** tanto `tb router run --dry-run` quanto `tb router run` ao vivo evitam rodar em paralelo dois tickets cujos caminhos declarados em `mandate.scope` se sobrepõem, adiando o segundo até o primeiro terminar.
 - Timeout por ticket = `acceptance.timeout` do ticket ou `router.timeouts.per_ticket`.
 - Ao sair do agente com mudanças, o router faz `git add -A` e commit `tb: <id> <título>` na worktree e grava `base_commit`/`head_commit` no ticket. Exit 0 → `done`; senão `failed`, ou volta a `pending` enquanto `attempts < router.retry.max_attempts`.
 - **Instância única:** só um `tb router run` por repositório, via lock exclusivo `.toolbelt/router/lock` (`flock`; em sistemas não-unix, lockfile `O_EXCL` — se sobrar após um crash, remova o arquivo manualmente).
@@ -1772,6 +1776,20 @@ router:
   #   slots: 1
   #   to: role:worker         # ou agent:<nome>
   #   claim_timeout: 5m
+  # tiers:                    # tiers lógicos de modelo; SÓ na config global ou -c (ignorado na do repositório)
+  #   cheap:
+  #     profile: savings
+  #     model: claude-haiku-4-5
+  #     effort: low
+  #     agent_cmd: ["meu-agente", "--model", "{model}", "--effort", "{effort}"]
+  #   standard:
+  #     profile: base
+  #     model: claude-sonnet-4-6
+  #   strong:
+  #     profile: deep
+  #     model: claude-opus-4-6
+  #     effort: high
+  #     bus_to: agent:reviewer  # sobrescrita opcional do destinatário no barramento
 ```
 
 **Arquivos de runtime** (`.toolbelt/router/`, no `.gitignore`):
@@ -1782,6 +1800,7 @@ router:
 | `alerts.jsonl` | Alertas do watchdog, um JSON por linha (criado no primeiro alerta) |
 | `control/` | Pedidos para o router em execução (ex.: `kill-w1.json`) |
 | `logs/TKT-NNN.log` | stdout/stderr do agente por ticket |
+| `outcomes/TKT-NNN/attempt-N/outcome.json` | Registro versionado e sem segredos de gasto e disposição por tentativa (`used` / `partial` / `discarded`) |
 
 ---
 
@@ -1978,7 +1997,7 @@ tb bus discover
 | `watchdog <channel>` | humano | libera claims de agentes não vivos e publica `task.status` `lease_expired` de `system:watchdog` em `topic:board`; `--dry-run` só lista. Não exposto no MCP |
 | `log <channel>` | humano | trilha de auditoria (payload redigido); `--thread`, `--limit` |
 | `tree <channel>` | humano | árvores de delegação montadas por `send --parent`: um nó por linha com estado (`assigned`, `claimed`, `released`, `completed`, `revoked`, `expired`), dono, epoch e filhos abertos; `--thread T` (só essa subárvore), `--all` (também threads sem filhos), `--limit N` (árvores, mais novas primeiro, padrão 50); sem payload, resultado, token nem o `session` do Agent Card; funciona em canal expirado ou fechado. Só CLI: não exposto via MCP |
-| `run --channel C --as N` | humano | harness B3: espera sem LLM e acorda o agente pelo arquivo de wake (`exec`, `harness` ou `notify`, que avisa o humano para agentes só de GUI); `--once`, `--check`, `--dry-run`, `--invite`, `--role`, `--config`, `--allow-unsandboxed`. Spec: [bus-harness.md](bus-harness.md), [bus-notify-discover.md](bus-notify-discover.md) |
+| `run --channel C --as N` | humano | harness B3: espera sem LLM e acorda o agente pelo arquivo de wake (`exec`, `harness` com `stream_json` persistente opcional, ou `notify`, que avisa o humano para agentes só de GUI), com backoff de cota via `rate_limit_event`, watchdog `silence_timeout` e pausa `rest_review` por stop-fingerprint; `--once`, `--check`, `--dry-run`, `--invite`, `--role`, `--config`, `--allow-unsandboxed`. Spec: [bus-harness.md](bus-harness.md), [bus-notify-discover.md](bus-notify-discover.md) |
 | `discover` | humano | catálogo só de leitura das CLIs de agente conhecidas no `PATH` e das configs de cliente MCP que rodam `tb mcp` (outros servidores só contados), com próximos passos; não executa nada; `--cwd`, `--json` |
 
 Comandos de agente exigem `--channel` e `--as`. O token de sessão nunca é impresso.

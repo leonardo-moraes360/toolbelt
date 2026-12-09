@@ -184,6 +184,111 @@ type RouterConfig struct {
 	// Bus: bus slots b1..bN (docs/bus-router.md, B4b). Read only from trusted
 	// config (global or -c), never from the repository's config.
 	Bus RouterBus `yaml:"bus" json:"bus"`
+	// Tiers: logical model tier routing (cheap, standard, strong). Read only
+	// from trusted config (global or -c), never from the repository's config.
+	Tiers RouterTiers `yaml:"tiers,omitempty" json:"tiers,omitempty"`
+}
+
+// RouterTiers maps logical model tiers (cheap, standard, strong) to worker
+// profiles/commands. Loaded only from trusted config (global or -c).
+type RouterTiers struct {
+	Cheap    *RouterTier `yaml:"cheap,omitempty" json:"cheap,omitempty"`
+	Standard *RouterTier `yaml:"standard,omitempty" json:"standard,omitempty"`
+	Strong   *RouterTier `yaml:"strong,omitempty" json:"strong,omitempty"`
+}
+
+// RouterTier defines a worker profile/command template for one logical tier.
+type RouterTier struct {
+	Profile  string   `yaml:"profile,omitempty" json:"profile,omitempty"`
+	Model    string   `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort   string   `yaml:"effort,omitempty" json:"effort,omitempty"`
+	AgentCmd []string `yaml:"agent_cmd,omitempty" json:"agent_cmd,omitempty"`
+	BusTo    string   `yaml:"bus_to,omitempty" json:"bus_to,omitempty"`
+}
+
+// Get returns the configured RouterTier for name ("cheap", "standard", "strong"),
+// or nil when unset or unknown.
+func (t *RouterTiers) Get(name string) *RouterTier {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "cheap":
+		return t.Cheap
+	case "standard":
+		return t.Standard
+	case "strong":
+		return t.Strong
+	default:
+		return nil
+	}
+}
+
+// HasAnyAgentCmd reports whether at least one configured tier defines its own agent_cmd.
+func (t *RouterTiers) HasAnyAgentCmd() bool {
+	for _, tier := range []*RouterTier{t.Cheap, t.Standard, t.Strong} {
+		if tier != nil && len(tier.AgentCmd) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *RouterTiers) validate() error {
+	for _, entry := range []struct {
+		name string
+		cfg  *RouterTier
+	}{
+		{"cheap", t.Cheap},
+		{"standard", t.Standard},
+		{"strong", t.Strong},
+	} {
+		if entry.cfg == nil {
+			continue
+		}
+		if err := entry.cfg.validate(entry.name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *RouterTier) validate(name string) error {
+	prefix := "router.tiers." + name
+	if t.isEmpty() {
+		return fmt.Errorf("%s must configure at least one of agent_cmd, model, profile, effort or bus_to", prefix)
+	}
+	if len(t.AgentCmd) > 0 && strings.TrimSpace(t.AgentCmd[0]) == "" {
+		return fmt.Errorf("%s.agent_cmd[0] must not be empty", prefix)
+	}
+	if err := validateTierStrings(prefix, map[string]string{
+		"profile": t.Profile,
+		"model":   t.Model,
+		"effort":  t.Effort,
+	}); err != nil {
+		return err
+	}
+	if t.BusTo != "" && !validBusTo(t.BusTo) {
+		return fmt.Errorf("%s.bus_to %q invalid (use role:worker or agent:<name>)", prefix, t.BusTo)
+	}
+	return nil
+}
+
+func (t *RouterTier) isEmpty() bool {
+	return len(t.AgentCmd) == 0 && t.Model == "" && t.Profile == "" && t.Effort == "" && t.BusTo == ""
+}
+
+func validateTierStrings(prefix string, fields map[string]string) error {
+	for field, val := range fields {
+		if val == "" {
+			continue
+		}
+		if strings.TrimSpace(val) != val || strings.IndexFunc(val, unicode.IsControl) >= 0 {
+			return fmt.Errorf("%s.%s must not contain control characters or surrounding whitespace", prefix, field)
+		}
+	}
+	return nil
+}
+
+func validBusTo(to string) bool {
+	return to == "role:worker" || (strings.HasPrefix(to, "agent:") && to != "agent:")
 }
 
 // RouterBus hands tickets to agents on a bus channel.
@@ -272,6 +377,9 @@ func (r *RouterConfig) Validate() error {
 		return fmt.Errorf("router.max_workers must be >= 1, or 0 with router.bus.channel (current %d)", r.MaxWorkers)
 	}
 	if err := r.Bus.validate(); err != nil {
+		return err
+	}
+	if err := r.Tiers.validate(); err != nil {
 		return err
 	}
 	switch r.Strategy {

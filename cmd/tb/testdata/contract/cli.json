@@ -1960,6 +1960,11 @@
           "default": "[]"
         },
         {
+          "name": "tier",
+          "type": "string",
+          "default": ""
+        },
+        {
           "name": "timeout",
           "type": "string",
           "default": ""

@@ -75,15 +75,19 @@ type Summary struct {
 	Requeued    []string     `json:"requeued"`
 	// Unschedulable lists pending tickets that will never run (dependencies
 	// failed/canceled/missing) when Reason == stalled.
-	Unschedulable []string `json:"unschedulable,omitempty"`
-	Alerts        int      `json:"alerts"`
-	DurationMS    int64    `json:"duration_ms"`
+	Unschedulable []string      `json:"unschedulable,omitempty"`
+	Alerts        int           `json:"alerts"`
+	DurationMS    int64         `json:"duration_ms"`
+	Spend         *SpendSummary `json:"spend,omitempty"`
 }
 
 type slot struct {
 	id          string
 	ticket      string
 	title       string
+	tier        string
+	profile     string
+	scope       []string
 	started     time.Time
 	timeout     time.Duration
 	attempts    int
@@ -106,6 +110,7 @@ type workerDone struct {
 	branch    string
 	workspace string
 	log       string
+	metrics   WorkerMetrics
 	alerts    []pendingAlert // escapes detected by execute; emitted in complete
 	// bus attempts
 	busThread  string
@@ -146,6 +151,7 @@ type Router struct {
 	escapedTkts  map[string]bool   // tickets marked by an escape (consumed in execute/complete)
 	active       map[string]string // ticket -> worker with a running agent (escape suspects)
 	summary      Summary
+	outcomes     []Outcome
 	identOnce    sync.Once
 	ident        []string // -c user.name/user.email for commits (see identityArgs)
 	bus          *busLink // bus slots (docs/bus-router.md); nil without router.bus
@@ -159,7 +165,9 @@ func New(opts *Options) (*Router, error) {
 	}
 	cfg := opts.Config
 	if cfg.MaxWorkers == 0 && !cfg.Bus.Enabled() {
+		tiers := cfg.Tiers
 		cfg = config.DefaultRouterConfig() // zero value: no config passed
+		cfg.Tiers = tiers
 	}
 	if opts.Workers > 0 {
 		cfg.MaxWorkers = opts.Workers
@@ -287,7 +295,7 @@ func (r *Router) preflight() error {
 	// Bus only (max_workers 0): the router runs no agent, so neither agent_cmd
 	// nor Landlock is required.
 	if r.workers > 0 {
-		if len(r.argv) == 0 {
+		if len(r.argv) == 0 && !r.cfg.Tiers.HasAnyAgentCmd() {
 			return errors.New("agent_cmd not configured (use router.agent_cmd in .toolbelt/config.yaml or --agent-cmd)")
 		}
 		// fail-closed: without Landlock and without explicit opt-in, nothing is touched.
@@ -377,6 +385,7 @@ func (r *Router) finish() *Summary {
 	r.summary.Reason = r.stopReason
 	r.summary.Alerts = r.alerts.count
 	r.summary.DurationMS = r.now().Sub(r.startedAt).Milliseconds()
+	r.summary.Spend = SummarizeOutcomeList(r.outcomes)
 	if b, err := ticket.LoadBoard(r.store); err == nil {
 		r.writeState(b, StateStopped)
 	}
@@ -480,6 +489,7 @@ func (r *Router) schedule(b *ticket.Board) {
 		byID[b.Tickets[i].ID] = &b.Tickets[i]
 	}
 	taken := r.heldTickets()
+	activeScopes := r.activeScopes()
 	head := ""
 	busOK := r.bus != nil && r.busOpen()
 	r.busBlocked = r.bus != nil && !busOK
@@ -487,21 +497,38 @@ func (r *Router) schedule(b *ticket.Board) {
 		if s.ticket != "" || (isBusSlot(s.id) && !busOK) {
 			continue
 		}
-		pick, via := r.pickCandidate(s, cands, taken, now)
-		if pick != nil && !r.revokeStale(pick) {
-			taken[pick.ID] = true
-			r.busBlocked = true
-			continue
-		}
-		if pick == nil {
-			continue
-		}
-		taken[pick.ID] = true
-		if head == "" {
-			head, _ = gitOut(r.opts.Root, "rev-parse", "HEAD")
-		}
-		r.start(s, pick, via, r.baseFor(s, pick, head, byID))
+		head = r.assignSlot(s, cands, taken, &activeScopes, now, head, byID)
 	}
+}
+
+func (r *Router) assignSlot(s *slot, cands []ticket.Ticket, taken map[string]bool, activeScopes *[][]string, now time.Time, head string, byID map[string]*ticket.Ticket) string {
+	pick, via := r.pickCandidate(s, cands, taken, *activeScopes, now)
+	if pick == nil {
+		return head
+	}
+	taken[pick.ID] = true
+	if !r.revokeStale(pick) {
+		r.busBlocked = true
+		return head
+	}
+	if len(pick.Mandate.Scope) > 0 {
+		*activeScopes = append(*activeScopes, pick.Mandate.Scope)
+	}
+	if head == "" {
+		head, _ = gitOut(r.opts.Root, "rev-parse", "HEAD")
+	}
+	r.start(s, pick, via, r.baseFor(s, pick, head, byID))
+	return head
+}
+
+func (r *Router) activeScopes() [][]string {
+	var scopes [][]string
+	for _, s := range r.slots {
+		if s.ticket != "" && len(s.scope) > 0 {
+			scopes = append(scopes, s.scope)
+		}
+	}
+	return scopes
 }
 
 // heldTickets returns tickets still held by some slot. A ticket canceled and
@@ -518,11 +545,12 @@ func (r *Router) heldTickets() map[string]bool {
 }
 
 // pickCandidate picks slot s's ticket: first one reserved for s (direct
-// delivery); otherwise the first one not reserved for another live worker.
-func (r *Router) pickCandidate(s *slot, cands []ticket.Ticket, taken map[string]bool, now time.Time) (pick *ticket.Ticket, via string) {
+// delivery); otherwise the first one not reserved for another live worker,
+// skipping tickets whose Mandate.Scope overlaps with any currently running ticket.
+func (r *Router) pickCandidate(s *slot, cands []ticket.Ticket, taken map[string]bool, activeScopes [][]string, now time.Time) (pick *ticket.Ticket, via string) {
 	for i := range cands {
 		t := &cands[i]
-		if taken[t.ID] {
+		if taken[t.ID] || overlapsAnyScope(t.Mandate.Scope, activeScopes) {
 			continue
 		}
 		if w, ok := r.subLive(t, now); ok && w == s.id {
@@ -531,7 +559,7 @@ func (r *Router) pickCandidate(s *slot, cands []ticket.Ticket, taken map[string]
 	}
 	for i := range cands {
 		t := &cands[i]
-		if taken[t.ID] {
+		if taken[t.ID] || overlapsAnyScope(t.Mandate.Scope, activeScopes) {
 			continue
 		}
 		if w, ok := r.subLive(t, now); ok && w != s.id {
@@ -574,6 +602,7 @@ func (r *Router) start(s *slot, t *ticket.Ticket, via, base string) {
 	now := r.now()
 	var attempts int
 	onBus := isBusSlot(s.id)
+	rt, tierErr := r.resolveTier(t, onBus)
 	thread := ""
 	_, err := r.store.Update(t.ID, func(x *ticket.Ticket) error {
 		if x.Status != ticket.StatusPending {
@@ -586,7 +615,7 @@ func (r *Router) start(s *slot, t *ticket.Ticket, via, base string) {
 		started := now.UTC()
 		x.Result = &ticket.Result{BaseCommit: base, Branch: "tb-workspace/" + x.ID, StartedAt: &started}
 		attempts = x.Attempts
-		if onBus {
+		if onBus && tierErr == nil {
 			thread = newThread(x.ID, x.Attempts)
 			x.BusThread = thread // written at start: recover and the result check know it
 		}
@@ -601,18 +630,30 @@ func (r *Router) start(s *slot, t *ticket.Ticket, via, base string) {
 		timeout = r.perTicket
 	}
 	wctx, cancel := context.WithCancel(context.Background())
-	*s = slot{id: s.id, ticket: t.ID, title: t.Title, started: now, timeout: timeout, attempts: attempts, cancel: cancel}
+	*s = slot{
+		id: s.id, ticket: t.ID, title: t.Title,
+		tier: string(t.Tier), profile: rt.profile, scope: append([]string(nil), t.Mandate.Scope...),
+		started: now, timeout: timeout, attempts: attempts, cancel: cancel,
+	}
 	r.summary.Assignments = append(r.summary.Assignments, Assignment{Ticket: t.ID, Worker: s.id, Via: via, Base: base, Attempt: attempts})
+	if tierErr != nil {
+		r.logf("[%s] %s tier resolution failed: %v", s.id, t.ID, tierErr)
+		go func() {
+			r.done <- workerDone{slot: s, id: t.ID, base: base, branch: "tb-workspace/" + t.ID, exit: -1, err: tierErr}
+		}()
+		return
+	}
 	r.logf("[%s] %s started (%s, base %s, attempt %d)", s.id, t.ID, via, short(base), attempts)
 	tk := *t // copy: the goroutine does not share the board's slice
 	wid := s.id
 	if onBus {
 		a := &busAttempt{thread: thread, phase: phaseAssigned}
 		s.bus = a
-		go func() { r.done <- r.executeBus(wctx, s, wid, &tk, base, a, attempts, timeout) }()
+		go func() { r.done <- r.executeBus(wctx, s, wid, &tk, base, a, attempts, timeout, rt.busTo) }()
 		return
 	}
-	go func() { r.done <- r.execute(wctx, s, wid, &tk, base) }()
+	rtCopy := rt
+	go func() { r.done <- r.execute(wctx, s, wid, &tk, base, &rtCopy) }()
 }
 
 func short(sha string) string {
@@ -644,13 +685,20 @@ type completion struct {
 	attempts           int
 	timeout            time.Duration
 	worker             string
+	tier               string
+	profile            string
+	started            time.Time
+	finished           time.Time
 }
 
 func (r *Router) complete(ev *workerDone) {
 	s := ev.slot
-	c := completion{reason: s.reason, killReason: s.killReason, attempts: s.attempts, timeout: s.timeout, worker: s.id}
 	now := r.now().UTC()
 	started := s.started.UTC()
+	c := completion{
+		reason: s.reason, killReason: s.killReason, attempts: s.attempts, timeout: s.timeout,
+		worker: s.id, tier: s.tier, profile: s.profile, started: started, finished: now,
+	}
 	*s = slot{id: s.id}
 	// The mark is ALWAYS consumed (even on drop/requeue), otherwise it would poison
 	// the next attempt of the same ticket. Escape alerts are real even if the
@@ -667,6 +715,7 @@ func (r *Router) complete(ev *workerDone) {
 	}
 	// Ticket canceled/changed while running: no transition.
 	if cur, err := r.store.Get(ev.id); err == nil && (c.reason == reasonCanceled || cur.Status != ticket.StatusRunning || cur.Worker != c.worker) {
+		r.recordOutcome(ev, &c, "canceled", DispositionDiscarded, "canceled outside router")
 		r.discard(c.worker, ev.id)
 		r.clearSubscriptions(c.worker)
 		return
@@ -691,6 +740,36 @@ func (r *Router) complete(ev *workerDone) {
 	}
 }
 
+func (r *Router) recordOutcome(ev *workerDone, c *completion, status string, disp Disposition, errReason string) {
+	dur := c.finished.Sub(c.started).Milliseconds()
+	if dur < 0 {
+		dur = 0
+	}
+	o := Outcome{
+		Version:     OutcomeVersion,
+		TicketID:    ev.id,
+		Attempt:     c.attempts,
+		Worker:      c.worker,
+		Tier:        c.tier,
+		Profile:     c.profile,
+		Status:      status,
+		Disposition: disp,
+		DurationMS:  dur,
+		TokensIn:    ev.metrics.TokensIn,
+		TokensOut:   ev.metrics.TokensOut,
+		CostUSD:     ev.metrics.CostUSD,
+		ErrorReason: errReason,
+		RecordedAt:  c.finished,
+	}
+	if err := WriteOutcome(r.opts.Root, &o); err != nil {
+		r.logf("warning: outcome.json for %s attempt %d: %v", ev.id, c.attempts, err)
+	}
+	if o.ErrorReason != "" {
+		o.ErrorReason = redactReason(o.ErrorReason)
+	}
+	r.outcomes = append(r.outcomes, o)
+}
+
 func (r *Router) discard(worker, id string) {
 	r.logf("[%s] %s is no longer running on this worker (canceled?); result discarded", worker, id)
 }
@@ -702,6 +781,7 @@ func (r *Router) completeOK(ev *workerDone, c *completion, res *ticket.Result) {
 		x.BusThread = ""
 	})
 	if errors.Is(err, errNotMine) {
+		r.recordOutcome(ev, c, "canceled", DispositionDiscarded, "canceled outside router")
 		r.discard(c.worker, ev.id)
 		return
 	}
@@ -709,6 +789,11 @@ func (r *Router) completeOK(ev *workerDone, c *completion, res *ticket.Result) {
 		r.logf("error completing %s: %v", ev.id, err)
 		return
 	}
+	disp := DispositionUsed
+	if ev.metrics.Disposition == DispositionPartial {
+		disp = DispositionPartial
+	}
+	r.recordOutcome(ev, c, "done", disp, "")
 	if c.reason != "" {
 		r.logf("[%s] %s finished successfully before the cancellation (%s); kept as done", c.worker, ev.id, c.reason)
 	}
@@ -734,9 +819,15 @@ func (r *Router) completeRequeue(ev *workerDone, c *completion) {
 		}
 	})
 	if errors.Is(err, errNotMine) {
+		r.recordOutcome(ev, c, "canceled", DispositionDiscarded, "canceled outside router")
 		r.discard(c.worker, ev.id)
 		return
 	}
+	reason := c.reason
+	if reason == "" {
+		reason = "requeued"
+	}
+	r.recordOutcome(ev, c, "requeued", DispositionDiscarded, reason)
 	r.summary.Requeued = append(r.summary.Requeued, ev.id)
 	r.logf("[%s] %s returned to pending", c.worker, ev.id)
 }
@@ -762,8 +853,8 @@ func failureError(ev *workerDone, c *completion) string {
 func (r *Router) completeFailure(ev *workerDone, c *completion, res *ticket.Result) {
 	res.Error = failureError(ev, c)
 	action := r.failureAction(c.attempts)
-	if errors.Is(ev.err, errWorkspaceIntegrity) {
-		action = ActionEscalate // tampering is not transient: no retry
+	if errors.Is(ev.err, errWorkspaceIntegrity) || errors.Is(ev.err, errTierUnconfigured) {
+		action = ActionEscalate // tampering or config error is not transient: no retry
 	}
 	if c.reason == "" && !errors.Is(ev.err, errAgentEscaped) {
 		sev := SevError
@@ -788,12 +879,15 @@ func (r *Router) completeFailure(ev *workerDone, c *completion, res *ticket.Resu
 		}
 	})
 	if errors.Is(err, errNotMine) {
+		r.recordOutcome(ev, c, "canceled", DispositionDiscarded, "canceled outside router")
 		r.discard(c.worker, ev.id)
 		return
 	}
 	if retry {
+		r.recordOutcome(ev, c, "retried", DispositionDiscarded, res.Error)
 		r.summary.Retried = append(r.summary.Retried, ev.id)
 	} else {
+		r.recordOutcome(ev, c, "failed", DispositionDiscarded, res.Error)
 		r.summary.Failed = append(r.summary.Failed, ev.id)
 	}
 }

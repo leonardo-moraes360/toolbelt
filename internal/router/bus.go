@@ -223,6 +223,7 @@ type busAttemptRun struct {
 	t        *ticket.Ticket
 	a        *busAttempt
 	worker   string
+	busTo    string
 	ws       string
 	attempt  int
 	timeout  time.Duration
@@ -234,7 +235,7 @@ type busAttemptRun struct {
 
 // executeBus runs in the attempt goroutine and returns through workerDone,
 // like execute.
-func (r *Router) executeBus(ctx context.Context, s *slot, worker string, t *ticket.Ticket, base string, a *busAttempt, attempt int, timeout time.Duration) workerDone {
+func (r *Router) executeBus(ctx context.Context, s *slot, worker string, t *ticket.Ticket, base string, a *busAttempt, attempt int, timeout time.Duration, busTo string) workerDone {
 	ev := workerDone{slot: s, id: t.ID, base: base, branch: "tb-workspace/" + t.ID, exit: -1}
 	ev.log = logRel(t.ID)
 	ws, err := r.createWorkspace(t, base)
@@ -245,7 +246,10 @@ func (r *Router) executeBus(ctx context.Context, s *slot, worker string, t *tick
 	ev.workspace = ws.Path
 	thread, _, _, _ := a.snapshot()
 	ev.busThread = thread
-	run := &busAttemptRun{r: r, ev: &ev, t: t, a: a, worker: worker, ws: ws.Path, attempt: attempt, timeout: timeout}
+	if busTo == "" {
+		busTo = r.bus.to
+	}
+	run := &busAttemptRun{r: r, ev: &ev, t: t, a: a, worker: worker, busTo: busTo, ws: ws.Path, attempt: attempt, timeout: timeout}
 	if !run.assign(thread) {
 		return ev
 	}
@@ -270,7 +274,7 @@ func (b *busAttemptRun) assign(thread string) bool {
 		return false
 	}
 	res, err := r.bus.store.Send(r.bus.member, &bus.SendInput{
-		To: r.bus.to, Type: bus.TypeTaskAssign, Thread: thread, IdempotencyKey: thread + "/assign",
+		To: b.busTo, Type: bus.TypeTaskAssign, Thread: thread, IdempotencyKey: thread + "/assign",
 		TTL: r.bus.claimTimeout.String(), Payload: payload,
 	})
 	if err != nil {
@@ -372,7 +376,7 @@ func (b *busAttemptRun) waitClaim() bool {
 // checkClaim validates a first claim; an invalid one is revoked and the
 // task reassigned on a new thread within the same attempt.
 func (b *busAttemptRun) checkClaim(c *bus.Claim) bool {
-	if why := b.r.invalidClaim(c, b.assignAt); why != "" {
+	if why := b.r.invalidClaim(c, b.assignAt, b.busTo); why != "" {
 		b.alert(AlertBusClaimRejected, SevWarn, fmt.Sprintf("%s: claim by %s rejected (%s)", b.t.ID, c.Owner, why))
 		if _, err := b.r.bus.store.Revoke(b.r.bus.member, c.Thread, "claim_rejected"); err != nil {
 			b.writeFailed("revoke", err)
@@ -396,14 +400,17 @@ func (b *busAttemptRun) checkClaim(c *bus.Claim) bool {
 }
 
 // invalidClaim returns why a claim does not count, or "".
-func (r *Router) invalidClaim(c *bus.Claim, assignAt time.Time) string {
+func (r *Router) invalidClaim(c *bus.Claim, assignAt time.Time, busTo string) string {
 	if c.ClaimedAt.Before(assignAt) {
 		return "claimed before the assign"
 	}
 	if c.Confinement != bus.ConfinementMarker {
 		return "no confinement marker (the harness must run router_tasks)"
 	}
-	if strings.HasPrefix(r.bus.to, "agent:") && c.Owner != r.bus.to {
+	if busTo == "" {
+		busTo = r.bus.to
+	}
+	if strings.HasPrefix(busTo, "agent:") && c.Owner != busTo {
 		return "not the addressee"
 	}
 	agents, err := r.bus.store.Agents(r.bus.member.Channel)
@@ -485,7 +492,7 @@ func (b *busAttemptRun) completedByUs(c *bus.Claim) bool {
 		return false
 	}
 	if b.owner == "" {
-		if b.r.invalidClaim(c, b.assignAt) != "" {
+		if b.r.invalidClaim(c, b.assignAt, b.busTo) != "" {
 			return false
 		}
 		b.owner, b.epoch = c.Owner, c.Epoch

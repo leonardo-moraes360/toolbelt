@@ -259,7 +259,9 @@ The harness writes it from the verdict file:
 - `Result` gains `bus_agent` and `bus_epoch`, set at done from the claim row and carried in `workerDone`.
 - `state.json` gains `thread`, `agent`, `claimed_at` and `phase` (`assigned`, `claimed`, `committing`) per bus slot. `tb watchdog status` shows them.
 - New alert kinds: `bus_unclaimed`, `bus_claim_rejected`, `bus_lease_lost`, `bus_verdict_fail`, `bus_channel_expired`, `bus_write_failed`, `workspace_reset_failed`.
-- `tb router run --dry-run` shows which slot (`wN` or `bN`) each ready ticket would take.
+- `tb router run --dry-run` shows which slot (`wN` or `bN`) each ready ticket would take, along with resolved `tier`/`profile` and scope-disjoint waves.
+- Per-attempt spend and disposition (`used` | `partial` | `discarded`) are persisted in `.toolbelt/router/outcomes/<ticket>/attempt-<N>/outcome.json` (versioned, redacted) and aggregated in `tb router status`.
+- Trusted `router.tiers.{cheap,standard,strong}` may optionally set `bus_to` to route tiered tickets to a specific bus target (`role:worker` or `agent:<name>`), overriding `router.bus.to` for that tier.
 
 ## Trust and limits
 

@@ -448,3 +448,51 @@ func TestVerifyRequireEnvIsKnownKey(t *testing.T) {
 		t.Fatalf("RequireEnv = %v, want [PAPRIKA_CHROMIUM CUSTOM_TOOL]", cfg.Verify.RequireEnv)
 	}
 }
+
+func TestRouterTiersKnownKeysAndValidation(t *testing.T) {
+	validYAML := []byte("router:\n  tiers:\n    cheap:\n      profile: savings\n      model: haiku\n      effort: low\n      agent_cmd: [\"sh\", \"-c\", \"true\"]\n      bus_to: agent:fast\n    standard:\n      profile: base\n      model: sonnet\n    strong:\n      profile: deep\n      model: opus\n      effort: high\n      bus_to: role:worker\n")
+	if got := UnknownKeys(validYAML); len(got) != 0 {
+		t.Fatalf("UnknownKeys reported router.tiers keys: %v", got)
+	}
+	badKeysYAML := []byte("router:\n  tiers:\n    ultra:\n      model: x\n    cheap:\n      bogus: 1\n")
+	if got := UnknownKeys(badKeysYAML); strings.Join(got, ",") != "router.tiers.cheap.bogus,router.tiers.ultra" {
+		t.Fatalf("UnknownKeys(bad) = %v", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, validYAML, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Router.Validate(); err != nil {
+		t.Fatalf("valid tiers failed Validate: %v", err)
+	}
+	if !cfg.Router.Tiers.HasAnyAgentCmd() {
+		t.Fatal("HasAnyAgentCmd should be true")
+	}
+	if tc := cfg.Router.Tiers.Get("CHEAP"); tc == nil || tc.Profile != "savings" || tc.Model != "haiku" || tc.BusTo != "agent:fast" {
+		t.Fatalf("Get(CHEAP) = %+v", tc)
+	}
+	if cfg.Router.Tiers.Get("unknown") != nil {
+		t.Fatal("Get(unknown) should be nil")
+	}
+
+	invalidTiers := []RouterTiers{
+		{Cheap: &RouterTier{}},
+		{Standard: &RouterTier{AgentCmd: []string{" "}}},
+		{Strong: &RouterTier{Profile: "bad\nline"}},
+		{Cheap: &RouterTier{Model: " spaced "}},
+		{Cheap: &RouterTier{BusTo: "agent:"}},
+		{Cheap: &RouterTier{BusTo: "bad:target"}},
+	}
+	for i, tc := range invalidTiers {
+		r := DefaultRouterConfig()
+		r.Tiers = tc
+		if err := r.Validate(); err == nil {
+			t.Errorf("invalidTiers[%d] accepted", i)
+		}
+	}
+}

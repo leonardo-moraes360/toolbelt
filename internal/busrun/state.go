@@ -36,6 +36,9 @@ type State struct {
 	// TaskSeq: with router_tasks, the last assign seq the harness handled or
 	// skipped; its own cursor, so a restart never handles a task twice.
 	TaskSeq int64 `json:"task_seq,omitempty"`
+	// Stop-fingerprint tracking for rest_review (secret-free SHA-256 hex).
+	LastStopFingerprint string `json:"last_stop_fingerprint,omitempty"`
+	IdenticalStops      int    `json:"identical_stops,omitempty"`
 }
 
 func loadState(path string) (State, error) {

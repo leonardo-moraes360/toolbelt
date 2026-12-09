@@ -21,10 +21,15 @@ import (
 )
 
 type Outcome struct {
-	ExitCode int
-	TimedOut bool
-	Output   string
-	Session  string // harness: session_id for the next --resume
+	ExitCode        int
+	TimedOut        bool
+	SilentTimeout   bool          // true when terminated by silence_timeout watchdog
+	RateLimited     bool          // true when quota guard detected a rate limit
+	RetryAfter      time.Duration // suggested backoff from rate_limit_event (0 = quota.cooldown)
+	RateLimitDetail string        // secret-free structured rate-limit metadata
+	StopReason      string        // normalized secret-free stop reason for stop-fingerprint
+	Output          string
+	Session         string // harness: session_id for the next --resume
 }
 
 type Adapter interface {
@@ -101,6 +106,8 @@ func runChild(ctx context.Context, h *Harness, c *childSpec) (Outcome, error) {
 	if bin, err = filepath.Abs(bin); err != nil {
 		return Outcome{}, err
 	}
+	wdCtx, wd := startSilenceWatchdog(ctx, h.cfg.SilenceTimeout, h.newBusActivityPoller(h.snapshotProgress()))
+	defer wd.Stop()
 	cfg := sandbox.Config{
 		WorkDir:          c.workdir,
 		AllowedPaths:     sandboxPaths(h.cfg, append([]string{bin}, c.extraBins...), c.extraRead, c.extraWrite),
@@ -108,6 +115,7 @@ func runChild(ctx context.Context, h *Harness, c *childSpec) (Outcome, error) {
 		AllowUnsandboxed: h.opts.AllowUnsandboxed,
 		Env:              c.env,
 		ProcessGroup:     true,
+		OnOutput:         wd.Touch,
 	}
 	if c.stdin != nil {
 		cfg.Stdin = bytes.NewReader(c.stdin)
@@ -116,9 +124,18 @@ func runChild(ctx context.Context, h *Harness, c *childSpec) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	res, err := sb.Run(ctx, bin, c.argv[1:]...)
+	res, err := sb.Run(wdCtx, bin, c.argv[1:]...)
 	if err != nil {
 		return Outcome{}, err
+	}
+	if wd.Tripped() {
+		return Outcome{
+			ExitCode:      -1,
+			TimedOut:      true,
+			SilentTimeout: true,
+			StopReason:    "silence_timeout",
+			Output:        fmt.Sprintf("child silent for %s", h.cfg.SilenceTimeout),
+		}, nil
 	}
 	return Outcome{ExitCode: res.ExitCode, TimedOut: res.TimedOut, Output: res.Output}, nil
 }
@@ -130,7 +147,17 @@ func (a execAdapter) Wake(ctx context.Context, p *Packet, _ *State) (Outcome, er
 	if err != nil {
 		return Outcome{}, err
 	}
-	return runChild(ctx, a.h, &childSpec{argv: a.h.cfg.Exec.Argv, stdin: b, env: childEnv(a.h.cfg, p), workdir: a.h.root})
+	out, err := runChild(ctx, a.h, &childSpec{argv: a.h.cfg.Exec.Argv, stdin: b, env: childEnv(a.h.cfg, p), workdir: a.h.root})
+	if err != nil || out.TimedOut || out.SilentTimeout || out.ExitCode == 0 {
+		return out, err
+	}
+	if sig := scanRateLimitOutput(out.Output, a.h.now(), true); sig.Limited {
+		out.RateLimited = true
+		out.RetryAfter = sig.RetryAfter
+		out.RateLimitDetail = sig.Detail
+		out.StopReason = "rate_limited"
+	}
+	return out, nil
 }
 
 type claudeAdapter struct{ h *Harness }
@@ -165,61 +192,141 @@ func (a claudeAdapter) argv(p *Packet, session, mcpConfig string) []string {
 	return argv
 }
 
-func (a claudeAdapter) Wake(ctx context.Context, p *Packet, st *State) (Outcome, error) {
+type claudeLaunchEnv struct {
+	clientLock string
+	mcpConfig  string
+	tbBin      string
+	workdir    string
+	tmp        string
+	env        []string
+}
+
+func (h *Harness) prepareClaudeLaunch(p *Packet) (*claudeLaunchEnv, error) {
 	// A foreign client (a GUI session) serving this identity would share it
 	// with the wake child: refuse, naming it.
-	if err := bus.ProbeClient(a.h.root, a.h.member.Channel, a.h.member.Name); err != nil {
-		return Outcome{}, err
+	if err := bus.ProbeClient(h.root, h.member.Channel, h.member.Name); err != nil {
+		return nil, err
 	}
-	clientLock, err := bus.EnsureClientLockFile(a.h.root, a.h.member.Channel, a.h.member.Name)
+	clientLock, err := bus.EnsureClientLockFile(h.root, h.member.Channel, h.member.Name)
 	if err != nil {
-		return Outcome{}, err
+		return nil, err
 	}
-	mcpConfig, tbBin, err := a.h.writeMCPConfig()
+	mcpConfig, tbBin, err := h.writeMCPConfig()
 	if err != nil {
-		return Outcome{}, err
+		return nil, err
 	}
-	workdir := a.h.cfg.Harness.Workdir
+	workdir := h.cfg.Harness.Workdir
 	if workdir == "" {
-		workdir = a.h.root
+		workdir = h.root
 	}
 	// Own temp dir: the inherited TMPDIR may lie outside what the sandbox grants,
 	// and claude rejects a temp dir it cannot read.
-	tmp := a.h.base + ".tmp"
+	tmp := h.base + ".tmp"
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return nil, err
+	}
+	return &claudeLaunchEnv{
+		clientLock: clientLock,
+		mcpConfig:  mcpConfig,
+		tbBin:      tbBin,
+		workdir:    workdir,
+		tmp:        tmp,
+		env:        childEnv(h.cfg, p, "TMPDIR="+tmp, "CLAUDE_CODE_TMPDIR="+tmp),
+	}, nil
+}
+
+func (a claudeAdapter) Wake(ctx context.Context, p *Packet, _ *State) (Outcome, error) {
+	launch, err := a.h.prepareClaudeLaunch(p)
+	if err != nil {
 		return Outcome{}, err
 	}
-	env := childEnv(a.h.cfg, p, "TMPDIR="+tmp, "CLAUDE_CODE_TMPDIR="+tmp)
 	spec := func(session string) *childSpec {
-		return &childSpec{argv: a.argv(p, session, mcpConfig), env: env, workdir: workdir,
-			extraBins: []string{tbBin}, extraRead: []string{a.h.agentDir},
+		return &childSpec{
+			argv: a.argv(p, session, launch.mcpConfig), env: launch.env, workdir: launch.workdir,
+			extraBins: []string{launch.tbBin}, extraRead: []string{a.h.agentDir},
 			// the one new rule: the child flocks the client lock itself
-			extraWrite: []string{tmp, clientLock}}
+			extraWrite: []string{launch.tmp, launch.clientLock},
+		}
 	}
 	session := a.h.session()
 	out, err := runChild(ctx, a.h, spec(session))
-	if err != nil {
+	if err != nil || out.SilentTimeout || out.TimedOut {
 		return out, err
 	}
 	if out.ExitCode != 0 && session != "" && strings.Contains(out.Output, "No conversation found") {
 		a.h.audit(&Event{Event: "session_reset", FirstSeq: p.FirstSeq, LastSeq: p.LastSeq})
-		if out, err = runChild(ctx, a.h, spec("")); err != nil {
+		if out, err = runChild(ctx, a.h, spec("")); err != nil || out.SilentTimeout || out.TimedOut {
 			return out, err
 		}
 	}
-	if out.ExitCode == 0 && !out.TimedOut {
+	if out.ExitCode == 0 {
 		// A client that took the identity between the probe and the child's own
 		// lock makes the child's tb mcp exit 2; claude carries on without the
 		// server and still exits 0, so the init event is the only witness.
 		if msg := toolbeltServerFailure(out.Output); msg != "" {
 			out.ExitCode = 1
+			out.StopReason = "session_in_use"
 			out.Output = msg
 			return out, nil
 		}
 	}
-	out.Session = lastSessionID(out.Output)
-	out.Output = resultSummary(out.Output, out.ExitCode, a.h.redactor.redact)
-	return out, nil
+	return inspectClaudeOutput(&out, a.h.now(), a.h.redactor.redact), nil
+}
+
+func scanRateLimitOutput(output string, now time.Time, checkPlain bool) rateLimitSignal {
+	var sig rateLimitSignal
+	sc := bufio.NewScanner(strings.NewReader(output))
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for sc.Scan() {
+		if s := parseRateLimitEvent(sc.Bytes(), now); s.Limited {
+			sig = s
+		}
+	}
+	if !sig.Limited && checkPlain {
+		plain := plainTail(output, 1024, func(s string) string { return s })
+		sig = detectTextRateLimit(plain, "stderr")
+	}
+	return sig
+}
+
+func inspectClaudeOutput(out *Outcome, now time.Time, red func(string) string) Outcome {
+	session := lastSessionID(out.Output)
+	rl := scanRateLimitOutput(out.Output, now, out.ExitCode != 0)
+	res, found := lastResultEvent(out.Output)
+	if found {
+		built := buildResultOutcome(&res, session, rl, red)
+		if out.ExitCode != 0 && built.ExitCode == 0 {
+			built.ExitCode = out.ExitCode
+		}
+		return built
+	}
+	resOut := *out
+	resOut.Session = session
+	resOut.Output = fmt.Sprintf("no result event (exit %d): %s", out.ExitCode, plainTail(out.Output, 1024, red))
+	resOut.StopReason = "no_result"
+	if rl.Limited {
+		resOut.RateLimited = true
+		resOut.RetryAfter = rl.RetryAfter
+		resOut.RateLimitDetail = rl.Detail
+		resOut.StopReason = "rate_limited"
+	}
+	return resOut
+}
+
+func lastResultEvent(output string) (streamResultEvent, bool) {
+	var res streamResultEvent
+	sc := bufio.NewScanner(strings.NewReader(output))
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	found := false
+	for sc.Scan() {
+		var ev struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Type == "result" {
+			found = json.Unmarshal(sc.Bytes(), &res) == nil
+		}
+	}
+	return res, found
 }
 
 // toolbeltServerFailure reads the stream-json system/init event: it returns
@@ -256,34 +363,11 @@ func toolbeltServerFailure(output string) string {
 // must not reach the audit. red runs before each cut: a secret split in half
 // would no longer match the known value.
 func resultSummary(output string, exit int, red func(string) string) string {
-	var res struct {
-		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
-		IsError bool   `json:"is_error"`
-		Turns   int    `json:"num_turns"`
-		Result  string `json:"result"`
-	}
-	sc := bufio.NewScanner(strings.NewReader(output))
-	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	found := false
-	for sc.Scan() {
-		var ev struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Type == "result" {
-			found = json.Unmarshal(sc.Bytes(), &res) == nil
-		}
-	}
+	res, found := lastResultEvent(output)
 	if !found {
 		return fmt.Sprintf("no result event (exit %d): %s", exit, plainTail(output, 1024, red))
 	}
-	summary := fmt.Sprintf("result subtype=%s is_error=%t turns=%d", res.Subtype, res.IsError, res.Turns)
-	if res.IsError && res.Turns <= 1 {
-		// Error before the model ran (auth, network, quota): the text is the
-		// CLI's message, not message content.
-		summary += ": " + truncate(red(res.Result), 300)
-	}
-	return summary
+	return formatResultSummary(&res, red)
 }
 
 func lastSessionID(output string) string {
@@ -374,6 +458,9 @@ func newAdapter(h *Harness) (Adapter, error) {
 	case AdapterExec:
 		return execAdapter{h}, nil
 	case AdapterHarness:
+		if h.cfg.Harness.StreamJSON {
+			return newClaudeStreamAdapter(h), nil
+		}
 		return claudeAdapter{h}, nil
 	case AdapterNotify:
 		return newNotifyAdapter(h)

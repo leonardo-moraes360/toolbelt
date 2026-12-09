@@ -106,3 +106,47 @@ func TestBusRunHarnessClaudeEndToEnd(t *testing.T) {
 		t.Fatalf("segundo despertar sem --resume: %v", second)
 	}
 }
+
+func TestBusRunStreamJSONCheckRefusesBypassPermissions(t *testing.T) {
+	tbBin := buildTB(t)
+	fake := buildFakeClaude(t)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".toolbelt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var created struct {
+		Invite struct{ Code string } `json:"invite"`
+	}
+	unmarshalOut(t, runBus(t, tbBin, dir, "channel", "create", "fx", "--owner", "boss"), &created)
+	var inv struct{ Code string }
+	unmarshalOut(t, runBus(t, tbBin, dir, "invite", "fx", "--role", "worker"), &inv)
+	runBus(t, tbBin, dir, "join", "fx", "--invite", inv.Code, "--name", "claude-s")
+
+	cfgPath, err := busrun.ConfigPath(dir, "fx", "claude-s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	badCfg := "adapter: harness\nharness:\n  vendor: claude\n  command: " + fake + "\n  stream_json: true\n  permission_mode: bypassPermissions\n"
+	if err := os.WriteFile(cfgPath, []byte(badCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(tbBin, "bus", "run", "--channel", "fx", "--as", "claude-s", "--check", "--allow-unsandboxed")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "bypassPermissions") {
+		t.Fatalf("expected --check to refuse bypassPermissions in stream_json mode, err=%v out=%s", err, out)
+	}
+
+	okCfg := "adapter: harness\nharness:\n  vendor: claude\n  command: " + fake + "\n  stream_json: true\nsilence_timeout: 2m\nrest_review:\n  max_identical_stops: 3\n  cooldown: 10m\n"
+	if err := os.WriteFile(cfgPath, []byte(okCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd2 := exec.Command(tbBin, "bus", "run", "--channel", "fx", "--as", "claude-s", "--check", "--allow-unsandboxed")
+	cmd2.Dir = dir
+	if out2, err := cmd2.CombinedOutput(); err != nil {
+		t.Fatalf("expected valid stream_json config to pass --check: %v\n%s", err, out2)
+	}
+}

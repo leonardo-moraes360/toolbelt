@@ -259,7 +259,9 @@ O harness o escreve a partir do arquivo de veredito:
 - `Result` ganha `bus_agent` e `bus_epoch`, definidos no `done` a partir da linha de claim e levados no `workerDone`.
 - O `state.json` ganha `thread`, `agent`, `claimed_at` e `phase` (`assigned`, `claimed`, `committing`) por slot do barramento. O `tb watchdog status` os mostra.
 - Novos tipos de alerta: `bus_unclaimed`, `bus_claim_rejected`, `bus_lease_lost`, `bus_verdict_fail`, `bus_channel_expired`, `bus_write_failed`, `workspace_reset_failed`.
-- O `tb router run --dry-run` mostra qual slot (`wN` ou `bN`) cada ticket pronto pegaria.
+- O `tb router run --dry-run` mostra qual slot (`wN` ou `bN`) cada ticket pronto pegaria, além de `tier`/`profile` resolvidos e ondas com escopo disjunto.
+- Gasto e disposição (`used` | `partial` | `discarded`) por tentativa são persistidos em `.toolbelt/router/outcomes/<ticket>/attempt-<N>/outcome.json` (versionado e sem segredos) e agregados em `tb router status`.
+- `router.tiers.{cheap,standard,strong}` (config confiável) pode definir `bus_to` opcionalmente para direcionar tickets com tier a um alvo específico do barramento (`role:worker` ou `agent:<nome>`), sobrescrevendo `router.bus.to` para aquele tier.
 
 ## Confiança e limites
 
