@@ -61,20 +61,41 @@ func (PythonIndexer) IndexFile(root, rel string) ([]Node, []Edge, error) {
 	nodes, edges, _, fileID := baseFileNodes(modName, rel, 0.85)
 
 	funcIDs := map[string]string{}
-	funcs := uniqueMatches(rePyFunc, code)
-	for _, name := range funcs {
-		funcIDs[name] = "func:" + modName + "." + name
+	funcs := pyNamedRanges(code, raw, rePyFunc)
+	for _, item := range funcs {
+		funcIDs[item.name] = "func:" + modName + "." + item.name
 	}
-	nodes, edges = appendNamedNodes(nodes, edges, fileID, modName, rel, funcs, NodeFunction, "func", 0.8)
+	nodes, edges = appendNamedNodesWithRanges(nodes, edges, fileID, modName, rel, funcs, NodeFunction, "func", 0.8)
 
-	classes := uniqueMatches(rePyClass, code)
-	nodes, edges = appendNamedNodes(nodes, edges, fileID, modName, rel, classes, NodeClass, "class", 0.8)
+	classes := pyNamedRanges(code, raw, rePyClass)
+	nodes, edges = appendNamedNodesWithRanges(nodes, edges, fileID, modName, rel, classes, NodeClass, "class", 0.8)
 
 	imports := uniqueMatchesMulti([]*regexp.Regexp{rePyImportName, rePyImportFrom}, raw)
 	nodes, edges = appendImportEdges(nodes, edges, fileID, imports, 0.85)
 	edges = append(edges, extractPyCalls(fileID, funcIDs, code)...)
 
 	return nodes, edges, nil
+}
+
+func pyNamedRanges(code, raw string, re *regexp.Regexp) []namedRange {
+	codeIdx := newLineIndex(code)
+	rawIdx := newLineIndex(raw)
+	seen := map[string]bool{}
+	var out []namedRange
+	for _, m := range re.FindAllStringSubmatchIndex(code, -1) {
+		if len(m) < 4 || m[2] < 0 || m[3] <= m[2] {
+			continue
+		}
+		name := code[m[2]:m[3]]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		startLine := codeIdx.lineAt(m[2])
+		endLine := indentBlockEndLine(rawIdx, startLine, "#")
+		out = append(out, namedRange{name: name, startLine: startLine, endLine: endLine})
+	}
+	return out
 }
 
 func extractPyCalls(fileID string, funcIDs map[string]string, src string) []Edge {

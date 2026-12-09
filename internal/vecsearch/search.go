@@ -98,7 +98,7 @@ func Search(ctx context.Context, s *graph.Store, mode, query string, limit int, 
 	}
 	defer release()
 	if store.Stale(&opts, emb.Info()) {
-		return nil, warnings, fmt.Errorf("%w: model, prefixes or chunk shape changed; run tb graph index --vectors", graph.ErrVectorsStale)
+		return nil, warnings, fmt.Errorf("%w: model, prefixes, chunk shape or format changed; run tb graph index --vectors", graph.ErrVectorsStale)
 	}
 	idx := s.Index()
 	res := &SearchResult{StaleVectors: store.StaleGraph(idx)}

@@ -59,14 +59,14 @@ func (RustIndexer) IndexFile(root, rel string) ([]Node, []Edge, error) {
 	nodes, edges, _, fileID := baseFileNodes(modName, rel, 0.85)
 
 	funcIDs := map[string]string{}
-	funcs := uniqueMatches(reRustFunc, code)
-	for _, name := range funcs {
-		funcIDs[name] = "func:" + modName + "." + name
+	funcs := regexNodeRanges(code, []*regexp.Regexp{reRustFunc}, blockBrace)
+	for _, item := range funcs {
+		funcIDs[item.name] = "func:" + modName + "." + item.name
 	}
-	nodes, edges = appendNamedNodes(nodes, edges, fileID, modName, rel, funcs, NodeFunction, "func", 0.8)
+	nodes, edges = appendNamedNodesWithRanges(nodes, edges, fileID, modName, rel, funcs, NodeFunction, "func", 0.8)
 
-	types := uniqueMatchesMulti([]*regexp.Regexp{reRustType, reRustMod}, code)
-	nodes, edges = appendNamedNodes(nodes, edges, fileID, modName, rel, types, NodeClass, "class", 0.8)
+	types := regexNodeRanges(code, []*regexp.Regexp{reRustType, reRustMod}, blockBrace)
+	nodes, edges = appendNamedNodesWithRanges(nodes, edges, fileID, modName, rel, types, NodeClass, "class", 0.8)
 
 	imports := uniqueMatches(reRustUse, raw)
 	nodes, edges = appendImportEdges(nodes, edges, fileID, imports, 0.85)

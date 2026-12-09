@@ -182,14 +182,17 @@ component, regular file, size cap).
 Go node IDs: a package is `pkg:<import path>` (the module path from the
 nearest `go.mod` plus the directory; the root-relative directory when there is
 no `go.mod`), so every `cmd/*` `package main` is its own node. A function is
-`func:<import path>.<Name>` and a method `func:<import path>.<Recv>.<Name>`
-(pointer and type parameters stripped from the receiver). Calls through an
-import resolve to the imported package's ID, and `recv.m()` inside a method
-resolves to the same receiver's method. `callers --function Name` still
-matches a method by its bare name. Stored indexes carry `"version": 2`; an
-index without it (or older) reads as stale and is rebuilt on the next
-`tb graph index`. **Breaking for stored IDs:** `func:main.Run` and
-`pkg:main` from earlier builds no longer exist.
+`func:<import path>.<Name>`, a method `func:<import path>.<Recv>.<Name>`
+(pointer and type parameters stripped from the receiver), and a type declaration
+`class:<import path>.<Name>` (`type: "class"`). Calls through an import resolve
+to the imported package's ID, and `recv.m()` inside a method resolves to the
+same receiver's method. `callers --function Name` still matches a method by its
+bare name. Indexed symbol and section nodes (Go functions/methods/types,
+Markdown/HTML/vault sections, and other language functions/classes) carry
+1-based inclusive `start_line` and `end_line` fields (`omitempty`). Stored
+indexes carry `"version": 3`; an index without it (or older, including v1/v2)
+reads as stale and is rebuilt on the next `tb graph index`. **Breaking for
+stored IDs:** `func:main.Run` and `pkg:main` from earlier builds no longer exist.
 
 Index freshness: each `graph.json` stores a `fingerprint` (mtime+size of
 indexable files). On `search`/`callers`/`deps`/`impact`/`explain`/`path`/`stats`, if the
@@ -292,10 +295,11 @@ Flags:
   --limit <n>         Maximum explained nodes (default: 5)
 ```
 
-Shows the node with its outgoing and incoming edges (`source`, `confidence`).
-The node resolves by exact ID → exact title → function suffix → file/package.
-Calls whose target has no node in the index (stdlib, unresolved receiver) are
-counted in `unresolved_out`. Up to 50 neighbors per direction (`truncated_*`).
+Shows the node (with `path:start-end` when line ranges are present) and its
+outgoing and incoming edges (`source`, `confidence`). The node resolves by exact
+ID → exact title → function suffix → file/package. Calls whose target has no
+node in the index (stdlib, unresolved receiver) are counted in `unresolved_out`.
+Up to 50 neighbors per direction (`truncated_*`).
 
 **`tb graph path`:**
 
@@ -376,7 +380,7 @@ graph:
 
 - `graph.vector.enabled` (default `false`); `graph.embed.model` is an absolute path to a GGUF file and `graph.embed.model_sha256` is required.
 - `graph.embed.threads` defaults to min(4, NumCPU), `graph.embed.timeout` to `2m`; `graph.vector.max_chunks` 50000; `chunk_lines`/`chunk_bytes`/`overlap_lines` 40/1536/8.
-- The embedding child `tb __graph-embed` runs sandboxed (Landlock + seccomp: no sockets, read-only empty workdir, private tmp, empty `HOME`, minimal env). Deny-listed files (secrets) are never embedded, and each file is redacted as a whole before chunking. `graph.embed.allow_unsandboxed: true` lets it run without the full sandbox (`embed_unsandboxed` warning).
+- The embedding child `tb __graph-embed` runs sandboxed (Landlock + seccomp: no sockets, read-only empty workdir, private tmp, empty `HOME`, minimal env). Deny-listed files (secrets) are never embedded, and each file is redacted as a whole before chunking; when nodes carry `start_line`..`end_line`, chunks align on function/type/section boundaries (`graph.vec` `v: 2`, rebuilding `v: 1` stores cleanly on `--vectors`). `graph.embed.allow_unsandboxed: true` lets it run without the full sandbox (`embed_unsandboxed` warning).
 - Reasons: `vectors_disabled`, `vectors_stale`, `vectors_invalid`, `vectors_too_many`, `model_path`, `model_mismatch`, `model_unsupported`, `embed_unavailable`, `embed_unsandboxed`, `embed_protocol`, `embed_crashed`, `embed_timeout`, `config_untrusted`. A build without `embednative` answers `embed_unavailable`.
 - MCP: `tb_graph_search` takes `mode` (`lexical`|`semantic`|`hybrid`, default `lexical`) and returns the same JSON as the CLI (`mode`, `stale_vectors`, nodes with `lines`, `score_semantic`, `rank_lexical`, `rank_semantic`, `score_fused`) plus a `warnings` array; `tb_graph_index` takes `vectors` (boolean, default `false`) and its payload gains the `vectors` stats. Without them the output is unchanged. MCP queries never reindex vectors. Errors use the same reasons, with the warnings appended to the error text.
 - `tb mcp` keeps one warm embedding child per server: reused across queries, restarted when the embed config changes or the child breaks, killed after 5 minutes idle and on exit.

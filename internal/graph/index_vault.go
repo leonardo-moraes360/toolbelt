@@ -78,9 +78,14 @@ func indexVault(v *vault.Vault, nodes map[string]Node, edges *[]Edge) {
 		n := &data.Notes[i]
 		id := "note:" + n.Path
 		nodes[id] = Node{ID: id, Type: NodeNote, Path: n.File, Title: n.Title, Source: n.Source, Confidence: n.Confidence}
-		for _, h := range n.Headings {
+		ranges := markdownSectionRanges(n.Headings, n.TotalLines)
+		for hi, h := range n.Headings {
 			sec := "section:" + n.File + "#" + slugify(h.Text)
-			nodes[sec] = Node{ID: sec, Type: NodeSection, Path: n.File, Title: h.Text, Source: "extracted", Confidence: 0.9}
+			nodes[sec] = Node{
+				ID: sec, Type: NodeSection, Path: n.File,
+				StartLine: ranges[hi][0], EndLine: ranges[hi][1],
+				Title: h.Text, Source: "extracted", Confidence: 0.9,
+			}
 			*edges = append(*edges, Edge{SourceID: id, TargetID: sec, Type: EdgeDefines, Source: "extracted", Confidence: 0.9})
 		}
 		seen := map[string]bool{}

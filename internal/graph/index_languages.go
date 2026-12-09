@@ -108,6 +108,7 @@ var regexLanguageSpecs = []regexLang{
 			mustRE(`(?m)^\s*load\s+['"]([^'"]+)['"]`),
 		},
 		skipTests: true,
+		style:     blockRuby,
 	},
 	{
 		name: "swift",

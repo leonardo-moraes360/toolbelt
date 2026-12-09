@@ -12,6 +12,7 @@ type GraphNote struct {
 	Confidence float64 // manual 1.0, extracted 0.9, inferred its confidence
 	Tags       []string
 	Headings   []mdparse.Heading // titles redacted
+	TotalLines int               // 1-based line count of the note file
 	Links      []GraphLink
 	Body       string // redacted, for Markdown links and mentions
 }
@@ -40,7 +41,7 @@ func (v *Vault) Graph() (*GraphData, error) {
 	out := &GraphData{Rel: v.Rel}
 	for _, n := range sc.notes {
 		gn := GraphNote{Path: n.Path, File: n.File, Title: Redact(n.Title), Source: n.Source,
-			Confidence: confidenceOf(n), Tags: redactAll(n.Tags), Body: Redact(n.Body)}
+			Confidence: confidenceOf(n), Tags: redactAll(n.Tags), TotalLines: len(mdparse.Lines(n.rawHead)), Body: Redact(n.Body)}
 		for _, h := range n.Headings {
 			h.Text = Redact(h.Text)
 			gn.Headings = append(gn.Headings, h)

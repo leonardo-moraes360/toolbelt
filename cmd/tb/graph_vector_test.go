@@ -161,3 +161,21 @@ func TestGraphVectorsRefusesRepoLocalModel(t *testing.T) {
 		t.Fatalf("want model_path for a repo-local model: %d\n%s", code, se)
 	}
 }
+
+// C6 R23: tb graph explain prints path:start-end when present and emits
+// start_line/end_line in JSON.
+func TestGraphExplainPrintsLineRange(t *testing.T) {
+	tbBin := buildTB(t)
+	r := newVectorRepo(t)
+	if _, se, code := r.run(t, tbBin, "graph", "index"); code != 0 {
+		t.Fatalf("graph index: %d\n%s", code, se)
+	}
+	txt, se, code := r.run(t, tbBin, "graph", "explain", "lstatChain")
+	if code != 0 || !strings.Contains(txt, "auth.go:4-4") {
+		t.Fatalf("explain text (code %d):\n%s\nstderr:\n%s", code, txt, se)
+	}
+	js, se, code := r.run(t, tbBin, "--json", "graph", "explain", "lstatChain")
+	if code != 0 || !strings.Contains(js, `"start_line":4`) || !strings.Contains(js, `"end_line":4`) {
+		t.Fatalf("explain json (code %d):\n%s\nstderr:\n%s", code, js, se)
+	}
+}

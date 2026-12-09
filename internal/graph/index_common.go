@@ -186,6 +186,7 @@ type regexLang struct {
 	classRes  []*regexp.Regexp
 	importRes []*regexp.Regexp
 	skipTests bool
+	style     blockStyle
 }
 
 func (r *regexLang) Name() string     { return r.name }
@@ -209,10 +210,10 @@ func (r *regexLang) IndexFile(root, rel string) ([]Node, []Edge, error) {
 	}
 	modName := moduleNameFromRel(rel)
 	nodes, edges, _, fileID := baseFileNodes(modName, rel, 0.85)
-	funcs := uniqueMatchesMulti(r.funcRes, src)
-	nodes, edges = appendNamedNodes(nodes, edges, fileID, modName, rel, funcs, NodeFunction, "func", 0.8)
-	classes := uniqueMatchesMulti(r.classRes, src)
-	nodes, edges = appendNamedNodes(nodes, edges, fileID, modName, rel, classes, NodeClass, "class", 0.8)
+	funcs := regexNodeRanges(src, r.funcRes, r.style)
+	nodes, edges = appendNamedNodesWithRanges(nodes, edges, fileID, modName, rel, funcs, NodeFunction, "func", 0.8)
+	classes := regexNodeRanges(src, r.classRes, r.style)
+	nodes, edges = appendNamedNodesWithRanges(nodes, edges, fileID, modName, rel, classes, NodeClass, "class", 0.8)
 	imports := uniqueMatchesMulti(r.importRes, src)
 	nodes, edges = appendImportEdges(nodes, edges, fileID, imports, 0.85)
 	return nodes, edges, nil

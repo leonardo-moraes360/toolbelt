@@ -5,6 +5,8 @@
       "id": "func:a.Foo",
       "type": "function",
       "path": "a.go",
+      "start_line": 3,
+      "end_line": 3,
       "title": "Foo",
       "package": "a",
       "source": "extracted",

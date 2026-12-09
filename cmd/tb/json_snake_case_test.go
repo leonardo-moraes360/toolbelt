@@ -10,6 +10,7 @@ import (
 
 	"github.com/leonardo-moraes360/toolbelt/internal/bus"
 	"github.com/leonardo-moraes360/toolbelt/internal/doctor"
+	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
@@ -140,6 +141,17 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			}},
 		},
 		version.Get(),
+		graph.Node{
+			ID:         "func:example.com/app.Run",
+			Type:       graph.NodeFunction,
+			Path:       "main.go",
+			StartLine:  10,
+			EndLine:    20,
+			Title:      "Run",
+			Package:    "example.com/app",
+			Source:     "extracted",
+			Confidence: 1,
+		},
 		bus.TasksResult{
 			Channel: "fx",
 			Closed:  false,

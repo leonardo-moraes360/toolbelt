@@ -50,6 +50,9 @@ func (GoIndexer) IndexFile(root, rel string) ([]Node, []Edge, error) {
 		{SourceID: "pkg:" + pkgID, TargetID: fileID, Type: EdgeDefines, Source: "extracted", Confidence: 1},
 	}
 
+	var fnRanges map[string][][2]int
+	nodes, edges, fnRanges = appendGoTypeNodes(fset, f, src, pkgID, slash, fileID, nodes, edges)
+
 	type goFunc struct {
 		id   string
 		decl *ast.FuncDecl
@@ -64,15 +67,15 @@ func (GoIndexer) IndexFile(root, rel string) ([]Node, []Edge, error) {
 		}
 		recvType, recvName := goReceiver(fn)
 		title := fn.Name.Name
-		qual := pkgID + "." + title
 		if recvType != "" {
 			title = recvType + "." + title
-			qual = pkgID + "." + title
 		}
-		id := "func:" + qual
+		startLine, endLine := takeGoFuncRange(fset, fn, title, fnRanges)
+		id := "func:" + pkgID + "." + title
 		funcs = append(funcs, goFunc{id: id, decl: fn, recv: recvType, self: recvName})
 		nodes = append(nodes, Node{
 			ID: id, Type: NodeFunction, Path: slash,
+			StartLine: startLine, EndLine: endLine,
 			Title: title, Package: pkgID, Source: "extracted", Confidence: 1,
 		})
 		edges = append(edges, Edge{
@@ -116,6 +119,42 @@ func (GoIndexer) IndexFile(root, rel string) ([]Node, []Edge, error) {
 	}
 
 	return nodes, edges, nil
+}
+
+func appendGoTypeNodes(
+	fset *token.FileSet, f *ast.File, src []byte,
+	pkgID, slash, fileID string,
+	nodes []Node, edges []Edge,
+) ([]Node, []Edge, map[string][][2]int) {
+	fnRanges := map[string][][2]int{}
+	for _, sym := range goSymbolsFromAST(fset, f, src, false) {
+		switch sym.Kind {
+		case SymFunc, SymMethod:
+			fnRanges[sym.Name] = append(fnRanges[sym.Name], [2]int{sym.StartLine, sym.EndLine})
+		case SymType:
+			if sym.Name == "_" {
+				continue
+			}
+			typeID := "class:" + pkgID + "." + sym.Name
+			nodes = append(nodes, Node{
+				ID: typeID, Type: NodeClass, Path: slash,
+				StartLine: sym.StartLine, EndLine: sym.EndLine,
+				Title: sym.Name, Package: pkgID, Source: "extracted", Confidence: 1,
+			})
+			edges = append(edges, Edge{
+				SourceID: fileID, TargetID: typeID, Type: EdgeDefines, Source: "extracted", Confidence: 1,
+			})
+		}
+	}
+	return nodes, edges, fnRanges
+}
+
+func takeGoFuncRange(fset *token.FileSet, fn *ast.FuncDecl, title string, fnRanges map[string][][2]int) (startLine, endLine int) {
+	if q := fnRanges[title]; len(q) > 0 {
+		fnRanges[title] = q[1:]
+		return q[0][0], q[0][1]
+	}
+	return fset.PositionFor(fn.Pos(), false).Line, fset.PositionFor(fn.End()-1, false).Line
 }
 
 // goCallTarget names the callee of call: a bare name is a function of the
