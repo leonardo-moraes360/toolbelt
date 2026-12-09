@@ -68,6 +68,7 @@ This is a compilation of primary sources that may influence toolbelt's design. W
 | [A-MEM: Agentic Memory for LLM Agents](https://arxiv.org/abs/2502.12110) | Xu et al. | 2025 | paper | Zettelkasten-style notes with evolving links; fits the Obsidian vault. | mem/ctx · graph | high |
 | [Zep: A Temporal Knowledge Graph Architecture for Agent Memory](https://arxiv.org/abs/2501.13956) | Rasmussen et al. | 2025 | paper | Edges with temporal validity: invalidates facts instead of overwriting (code: getzep/graphiti). | mem/ctx · graph | high |
 | [Mem0](https://arxiv.org/abs/2504.19413) | Chhikara et al. | 2025 | paper | Memory extraction and update pipeline (add, update, delete). | mem/ctx | medium |
+| [Cognee](https://github.com/topoteretes/cognee) | Topoteretes | 2026 | repo | Open-source agent memory (Apache-2.0): session vs permanent memory, graph + vectors, feedback-weighted re-ranking and a dry-run presort. Open-core (production extractor is licensed) with opt-out telemetry, so a source of ideas, not a dependency. | mem/ctx · graph | medium |
 | [Agent Workflow Memory](https://arxiv.org/abs/2409.07429) | Wang et al. | 2024 | paper | Induces reusable workflows from successful trajectories. | mem/ctx | medium |
 | [Equipping agents with Agent Skills](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills) | Anthropic | 2025 | blog | Progressive disclosure: only name and description in context, body loaded on demand. | mem/ctx · protocol | high |
 | [Dynamic context discovery](https://cursor.com/blog/dynamic-context-discovery) | Cursor | 2026 | blog | Files as context interface; −46.9% tokens on runs that use MCP. | mem/ctx | high |
@@ -193,6 +194,8 @@ This is a compilation of primary sources that may influence toolbelt's design. W
 | [AI Agents That Matter](https://arxiv.org/abs/2407.01502) | Kapoor et al. (Princeton) | 2024 | paper | Evaluate cost alongside accuracy (Pareto frontier) and avoid overfitting to benchmark. | benchmark | high |
 | [Aider polyglot benchmark](https://aider.chat/2024/12/21/polyglot.html) | Aider | 2024 | benchmark | 225 exercises in 6 languages with published cost per run. | benchmark | medium |
 | [Evaluating LLMs Trained on Code (pass@k)](https://arxiv.org/abs/2107.03374) | Chen et al. (OpenAI) | 2021 | paper | Unbiased pass@k estimator; use it, not the naive average. | benchmark | medium |
+| [LoCoMo](https://arxiv.org/abs/2402.17753) | Maharana et al. | 2024 | benchmark | Very long-term conversational memory (QA, event summaries); used by memory layers such as Cognee to report recall. | benchmark · mem/ctx | medium |
+| [LongMemEval](https://arxiv.org/abs/2410.10813) | Wu et al. | 2024 | benchmark | Long-term interactive memory: extraction, multi-session reasoning, temporal reasoning, knowledge updates and abstention. | benchmark · mem/ctx | medium |
 
 ---
 
