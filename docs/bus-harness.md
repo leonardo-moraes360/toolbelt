@@ -96,6 +96,13 @@ budget:
 rewake_after: 10m
 router_tasks: null       # {from, timeout, allowed_tools}: a dedicated worker for router tasks, confined to the ticket worktree; no ordinary wakes (docs/bus-router.md)
 timeout: 30s             # per wake
+silence_timeout: 0s      # 0 = off; terminates an active child silent (no stdout/stderr/bus progress) past this duration
+quota:
+  cooldown: 1m           # fallback pause when rate_limit_event has no retry_after/resetsAt
+  max_cooldown: 30m      # upper cap on rate-limit backoff
+rest_review:
+  max_identical_stops: 0 # 0 = off (defaults to 3 if cooldown is set); consecutive identical no-progress stops before pause
+  cooldown: 10m          # pause duration when rest_review triggers (default: rewake_after)
 pass_env: []             # variables released to the child, by name (secrets included)
 secret_files: []         # KEY=VALUE files (absolute, regular, 0600) whose values the audit redacts; missing = tb bus run does not open
 sandbox:
@@ -147,6 +154,7 @@ harness:
   allowed_tools: ["mcp__toolbelt__tb_bus_recv", "mcp__toolbelt__tb_bus_send", "mcp__toolbelt__tb_bus_claim", "mcp__toolbelt__tb_bus_complete"]
   model: ""
   workdir: ""                  # default: repository root
+  stream_json: false           # true = opt-in persistent NDJSON mode (--input-format/--output-format stream-json)
 timeout: 15m
 ```
 
@@ -167,11 +175,16 @@ claude -p "<prompt>" --resume <session> --output-format stream-json --verbose \
 - **Result:** the harness does not republish the model's output. The agent replies through the bus tools. The `stream-json` carries `tool_result`s with the payloads it read, so the audit log keeps only a summary of the `result` event (`subtype`, `is_error`, `num_turns`).
 - **Visibility:** the run resumes the session in headless mode. An open interactive window of the same agent (desktop app, terminal) does not show the wake; its effect shows up in `tb bus log` and in the resumed session itself.
 
+- **Persistent `stream-json` mode (`harness.stream_json: true`):** opt-in mode that runs `claude -p --input-format stream-json --output-format stream-json --verbose` with the exact same `--strict-mcp-config`, `--permission-mode`, `--allowedTools` and fail-closed Landlock sandbox (refusing `bypassPermissions` / `--dangerously-skip-permissions`). The child is spawned lazily on the first wake (zero processes and zero tokens while idle), receives one NDJSON user turn per wake, stays idle on stdin between wakes, and is transparently respawned with `--resume <session>` if it exits or stalls. Not allowed with `router_tasks`.
+- **Quota guard (`rate_limit_event`):** parses `rate_limit_event` (both nested `rate_limit_info` and top-level fields) as well as structured/stderr rate-limit errors in both one-shot and persistent modes. Allowed/warning events are ignored; rejected/limited events pause the harness for `retry_after` / `resetsAt` (falling back to `quota.cooldown`, capped at `quota.max_cooldown`) and audit `rate_limited` without burning retries or crash-looping.
+- **Silence watchdog (`silence_timeout`):** when non-zero, watches stdout, stderr and child bus progress (`recv`, `send`, `claim`/`complete` — never fooled by the harness's own lease heartbeat) during an active turn. A child silent past the threshold is killed with its process group, audited as `silence_timeout`, and recovered cleanly on the next attempt/wake.
+- **Stop-fingerprint "rest review" (`rest_review`):** computes a deterministic, secret-free SHA-256 stop fingerprint per turn over exit class, normalized stop reason, and whether bus progress occurred. Genuine bus progress resets the counter; hitting `rest_review.max_identical_stops` consecutive identical no-progress stops enters a `rest_review.cooldown` pause and audits `rest_review` instead of looping indefinitely.
+
 Other vendors come in as new presets of the same adapter once they have a headless mode with resume. For those without one, the path is `exec`.
 
 ## Audit
 
-`<private>/run/<channel>/<name>.jsonl` (`0600`), one line per event: `wake_start`, `wake_ok`, `wake_attempt_failed`, `wake_failed`, `wake_unread`, `wake_budget_exceeded`, `session_reset`, `channel_expired`, `channel_reopened`, `error`. While the channel is expired the harness wakes nobody (the agent could not reply): it logs `channel_expired` once (on the first message that would wake) and keeps waiting, rechecking every 5s; with `--once`, it exits with an error; `tb bus channel extend` reopens the channel without restarting the harness (`channel_reopened`). An invalid config produces no event: `tb bus run` fails to open. Each line has the `seq`s involved, duration and exit code; never a payload, token or `pass_env` value. The `detail` (child output, errors) is redacted before writing: values of `pass_env`, of secret variables in the harness environment (`*TOKEN*`, `*SECRET*`, `*KEY*`, `*PASSWORD*`) and of `secret_files` (the whole value, each suffix after a space and each word as sh would split it, e.g. `Bearer X` and `X`; at least 6 characters, 4 for `pass_env`), redacted before any cut; then credential headers (`Authorization`, `X-Api-Key`, `Cookie`), `secret_name=value` (JSON keys and a `Bearer` scheme included), credentials in URLs (userinfo and `?token=`), JWTs and sequences of ≥ 32 `[A-Za-z0-9_-+/=]` characters mixing letters and digits (hex hashes too; UUIDs and absolute paths stay). Values are read on open: a rotated secret requires restarting the harness. Can still leak: a short or UUID-shaped secret the child reads from a file outside `secret_files` and prints without a label; list the file.
+`<private>/run/<channel>/<name>.jsonl` (`0600`), one line per event: `wake_start`, `wake_ok`, `wake_attempt_failed`, `wake_failed`, `wake_unread`, `wake_budget_exceeded`, `rate_limited`, `silence_timeout`, `rest_review`, `session_reset`, `channel_expired`, `channel_reopened`, `error`. While the channel is expired the harness wakes nobody (the agent could not reply): it logs `channel_expired` once (on the first message that would wake) and keeps waiting, rechecking every 5s; with `--once`, it exits with an error; `tb bus channel extend` reopens the channel without restarting the harness (`channel_reopened`). An invalid config produces no event: `tb bus run` fails to open. Each line has the `seq`s involved, duration and exit code; never a payload, token or `pass_env` value. The `detail` (child output, errors) is redacted before writing: values of `pass_env`, of secret variables in the harness environment (`*TOKEN*`, `*SECRET*`, `*KEY*`, `*PASSWORD*`) and of `secret_files` (the whole value, each suffix after a space and each word as sh would split it, e.g. `Bearer X` and `X`; at least 6 characters, 4 for `pass_env`), redacted before any cut; then credential headers (`Authorization`, `X-Api-Key`, `Cookie`), `secret_name=value` (JSON keys and a `Bearer` scheme included), credentials in URLs (userinfo and `?token=`), JWTs and sequences of ≥ 32 `[A-Za-z0-9_-+/=]` characters mixing letters and digits (hex hashes too; UUIDs and absolute paths stay). Values are read on open: a rotated secret requires restarting the harness. Can still leak: a short or UUID-shaped secret the child reads from a file outside `secret_files` and prints without a label; list the file.
 
 ## Out of this cut
 
