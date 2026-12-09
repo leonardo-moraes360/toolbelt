@@ -3,6 +3,7 @@ package graph
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/log"
@@ -290,10 +291,13 @@ func indexNodesByTitle(nodes map[string]Node) map[string][]string {
 	byTitle := map[string][]string{}
 	for id, n := range nodes {
 		switch n.Type {
-		case NodeFunction, NodeClass, NodeFile, NodeSection, NodeComponent, NodeHook, NodeRoute:
+		case NodeFunction, NodeClass, NodeFile, NodeSection, NodeComponent, NodeHook, NodeRoute, NodeNote, NodeConcept:
 			key := strings.ToLower(n.Title)
 			byTitle[key] = append(byTitle[key], id)
 		}
+	}
+	for k := range byTitle {
+		sort.Strings(byTitle[k])
 	}
 	return byTitle
 }
@@ -330,6 +334,9 @@ func resolveSymTarget(
 	}
 	if e.Type == EdgeCalls {
 		return resolveCallSym(nodes, importsOf, e.SourceID, cands, e.Confidence, moduleHint)
+	}
+	if e.Type == EdgeRepresents {
+		return resolveRepresentsCandidate(nodes, cands), e.Confidence, true
 	}
 	return cands[0], e.Confidence, true
 }

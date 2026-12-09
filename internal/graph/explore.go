@@ -316,6 +316,9 @@ func (s *Store) resolveNodeIDs(query string) []string {
 		}
 	}
 	if len(ids) == 0 {
+		ids = s.resolveConceptAliasIDs(q)
+	}
+	if len(ids) == 0 {
 		ids = s.findFunctionIDs(q)
 	}
 	if len(ids) == 0 {

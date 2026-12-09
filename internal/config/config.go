@@ -429,7 +429,7 @@ func DefaultConfig() *Config {
 		Vault: VaultConfig{
 			Path:         ".toolbelt/vault",
 			MaxNoteBytes: 256 << 10,
-			Types:        []string{"fact", "decision", "context", "log"},
+			Types:        []string{"fact", "decision", "context", "log", "concept"},
 			Graph:        true,
 		},
 		Bench: BenchConfig{

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 
 	"github.com/spf13/cobra"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/config"
 	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
+	"github.com/leonardo-moraes360/toolbelt/internal/git"
 	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/vecsearch"
@@ -148,8 +152,8 @@ var graphSearchCmd = &cobra.Command{
 		if mode != modeLexical {
 			return runVectorSearch(cmd, s, mode, args[0], limit)
 		}
-		hits := s.Search(args[0], limit)
-		return printGraphNodes(envelope.GraphSearch, s, hits)
+		hits := s.SearchLexical(args[0], limit)
+		return printGraphLexicalHits(envelope.GraphSearch, s, hits)
 	},
 }
 
@@ -204,21 +208,100 @@ var graphImpactCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		file, _ := cmd.Flags().GetString("file")
 		depth, _ := cmd.Flags().GetInt("depth")
-		if file == "" {
-			return fmt.Errorf("--file is required")
-		}
-		s, err := graphStoreFresh()
-		if err != nil {
-			return err
-		}
-		nodes := s.Impact(file, depth)
-		if len(nodes) == 0 {
-			if reason := s.EmptyImpactReason(file); reason != nil {
-				return reason
+		if file != "" {
+			s, err := graphStoreFresh()
+			if err != nil {
+				return err
 			}
+			nodes := s.Impact(file, depth)
+			if len(nodes) == 0 {
+				if reason := s.EmptyImpactReason(file); reason != nil {
+					return reason
+				}
+			}
+			return printGraphNodes(envelope.GraphImpact, s, nodes)
 		}
-		return printGraphNodes(envelope.GraphImpact, s, nodes)
+		return runGraphImpactDiff(depth)
 	},
+}
+
+const noDiffFilesImpactMsg = "no changed files in git diff against HEAD; pass --file <path> to analyze a specific file"
+
+func runGraphImpactDiff(depth int) error {
+	s, err := graphStoreFresh()
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	changed, err := gitDiffChangedFiles(cwd)
+	if err != nil {
+		return fmt.Errorf("cannot determine changed files from git diff (%w); pass --file <path>", err)
+	}
+	if len(changed) == 0 {
+		if jsonOutput {
+			return emitJSON(envelope.GraphImpact, map[string]any{
+				"stale":   s.Stale(),
+				"files":   []string{},
+				"nodes":   []graph.Node{},
+				"message": noDiffFilesImpactMsg,
+			})
+		}
+		fmt.Println(noDiffFilesImpactMsg)
+		return nil
+	}
+	nodes := s.ImpactFiles(changed, depth)
+	if jsonOutput {
+		return emitJSON(envelope.GraphImpact, map[string]any{
+			"stale": s.Stale(),
+			"files": changed,
+			"nodes": nodes,
+		})
+	}
+	return printGraphNodes(envelope.GraphImpact, s, nodes)
+}
+
+func gitDiffChangedFiles(dir string) ([]string, error) {
+	if _, err := git.Output(dir, "rev-parse", "--is-inside-work-tree"); err != nil {
+		return nil, err
+	}
+	root := git.Toplevel(dir)
+	out, err := git.Output(root, "diff", "--name-only", "-z", "--end-of-options", "HEAD")
+	if err != nil {
+		// Unborn branch (no HEAD commit yet): inspect staged changes.
+		if _, headErr := git.Output(root, "rev-parse", "--verify", "HEAD"); headErr != nil {
+			out, err = git.Output(root, "diff", "--cached", "--name-only", "-z")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return parseNULSortedPaths(out), nil
+}
+
+func parseNULSortedPaths(out []byte) []string {
+	trimmed := bytes.TrimRight(out, "\x00")
+	if len(trimmed) == 0 {
+		return nil
+	}
+	parts := bytes.Split(trimmed, []byte{0})
+	seen := make(map[string]bool, len(parts))
+	paths := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if len(p) == 0 {
+			continue
+		}
+		s := filepath.ToSlash(string(p))
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		paths = append(paths, s)
+	}
+	sort.Strings(paths)
+	return paths
 }
 
 var graphExplainCmd = &cobra.Command{
@@ -318,8 +401,17 @@ var graphStatsCmd = &cobra.Command{
 		if s.Stale() {
 			fmt.Println("stale: true")
 		}
-		for k, v := range s.Stats() {
-			fmt.Printf("%s: %d\n", k, v)
+		stats := s.Stats()
+		keys := make([]string, 0, len(stats))
+		for k := range stats {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Printf("%s: %d\n", k, stats[k])
+		}
+		for _, is := range s.LintEdges() {
+			fmt.Printf("  lint: %s %s (%s) -> %s (%s): %s\n", is.EdgeType, is.SourceID, is.SourceType, is.TargetID, is.TargetType, is.Reason)
 		}
 		return nil
 	},
@@ -335,7 +427,7 @@ func init() {
 	graphDepsCmd.Flags().String("module", "", "module/package")
 	graphDepsCmd.Flags().String("file", "", "file")
 	graphDepsCmd.Flags().Bool("transitive", false, "includes transitive dependencies")
-	graphImpactCmd.Flags().String("file", "", "modified file")
+	graphImpactCmd.Flags().String("file", "", "modified file (default: changed files from git diff against HEAD)")
 	graphImpactCmd.Flags().Int("depth", 2, "depth")
 	graphExplainCmd.Flags().Int("limit", graph.DefaultExplainLimit, "maximum explained nodes")
 	graphPathCmd.Flags().Int("max-depth", graph.DefaultPathMaxDepth, "maximum hops")
@@ -374,7 +466,32 @@ func graphStatsPayload(s *graph.Store) map[string]any {
 	for k, v := range s.Stats() {
 		out[k] = v
 	}
+	if issues := s.LintEdges(); len(issues) > 0 {
+		out["edge_lint_details"] = issues
+	}
 	return out
+}
+
+func printGraphLexicalHits(kind string, s *graph.Store, hits []graph.LexicalHit) error {
+	if jsonOutput {
+		return emitJSON(kind, map[string]any{
+			"stale": s.Stale(),
+			"nodes": hits,
+		})
+	}
+	if len(hits) == 0 {
+		fmt.Println("(empty)")
+		return nil
+	}
+	for i := range hits {
+		h := &hits[i]
+		if h.MatchedAlias != "" {
+			fmt.Printf("%-28s %-10s %s  [alias: %s]\n", h.ID, h.Type, h.Path, h.MatchedAlias)
+		} else {
+			fmt.Printf("%-28s %-10s %s\n", h.ID, h.Type, h.Path)
+		}
+	}
+	return nil
 }
 
 func printGraphNodes(kind string, s *graph.Store, nodes []graph.Node) error {

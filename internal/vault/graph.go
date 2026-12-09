@@ -5,15 +5,20 @@ import "github.com/leonardo-moraes360/toolbelt/internal/mdparse"
 // GraphNote is a note as the graph sees it (docs/specs/vault.md, R22–R24):
 // titles redacted, links already resolved by R8.
 type GraphNote struct {
-	Path       string // note path
-	File       string // repository-relative file
-	Title      string // redacted
-	Source     string
-	Confidence float64 // manual 1.0, extracted 0.9, inferred its confidence
-	Tags       []string
-	Headings   []mdparse.Heading // titles redacted
-	Links      []GraphLink
-	Body       string // redacted, for Markdown links and mentions
+	Path                string // note path
+	File                string // repository-relative file
+	Title               string // redacted
+	Type                string // frontmatter type (e.g. fact, decision, context, log, concept)
+	Source              string
+	Confidence          float64 // manual 1.0, extracted 0.9, inferred its confidence
+	Tags                []string
+	Aliases             []string // redacted
+	Refs                []string // redacted
+	Authoritative       bool
+	AuthoritativeSource string            // redacted, when authoritative names a source
+	Headings            []mdparse.Heading // titles redacted
+	Links               []GraphLink
+	Body                string // redacted, for Markdown links and mentions
 }
 
 // GraphLink is a resolved wikilink (state ok or broken_fragment).
@@ -39,8 +44,12 @@ func (v *Vault) Graph() (*GraphData, error) {
 	ix := newIndex(sc)
 	out := &GraphData{Rel: v.Rel}
 	for _, n := range sc.notes {
-		gn := GraphNote{Path: n.Path, File: n.File, Title: Redact(n.Title), Source: n.Source,
-			Confidence: confidenceOf(n), Tags: redactAll(n.Tags), Body: Redact(n.Body)}
+		gn := GraphNote{
+			Path: n.Path, File: n.File, Title: Redact(n.Title), Type: n.Type, Source: n.Source,
+			Confidence: confidenceOf(n), Tags: redactAll(n.Tags), Aliases: redactAll(n.Aliases),
+			Refs: redactAll(n.Refs), Authoritative: n.Authoritative,
+			AuthoritativeSource: Redact(n.AuthoritativeSource), Body: Redact(n.Body),
+		}
 		for _, h := range n.Headings {
 			h.Text = Redact(h.Text)
 			gn.Headings = append(gn.Headings, h)

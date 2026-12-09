@@ -56,3 +56,11 @@ An optional `authoritative:` field on a concept note names the file, table or sy
 ## Suggested order
 
 Items 1 and 2 as one change after v1.0.0, then item 3 if concept notes get used.
+
+## Implementation status (v1.1)
+
+- **Implemented (§§1–2 + `authoritative` metadata):**
+  - Default `vault.types` now includes `concept` ([internal/config/config.go](../../internal/config/config.go)); vault frontmatter parses optional `aliases`, `refs`, and `authoritative` (`true`/`false` or source path) with secret redaction ([internal/vault/note.go](../../internal/vault/note.go), [internal/vault/graph.go](../../internal/vault/graph.go)).
+  - Vault notes with `type: concept` are indexed as `concept:<path>` (`NodeConcept`) with `EdgeRepresents` edges connecting the concept to its `refs`, wikilinks, Markdown links and backtick mentions ([internal/graph/ontology.go](../../internal/graph/ontology.go)).
+  - `tb graph search` / `tb_graph_search` runs deterministic pure-Go alias query expansion (no LLM), boosting matched concepts (with `authoritative` precedence) and their `represents` targets and recording `matched_alias` / `matched_concept` on expanded hits.
+  - `LintEdges` ([internal/graph/edge_lint.go](../../internal/graph/edge_lint.go)) validates domain/range constraints for every `EdgeType` including `EdgeRepresents` and surfaces `edge_lint_issues` in `tb graph stats`.

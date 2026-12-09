@@ -345,3 +345,36 @@ func checkIssueLines(t *testing.T, c *CheckResult) {
 		}
 	}
 }
+
+func TestConceptFrontmatterFields(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("k", 30)
+	_, v := newRepo(t, map[string]string{
+		"order.md": "---\ntitle: Order\ntype: concept\naliases: [purchase, " + secret + "]\nauthoritative: true\nrefs:\n  - internal/order.go\n  - " + secret + "\n---\n# Order\n",
+		"src.md":   "---\ntitle: Ledger\ntype: concept\nauthoritative: internal/ledger.go\nrefs: internal/entry.go\n---\n# Ledger\n",
+		"bad.md":   "---\ntitle: Bad\ntype: concept\nauthoritative: 123\nrefs: 456\n---\n# Bad\n",
+	})
+
+	g, err := v.Graph()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]GraphNote{}
+	for _, n := range g.Notes {
+		byPath[n.Path] = n
+	}
+	ord := byPath["order"]
+	if ord.Type != "concept" || !ord.Authoritative || len(ord.Aliases) != 2 || len(ord.Refs) != 2 {
+		t.Fatalf("order GraphNote = %+v", ord)
+	}
+	if strings.Contains(strings.Join(ord.Aliases, " "), secret) || strings.Contains(strings.Join(ord.Refs, " "), secret) {
+		t.Fatalf("aliases/refs not redacted: %+v", ord)
+	}
+	src := byPath["src"]
+	if !src.Authoritative || src.AuthoritativeSource != "internal/ledger.go" || len(src.Refs) != 1 {
+		t.Fatalf("src GraphNote = %+v", src)
+	}
+	c := check(t, v)
+	if cs := codes(c); cs["bad_frontmatter"] != 2 {
+		t.Fatalf("expected 2 bad_frontmatter issues for bad.md, got %v", cs)
+	}
+}

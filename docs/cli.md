@@ -237,9 +237,9 @@ Flags:
   --json              JSON output (global flag)
 ```
 
-Results come in three tiers: (1) title equal to the query; (2) nodes that contain the query as a substring of title/path/package/ID — what the old search returned; (3) nodes that only match terms. Within each tier, BM25 ranking over title, path and package (title weighs 3×), with camelCase, `snake_case` and path separators split into terms; a multi-word query matches any term. Ties are ordered by ID. With more results than `--limit`, the cut follows this order.
+Results come in three tiers: (1) title equal to the query; (2) nodes that contain the query as a substring of title/path/package/ID — what the old search returned; (3) nodes that only match terms. Within each tier, BM25 ranking over title, path and package (title weighs 3×), with camelCase, `snake_case` and path separators split into terms; a multi-word query matches any term. Ties are ordered by ID. With more results than `--limit`, the cut follows this order. On non-doc queries, doc `section` nodes and mirrored translation docs (e.g. `docs/pt-BR/…`) are dampened so code symbols outrank documentation noise, while explicit Portuguese/localized or doc-focused queries still surface docs cleanly. When the vault contains `type: concept` notes whose title or `aliases` match the query, pure-Go alias expansion boosts the canonical concept, its `represents` targets and matching synonyms; expanded hits carry `matched_alias` and `matched_concept` in JSON (and `[alias: <alias>]` in text output).
 
-With `--mode semantic` the query is embedded and ranked by cosine similarity over the file chunks, grouped by file node; `--mode hybrid` fuses the lexical and semantic rankings with RRF (k = 60), ties by node ID. Both need [the vector index](#vector-index) and never reindex it. JSON for those modes: `{"stale", "mode", "stale_vectors", "nodes": [...]}`, each node with its usual fields plus `lines`, `score_semantic`, `rank_lexical`, `rank_semantic` and `score_fused`; text output appends `:<lines>` to the path. The default `lexical` output is unchanged.
+With `--mode semantic` the query is embedded and ranked by cosine similarity over the file chunks, grouped by file node; `--mode hybrid` fuses the lexical and semantic rankings with RRF (k = 60), ties by node ID. Both need [the vector index](#vector-index) and never reindex it. JSON for those modes: `{"stale", "mode", "stale_vectors", "nodes": [...]}`, each node with its usual fields plus `lines`, `score_semantic`, `rank_lexical`, `rank_semantic` and `score_fused`; text output appends `:<lines>` to the path. The default `lexical` output keeps the exact same shape when no concept alias matched.
 
 **`tb graph callers`:**
 
@@ -279,9 +279,11 @@ Flags:
 tb graph impact [flags]
 
 Flags:
-  --file <path>       Modified file
+  --file <path>       Modified file (default: changed files from git diff against HEAD)
   --depth <n>         Depth (default: 2)
 ```
+
+When `--file` is omitted, `tb graph impact` inspects staged and unstaged changes against `HEAD` via `git diff` and computes combined impact across all changed files (printing an actionable message if the working tree has no changes). Passing `--file` analyzes only that file.
 
 **`tb graph explain`:**
 
@@ -293,9 +295,11 @@ Flags:
 ```
 
 Shows the node with its outgoing and incoming edges (`source`, `confidence`).
-The node resolves by exact ID → exact title → function suffix → file/package.
+The node resolves by exact ID → exact title → concept alias → function suffix → file/package.
 Calls whose target has no node in the index (stdlib, unresolved receiver) are
 counted in `unresolved_out`. Up to 50 neighbors per direction (`truncated_*`).
+
+**`tb graph stats`:** reports node/edge counts by type plus `edge_lint_issues` (pure-Go domain/range schema validation over every `EdgeType`; `edge_lint_details` is included in JSON when non-zero).
 
 **`tb graph path`:**
 
@@ -966,9 +970,9 @@ tb vault backlinks <note>     # notes linking to <note>
 tb vault check                # exit 1 on errors; warnings keep exit 0
 ```
 
-- **Root and config:** the root is the parent of the `.toolbelt/` found from the current directory, and the config is read from `<root>/.toolbelt/config.yaml` (`vault.path`, `vault.max_note_bytes` default 256 KiB, `vault.types` default `fact, decision, context, log`). `vault.path` must resolve inside the repository (`vault_path_outside_repo`, exit 2); a missing vault is `vault_not_found` (exit 1).
+- **Root and config:** the root is the parent of the `.toolbelt/` found from the current directory, and the config is read from `<root>/.toolbelt/config.yaml` (`vault.path`, `vault.max_note_bytes` default 256 KiB, `vault.types` default `fact, decision, context, log, concept`). `vault.path` must resolve inside the repository (`vault_path_outside_repo`, exit 2); a missing vault is `vault_not_found` (exit 1).
 - **Scan:** symlinks are never followed, directories starting with `.` (`.obsidian/`, `.trash/`) are skipped, FIFOs and other non-regular files are `not_regular` warnings and are never opened; reads use `O_NOFOLLOW|O_NONBLOCK` plus an `fstat` check.
-- **Frontmatter:** `title`, `type`, `tags`, `aliases`, `source` (default `manual`), `confidence` (required with `source: inferred`), `created`, `updated`; unknown fields are kept and ignored.
+- **Frontmatter:** `title`, `type`, `tags`, `aliases`, `refs`, `authoritative`, `source` (default `manual`), `confidence` (required with `source: inferred`), `created`, `updated`; unknown fields are kept and ignored.
 - **Wikilinks:** `[[note]]`, `[[folder/note]]` (also a partial path, as in Obsidian), `[[note#heading]]`, `[[note|label]]`, `![[embed]]`. Matching is case-insensitive. Two notes with the same name are `ambiguous_link` (an error, where Obsidian picks the shortest path); aliases do not resolve links. A target with no matching note is an attachment when an attachment matches it or its extension is 1–8 letters/digits (`pic.png`, not `Dr. Smith`): found is `attachment`, missing a `missing_attachment` warning, several an `ambiguous_attachment` warning. Notes too large or unreadable still resolve as link targets.
 - **`<note>`** in `show`/`links`/`backlinks` is a note path (with or without `.md`) or a link (`a`, `[[a]]`, `a#heading`, `[[a|label]]`).
 - **Check:** errors `bad_frontmatter`, `missing_confidence`, `note_too_large`, `broken_link`, `ambiguous_link`; warnings `not_regular`, `unreadable`, `bad_tag`, `unused_confidence`, `broken_fragment`, `missing_attachment`, `ambiguous_attachment`. Text output quotes file names and titles with control characters.
@@ -977,7 +981,7 @@ tb vault check                # exit 1 on errors; warnings keep exit 0
 - **`new`:** the file name is the slug of the redacted title (up to 80 bytes) in `--dir`; it never overwrites (`note_exists`, exit 1), refuses a title with control characters or no letters (`bad_title`), and a `--dir` that leaves the vault or crosses a symlink (`dir_outside_vault`). The frontmatter is generated with a YAML encoder; title and body are redacted before writing (`redacted: true`).
 - **`search`:** case- and accent-insensitive substring over title, aliases, tags and body, after redacting each note, so a query never probes a secret; one hit per note with the line and a snippet of up to 200 runes.
 - **MCP:** `tb_vault_list`, `tb_vault_show`, `tb_vault_search`, `tb_vault_links`, `tb_vault_backlinks`, `tb_vault_check` (read-only) and `tb_vault_new`, which always writes `source: inferred` and requires `confidence`.
-- **Graph:** with `TB_GRAPH=on`, `tb graph index` adds each note as `note:<path>` (title redacted, provenance from `source`/`confidence`), its headings as sections, resolved wikilinks as `links` edges and tags as `tag:<tag>` nodes; `tb graph explain note:<path>` and `tb graph path` work on them. The vault is never read by the generic Markdown indexer (which follows symlinks); `vault.graph: false` keeps notes out.
+- **Graph:** with `TB_GRAPH=on`, `tb graph index` adds each note as `note:<path>` (title redacted, provenance from `source`/`confidence`), its headings as sections, resolved wikilinks as `links` edges and tags as `tag:<tag>` nodes; notes with `type: concept` become `concept:<path>` nodes (carrying redacted `aliases` and `authoritative`) whose `refs`, wikilinks, Markdown links and backtick mentions become `represents` edges and feed deterministic alias expansion in `tb graph search`. `tb graph explain note:<path>` / `concept:<path>` and `tb graph path` work on them. The vault is never read by the generic Markdown indexer (which follows symlinks); `vault.graph: false` keeps notes out.
 
 ### `tb verify` — Adversarial Verification (✓ Phase 1/2)
 
