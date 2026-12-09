@@ -2057,6 +2057,11 @@
           "default": ""
         },
         {
+          "name": "ref",
+          "type": "stringSlice",
+          "default": "[]"
+        },
+        {
           "name": "source",
           "type": "string",
           "default": ""
@@ -2066,6 +2071,17 @@
           "type": "stringSlice",
           "default": "[]"
         },
+        {
+          "name": "type",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "path": "tb vault refs",
+      "tier": "experimental",
+      "flags": [
         {
           "name": "type",
           "type": "string",

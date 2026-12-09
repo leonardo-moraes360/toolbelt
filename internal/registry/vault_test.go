@@ -55,3 +55,34 @@ func TestVaultNewRejectsStringConfidence(t *testing.T) {
 		t.Fatalf("dir escape accepted: %+v %v", res, err)
 	}
 }
+
+func TestVaultRefsTool(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".toolbelt", "vault"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	res, err := Default().Call(ctx, "tb_vault_new", map[string]any{
+		"cwd": root, "title": "Vault Rule", "type": "decision", "confidence": 0.8,
+		"refs": []any{"internal/vault/"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("new with refs: %+v %v", res, err)
+	}
+	got, err := Default().Call(ctx, "tb_vault_refs", map[string]any{
+		"cwd": root, "paths": []any{"internal/vault/check.go"}, "type": "decision",
+	})
+	if err != nil || got.IsError {
+		t.Fatalf("refs: %+v %v", got, err)
+	}
+	out, _ := json.Marshal(got.Content)
+	if !strings.Contains(string(out), "vault-rule") || !strings.Contains(string(out), "internal/vault") {
+		t.Fatalf("unexpected refs output: %s", out)
+	}
+	if bad, err := Default().Call(ctx, "tb_vault_refs", map[string]any{"cwd": root, "paths": []any{"../escape"}}); err != nil || !bad.IsError {
+		t.Fatalf("traversal path accepted: %+v %v", bad, err)
+	}
+	if ann := annotationsFor("tb_vault_refs"); ann == nil || !ann.ReadOnlyHint || ann.DestructiveHint || !ann.IdempotentHint {
+		t.Fatalf("tb_vault_refs annotations = %+v, want read-only", ann)
+	}
+}

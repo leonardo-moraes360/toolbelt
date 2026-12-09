@@ -406,7 +406,7 @@ Subcommands:
   init      Creates default anti-cheat invariants
 ```
 
-Notas que não são invariantes ficam no vault Markdown: ver [`tb vault`](#tb-vault--vault-markdown-fase-a). As invariantes nunca são espelhadas lá ([ADR-016](adr/016-vault-fase-a.md)).
+Notas que não são invariantes ficam no vault Markdown: ver [`tb vault`](#tb-vault--vault-markdown-fase-ab). As invariantes nunca são espelhadas lá ([ADR-016](adr/016-vault-fase-a.md)).
 
 Subcomando desconhecido (`tb mem foo`) sai com código ≠ 0 e mensagem `unknown command`.
 
@@ -540,7 +540,7 @@ tb lab verify
 
 ### `tb md` e `tb agent` — fora do plano
 
-> **Saíram, não estão planejados.** O `tb md` (TUI de Markdown) saiu com a Fase A do vault ([ADR-016](adr/016-vault-fase-a.md)): qualquer editor, inclusive o Obsidian, edita o vault; ver [`tb vault`](#tb-vault--vault-markdown-fase-a). O `tb agent` (`spawn --parent`, `list`, `approve`, `reject`, `budget`) saiu pelo [ADR-020](adr/020-agent-hierarchy-a2a.md): um agente é admitido com `tb bus invite` + `tb bus join`, roda com `tb bus run` ou `tb router run` e é acompanhado com `tb watchdog` / `tb bus watchdog`; não há fila de ações pendentes para aprovar. As árvores de delegação no barramento estão especificadas em [specs/agent-hierarchy.md](specs/agent-hierarchy.md).
+> **Saíram, não estão planejados.** O `tb md` (TUI de Markdown) saiu com a Fase A do vault ([ADR-016](adr/016-vault-fase-a.md)): qualquer editor, inclusive o Obsidian, edita o vault; ver [`tb vault`](#tb-vault--vault-markdown-fase-ab). O `tb agent` (`spawn --parent`, `list`, `approve`, `reject`, `budget`) saiu pelo [ADR-020](adr/020-agent-hierarchy-a2a.md): um agente é admitido com `tb bus invite` + `tb bus join`, roda com `tb bus run` ou `tb router run` e é acompanhado com `tb watchdog` / `tb bus watchdog`; não há fila de ações pendentes para aprovar. As árvores de delegação no barramento estão especificadas em [specs/agent-hierarchy.md](specs/agent-hierarchy.md).
 
 ---
 
@@ -966,31 +966,34 @@ tb egm review docs/specs/x.md --restart   # novo ciclo depois do teto (exige edi
 
 ---
 
-### `tb vault` — Vault Markdown (Fase A)
+### `tb vault` — Vault Markdown (Fase A/B)
 
 Notas de conhecimento do projeto que não são invariantes (fatos, decisões, contexto, registros), como arquivos Markdown com frontmatter YAML opcional e `[[wikilinks]]` em `vault.path` (default `.toolbelt/vault/`), editáveis no Obsidian ou em qualquer editor ([spec](specs/vault.md), [ADR-016](adr/016-vault-fase-a.md)). Os arquivos são o único armazenamento: todo comando varre o vault do disco.
 
 ```bash
-tb vault new "<título>" [--type T] [--tag t]... [--source S --confidence C] [--dir sub] [--body -|texto]
+tb vault new "<título>" [--type T] [--tag t]... [--ref caminho]... [--source S --confidence C] [--dir sub] [--body -|texto]
 tb vault search <consulta> [--limit N]
 tb vault list [--type T] [--tag t] [--source manual|extracted|inferred]
 tb vault show <nota>          # frontmatter normalizado + corpo; --json acrescenta links e backlinks
 tb vault links <nota>         # wikilinks de saída com estado
 tb vault backlinks <nota>     # notas que apontam para <nota>
+tb vault refs <caminho>... [--type T] # notas cujos refs do frontmatter casam com caminhos/prefixos
 tb vault check                # exit 1 com erros; avisos mantêm exit 0
 ```
 
 - **Raiz e config:** a raiz é o pai do `.toolbelt/` encontrado a partir do diretório atual, e a config é lida de `<raiz>/.toolbelt/config.yaml` (`vault.path`, `vault.max_note_bytes` default 256 KiB, `vault.types` default `fact, decision, context, log, concept`). O `vault.path` precisa resolver dentro do repositório (`vault_path_outside_repo`, exit 2); vault inexistente é `vault_not_found` (exit 1).
 - **Varredura:** symlinks nunca são seguidos, diretórios que começam com `.` (`.obsidian/`, `.trash/`) são pulados, FIFOs e outros arquivos não regulares viram avisos `not_regular` e nunca são abertos; a leitura usa `O_NOFOLLOW|O_NONBLOCK` mais uma checagem com `fstat`.
-- **Frontmatter:** `title`, `type`, `tags`, `aliases`, `refs`, `authoritative`, `source` (default `manual`), `confidence` (obrigatório com `source: inferred`), `created`, `updated`; campos desconhecidos são mantidos e ignorados.
-- **Wikilinks:** `[[nota]]`, `[[pasta/nota]]` (também caminho parcial, como no Obsidian), `[[nota#heading]]`, `[[nota|rótulo]]`, `![[embed]]`. O casamento ignora maiúsculas. Duas notas com o mesmo nome são `ambiguous_link` (erro, onde o Obsidian escolhe o caminho mais curto); aliases não resolvem links. Um alvo sem nota correspondente é anexo quando um anexo casa com ele ou a extensão tem 1–8 letras/dígitos (`pic.png`, não `Dr. Smith`): encontrado é `attachment`, ausente é aviso `missing_attachment`, vários são aviso `ambiguous_attachment`. Notas grandes demais ou ilegíveis continuam resolvendo como alvo de link.
+- **Frontmatter:** `title`, `type`, `status` (`active`, `accepted`, `proposed`, `superseded`, `deprecated`, `retired`, `archived`, `rejected`), `tags`, `aliases`, `refs` (arquivos ou prefixos de diretório relativos ao repositório; `type: concept` também aceita wikilinks, IDs de nó do grafo e nomes de símbolo), `authoritative` (booleano ou ref de fonte em `type: concept`), `root` / `pinned` (booleanos que isentam de `orphan_note`), `source` (default `manual`), `confidence` (obrigatório com `source: inferred`), `created`, `updated`; campos desconhecidos são mantidos e ignorados.
+- **Wikilinks:** `[[nota]]`, `[[pasta/nota]]` (também caminho parcial, como no Obsidian), `[[nota#heading]]`, `[[nota|rótulo]]`, `![[embed]]` e `[[inv:<id>]]` (validado contra `.toolbelt/invariants.yaml` como `invariant`, `retired_invariant` ou `missing_invariant`). O casamento ignora maiúsculas. Duas notas com o mesmo nome são `ambiguous_link` (erro, onde o Obsidian escolhe o caminho mais curto); aliases não resolvem links. Um alvo sem nota correspondente é anexo quando um anexo casa com ele ou a extensão tem 1–8 letras/dígitos (`pic.png`, não `Dr. Smith`): encontrado é `attachment`, ausente é aviso `missing_attachment`, vários são aviso `ambiguous_attachment`. Notas grandes demais ou ilegíveis continuam resolvendo como alvo de link.
 - **`<nota>`** em `show`/`links`/`backlinks` é um caminho de nota (com ou sem `.md`) ou um link (`a`, `[[a]]`, `a#heading`, `[[a|rótulo]]`).
-- **Check:** erros `bad_frontmatter`, `missing_confidence`, `note_too_large`, `broken_link`, `ambiguous_link`; avisos `not_regular`, `unreadable`, `bad_tag`, `unused_confidence`, `broken_fragment`, `missing_attachment`, `ambiguous_attachment`. A saída em texto põe entre aspas nomes de arquivo e títulos com caracteres de controle.
-- **Saída:** com `--json`, o texto das notas (título, tags, aliases, corpo, alvos de link) fica dentro de objetos `data`, e toda saída é redigida (GitHub, AWS, Slack, `Bearer`, PEM, `*_TOKEN=`, `sk-`, `password:`/`secret=`). Mesmas notas, mesmos bytes.
+- **`refs`:** `tb vault refs <caminho>... [--type T]` retorna as notas cujos `refs:` casam com os arquivos ou prefixos de diretório informados (igualdade ou prefixo em fronteira de segmento nos dois sentidos).
+- **Check:** erros `bad_frontmatter`, `missing_confidence`, `note_too_large`, `broken_link`, `ambiguous_link`, `missing_invariant`, `bad_ref`; avisos `not_regular`, `unreadable`, `bad_tag`, `unused_confidence`, `broken_fragment`, `missing_attachment`, `ambiguous_attachment`, `retired_invariant`, `ref_missing`, `orphan_note` (notas com zero backlinks de entrada, excluindo `root: true`, `pinned: true`, `index`, `readme`, `home`). A saída em texto põe entre aspas nomes de arquivo e títulos com caracteres de controle.
+- **Saída:** com `--json`, o texto das notas (título, tags, aliases, refs, corpo, alvos de link) fica dentro de objetos `data`, e toda saída é redigida (GitHub, AWS, Slack, `Bearer`, PEM, `*_TOKEN=`, `sk-`, `password:`/`secret=`). Mesmas notas, mesmos bytes.
+- **Ciência em Review/Drift:** quando existe vault no repositório, `tb review` e `tb drift` anexam notas ativas `type: decision` cujos `refs:` casam com arquivos alterados no diff em `vault_decisions` como contexto informativo não bloqueante (omitido quando ausente).
 - **Stack:** `tb stack vault` roda o `check` como op paralela, só de leitura.
-- **`new`:** o nome do arquivo é o slug do título redigido (até 80 bytes) em `--dir`; nunca sobrescreve (`note_exists`, exit 1), recusa título com caractere de controle ou sem letras (`bad_title`) e um `--dir` que sai do vault ou passa por symlink (`dir_outside_vault`). O frontmatter é gerado por um encoder YAML; título e corpo são redigidos antes de gravar (`redacted: true`).
+- **`new`:** o nome do arquivo é o slug do título redigido (até 80 bytes) em `--dir`; nunca sobrescreve (`note_exists`, exit 1), recusa título com caractere de controle ou sem letras (`bad_title`), caminhos `--ref` inseguros (`bad_ref`) e um `--dir` que sai do vault ou passa por symlink (`dir_outside_vault`). O frontmatter é gerado por um encoder YAML; título e corpo são redigidos antes de gravar (`redacted: true`).
 - **`search`:** substring sem diferenciar maiúsculas e acentos em título, aliases, tags e corpo, depois de redigir cada nota, então uma consulta nunca sonda um segredo; um acerto por nota, com a linha e um trecho de até 200 runas.
-- **MCP:** `tb_vault_list`, `tb_vault_show`, `tb_vault_search`, `tb_vault_links`, `tb_vault_backlinks`, `tb_vault_check` (só leitura) e `tb_vault_new`, que grava sempre `source: inferred` e exige `confidence`.
+- **MCP:** `tb_vault_list`, `tb_vault_show`, `tb_vault_search`, `tb_vault_links`, `tb_vault_backlinks`, `tb_vault_refs`, `tb_vault_check` (só leitura) e `tb_vault_new`, que grava sempre `source: inferred` e exige `confidence`.
 - **Grafo:** com `TB_GRAPH=on`, o `tb graph index` acrescenta cada nota como `note:<caminho>` (título redigido, proveniência de `source`/`confidence`), os headings dela como seções, wikilinks resolvidos como arestas `links` e tags como nós `tag:<tag>`; notas com `type: concept` viram nós `concept:<caminho>` (carregando `aliases` redigidos e `authoritative`) cujos `refs`, wikilinks, links Markdown e menções em backtick viram arestas `represents` e alimentam a expansão determinística por aliases em `tb graph search`. `tb graph explain note:<caminho>` / `concept:<caminho>` e `tb graph path` funcionam sobre eles. O vault nunca é lido pelo indexador Markdown genérico (que segue symlinks); `vault.graph: false` deixa as notas de fora.
 
 ### `tb verify` — Verificação Adversarial (✓ Fase 1/2)
@@ -2134,7 +2137,7 @@ Transporte unix/tcp e flags `--socket`/`--port`/`--tls-*` são planejados; hoje 
 | `tb_guard_check` | `tb guard check` | `base`/`head` ou `range=A..B`; `strict_fail` por default em SeverityError; `warn_only=true` opt-out |
 | `tb_stack` | `tb stack` | `ops` (array, inclui `egm`, sempre movida para o fim), `base`/`head`, `fail_fast` (boolean), `jobs` (integer), `approved_sha`/`approved_base`/`require_approved_sha`, `env`/`pass_env`, `egm_docs` (array), `strict` (boolean), `egm_mode` (`local`/`ci`), `egm_config` (caminho absoluto, exigido por `ci`), `egm_allow_offline` (boolean); campos do verify `ruler` (`visual` recusada), `coverage_cmd`, `coverage_pattern`, `min_coverage`, `typecheck_cmd`, `no_typecheck`, `checks`, `skip_checks`, `no_checks`; retorna JSON agregado com `warn` |
 | `tb_egm_status` / `tb_egm_resolve` / `tb_egm_receipt` | `tb egm status` / `tb egm resolve` / `tb egm receipt` | `cwd` opcional (absoluto) e `doc`; status aceita `at`/`strict`, resolve aceita `fix`/`decline` (arrays), `force_settle`/`reason`, `contest`/`evidence`; retorna `{report, exit_code}` (receipt acrescenta `receipt`, o caminho gravado) |
-| `tb_vault_list` / `tb_vault_show` / `tb_vault_search` / `tb_vault_links` / `tb_vault_backlinks` / `tb_vault_check` / `tb_vault_new` | `tb vault …` | `cwd` opcional (absoluto); `note` em show/links/backlinks, `query`/`limit` em search, `type`/`tag`/`source` em list; new recebe `title`, `confidence` (obrigatório), `type`, `tags`, `dir`, `body` e grava sempre `source: inferred`; o texto das notas volta dentro de `data` |
+| `tb_vault_list` / `tb_vault_show` / `tb_vault_search` / `tb_vault_links` / `tb_vault_backlinks` / `tb_vault_refs` / `tb_vault_check` / `tb_vault_new` | `tb vault …` | `cwd` opcional (absoluto); `note` em show/links/backlinks, `paths`/`type` em refs, `query`/`limit` em search, `type`/`tag`/`source` em list; new recebe `title`, `confidence` (obrigatório), `type`, `tags`, `refs`, `dir`, `body` e grava sempre `source: inferred`; o texto das notas volta dentro de `data` |
 | `tb_ticket_list` / `tb_ticket_show` | `tb ticket list` / `tb ticket show` | `status`, `deps` / `id`; arg opcional `cwd` |
 | `tb_ticket_create` | `tb ticket create` | `title`, `description`, `scope`/`forbid`/`accept`/`dep` (arrays), `priority` (integer), `timeout`, `dry_run` (boolean) |
 | `tb_board` | `tb board` | `action=list\|pause\|resume\|drain`, `strategy`, `status`, `worker` |

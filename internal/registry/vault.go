@@ -49,7 +49,7 @@ func registerVaultTools() {
 	})
 	Register(&Tool{
 		Name:        "tb_vault_links",
-		Description: "Lists a note's outgoing wikilinks with state ok, broken, ambiguous, broken_fragment, attachment, missing_attachment (parity with tb vault links)",
+		Description: "Lists a note's outgoing wikilinks with state ok, broken, ambiguous, broken_fragment, attachment, missing_attachment, invariant, retired_invariant, missing_invariant (parity with tb vault links)",
 		InputSchema: &InputSchema{Type: "object", Properties: map[string]Property{"cwd": cwd, "note": note}, Required: []string{"note"}},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			return withVault(args, func(v *vault.Vault) (any, error) { return v.Links(StringArg(args, "note")) })
@@ -64,8 +64,22 @@ func registerVaultTools() {
 		},
 	})
 	Register(&Tool{
+		Name:        "tb_vault_refs",
+		Description: "Lists vault notes whose frontmatter refs match the given repository-relative paths or directory prefixes (parity with tb vault refs)",
+		InputSchema: &InputSchema{Type: "object", Properties: map[string]Property{
+			"cwd":   cwd,
+			"paths": {Type: "array", Description: "Repository-relative file paths or directory prefixes", Items: &Property{Type: "string"}},
+			"type":  {Type: "string", Description: "Only notes of this type (e.g. decision)"},
+		}, Required: []string{"paths"}},
+		Handler: func(_ context.Context, args map[string]any) (any, error) {
+			return withVault(args, func(v *vault.Vault) (any, error) {
+				return v.Refs(StringSliceArg(args, "paths", nil), StringArg(args, "type"))
+			})
+		},
+	})
+	Register(&Tool{
 		Name:        "tb_vault_check",
-		Description: "Validates the vault; exit_code 1 on broken or ambiguous links, bad frontmatter or oversized notes (parity with tb vault check)",
+		Description: "Validates the vault; exit_code 1 on broken or ambiguous links, bad frontmatter, missing invariants, bad refs or oversized notes (parity with tb vault check)",
 		InputSchema: &InputSchema{Type: "object", Properties: map[string]Property{"cwd": cwd}, Required: nil},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			return withVault(args, func(v *vault.Vault) (any, error) { return v.Check() })
@@ -80,6 +94,7 @@ func registerVaultTools() {
 			"confidence": {Type: "number", Description: "Confidence in [0, 1] (required: agent notes are source inferred)"},
 			"type":       {Type: "string", Description: "One of vault.types (default fact)"},
 			"tags":       {Type: "array", Description: "Tags matching ^[a-z0-9][a-z0-9/_-]*$", Items: &Property{Type: "string"}},
+			"refs":       {Type: "array", Description: "Repository-relative file or directory refs", Items: &Property{Type: "string"}},
 			"dir":        {Type: "string", Description: "Subdirectory of the vault"},
 			"body":       {Type: "string", Description: "Markdown body after the title heading"},
 		}, Required: []string{"title", "confidence"}},
@@ -107,7 +122,8 @@ func handleVaultNew(_ context.Context, args map[string]any) (any, error) {
 	return withVault(args, func(v *vault.Vault) (any, error) {
 		return v.New(&vault.NewOptions{
 			Title: StringArg(args, "title"), Type: StringArg(args, "type"), Tags: StringSliceArg(args, "tags", nil),
-			Dir: StringArg(args, "dir"), Body: StringArg(args, "body"),
+			Refs: StringSliceArg(args, "refs", nil),
+			Dir:  StringArg(args, "dir"), Body: StringArg(args, "body"),
 			Source: vault.SourceInferred, Confidence: &c, // never source manual over MCP (R18)
 		})
 	})

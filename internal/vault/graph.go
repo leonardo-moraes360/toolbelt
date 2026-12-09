@@ -41,7 +41,7 @@ func (v *Vault) Graph() (*GraphData, error) {
 	if err != nil {
 		return nil, err
 	}
-	ix := newIndex(sc)
+	ix := newIndex(sc, v.Root)
 	out := &GraphData{Rel: v.Rel}
 	for _, n := range sc.notes {
 		gn := GraphNote{

@@ -241,11 +241,22 @@ graph:
 ## Questões em aberto
 
 - Q1 (resolvida): as divergências da ADR-006 (`.tb/vault/`, índice SQLite, sync, `tb md`) e da ADR-003 (SQLite+FTS5 como índice derivado) estão registradas na [ADR-016](../adr/016-vault-fase-a.md), que substitui as duas em parte na Fase A.
-- Q2: wikilink para invariante (`[[inv:<id>]]`) resolvendo para `invariants.yaml`? Proposta: Fase B.
-- Q3: `tb review` e `tb drift` deveriam ler notas `type: decision` ligadas ao ticket? Fora da Fase A. Notas nunca são fontes do `tb egm`: o egm exclui `.toolbelt/**` das fontes, o que também mantém o texto das notas fora dos pacotes dos revisores.
+- Q2 (resolvida na Fase B): wikilinks para invariantes (`[[inv:<id>]]`) resolvem em `.toolbelt/invariants.yaml` via `internal/mem`. Invariantes ativas resolvem como `invariant`; aposentadas resolvem como `retired_invariant` (aviso `retired_invariant` no `check`); IDs ausentes (ou `invariants.yaml` ilegível) resolvem como `missing_invariant` (erro `missing_invariant` no `check`).
+- Q3 (resolvida na Fase B): quando existe vault no repositório, `tb review` e `tb drift` incluem notas ativas `type: decision` cujos `refs:` casam com arquivos alterados no diff como contexto informativo `vault_decisions` (no-op quando não há vault; nunca bloqueia review ou drift). Notas nunca são fontes do `tb egm`: o egm exclui `.toolbelt/**` das fontes, o que também mantém o texto das notas fora dos pacotes dos revisores.
 - Q4: a fixture dourada (G1) precisa ser conferida uma vez no Obsidian real antes de congelar o R8; até lá, as regras de caminho parcial e de anexo do R8 são o comportamento esperado, não um verificado.
 - Q5: o walk do grafo fora do vault tem a mesma fraqueza do R21 (`readSource` segue symlinks e lê FIFOs). Vale um fix separado, com o mesmo leitor seguro, para todos os indexadores.
-- Adiado para a Fase B (cortado nesta rodada para manter a Fase A pequena): o campo `refs` do frontmatter com `bad_ref`/`ref_missing` e o passo do `Store.Impact` para notas, `orphan_note`, `check --strict`.
+- Itens restantes adiados: o passo `Store.Impact` do grafo para notas e `check --strict`.
+
+## Adições da Fase B (implementadas, experimental)
+
+- **Campos de frontmatter:**
+  - `refs`: string ou lista de caminhos relativos ao repositório ou prefixos de diretório (ex.: `internal/vault/` ou `internal/vault/check.go`). Caminhos inválidos ou inseguros (vazios, absolutos, segmentos `..`/`.`, contrabarras, dois-pontos, caracteres de controle ou symlinks saindo da raiz do repositório) produzem `bad_ref` (`error`, exit 1). Arquivos ausentes ou symlinks quebrados no disco produzem `ref_missing` (`warning`, exit 0).
+  - `status`: string opcional (`active`, `accepted`, `proposed`, `superseded`, `deprecated`, `retired`, `archived`, `rejected`; omitido assume ativa). Valores fora da lista produzem `bad_frontmatter` (`error`).
+  - `root` / `pinned`: booleanos opcionais que isentam a nota de `orphan_note`.
+- **Validação `orphan_note` (`tb vault check`):** notas com zero backlinks de entrada vindos de outras notas (links quebrados, ambíguos, auto-links `[[#h]]`, links para invariantes e `refs:` não contam como backlinks) emitem `orphan_note` (`warning`, exit 0), excluindo notas com `root: true` ou `pinned: true` no frontmatter e nomes de entrada `index`, `readme`, `home` (sem diferenciar maiúsculas).
+- **Links de invariante `[[inv:<id>]]`:** validados contra `.toolbelt/invariants.yaml` via `internal/mem` (`invariant`, aviso `retired_invariant`, erro `missing_invariant`).
+- **Consulta de impacto de `refs` (`tb vault refs <caminho>... [--type T]` e MCP só leitura `tb_vault_refs`):** lista todas as notas do vault cujos `refs:` casam com qualquer caminho ou prefixo de diretório informado (com checagem de fronteira de segmento), em ordem determinística por caminho da nota, com texto das notas dentro de `data` e redigido. `tb vault new` também aceita `--ref` repetível (`refs` no MCP `tb_vault_new`).
+- **Ciência de decisões no `review` e `drift`:** quando existe vault no repositório, `tb review` e `tb drift` anexam notas ativas `type: decision` correspondentes (`status` ausente, `active`, `accepted` ou `proposed`) em `vault_decisions` como contexto estruturado informativo; no-op sem custo quando não há vault.
 
 ## Plano de Implementação Detalhado
 

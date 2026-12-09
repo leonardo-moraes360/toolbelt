@@ -81,6 +81,7 @@ type Report struct {
 	Findings       []Finding       `json:"findings"`
 	Drift          *DriftReport    `json:"drift,omitempty"`
 	PinnedApproval *PinnedApproval `json:"pinned_approval,omitempty"`
+	VaultDecisions []VaultDecision `json:"vault_decisions,omitempty"`
 	FreshOK        bool            `json:"fresh_context"`
 	Reviewers      int             `json:"reviewers"`
 }
@@ -93,6 +94,7 @@ type DriftReport struct {
 	ActualBase     string          `json:"actual_base,omitempty"`
 	MergeBase      string          `json:"merge_base,omitempty"`
 	PinnedApproval *PinnedApproval `json:"pinned_approval,omitempty"`
+	VaultDecisions []VaultDecision `json:"vault_decisions,omitempty"`
 }
 
 func DefaultConfig(repo string) Config {
@@ -149,7 +151,10 @@ func Run(cfg *Config) (*Report, error) {
 
 	drift := DetectDrift(ticket, changed, cfg.BaseRef)
 	enrichDriftBase(cfg.RepoDir, drift, headCommit)
+	decisions := resolveVaultDecisions(cfg.RepoDir, changed)
+	drift.VaultDecisions = decisions
 	report.Drift = drift
+	report.VaultDecisions = decisions
 
 	if err := attachPinnedApproval(cfg, report, drift); err != nil {
 		return nil, err

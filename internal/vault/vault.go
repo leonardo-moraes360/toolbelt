@@ -8,6 +8,7 @@ type NoteInfo struct {
 	Path          string   `json:"path"`
 	File          string   `json:"file"`
 	Type          string   `json:"type"`
+	Status        string   `json:"status,omitempty"`
 	Source        string   `json:"source"`
 	Confidence    *float64 `json:"confidence,omitempty"`
 	Authoritative bool     `json:"authoritative,omitempty"`
@@ -27,7 +28,7 @@ type NoteData struct {
 }
 
 func info(n *Note, withBody bool) NoteInfo {
-	ni := NoteInfo{Path: n.Path, File: n.File, Type: n.Type, Source: n.Source, Confidence: n.Confidence,
+	ni := NoteInfo{Path: n.Path, File: n.File, Type: n.Type, Status: n.Status, Source: n.Source, Confidence: n.Confidence,
 		Authoritative: n.Authoritative, Created: n.Created, Updated: n.Updated,
 		Data:     NoteData{Title: Redact(n.Title), Tags: redactAll(n.Tags), Aliases: redactAll(n.Aliases), Refs: redactAll(n.Refs)},
 		Warnings: redactIssues(n.Issues)}
@@ -140,7 +141,7 @@ func (v *Vault) resolveTarget(target string, backlinks bool) (*index, *Note, err
 	if err != nil {
 		return nil, nil, err
 	}
-	ix := newIndex(sc)
+	ix := newIndex(sc, v.Root)
 	n, err := ix.find(target)
 	if err != nil {
 		return nil, nil, err

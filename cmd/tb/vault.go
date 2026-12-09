@@ -20,6 +20,7 @@ var (
 	vaultNew        vault.NewOptions
 	vaultConfidence float64
 	vaultSearchMax  int
+	vaultRefsType   string
 )
 
 var vaultCmd = &cobra.Command{
@@ -143,20 +144,34 @@ var vaultSearchCmd = &cobra.Command{
 	},
 }
 
+var vaultRefsCmd = &cobra.Command{
+	Use:   "refs <path>...",
+	Short: "Lists notes whose frontmatter refs match the given repository paths or directory prefixes",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runVault(func(v *vault.Vault) (any, int, error) {
+			r, err := v.Refs(args, vaultRefsType)
+			return r, 0, err
+		}, printVaultRefs)
+	},
+}
+
 func init() {
 	nf := vaultNewCmd.Flags()
 	nf.StringVar(&vaultNew.Type, "type", "", "one of vault.types (default fact)")
 	nf.StringSliceVar(&vaultNew.Tags, "tag", nil, "tag (repeatable)")
+	nf.StringSliceVar(&vaultNew.Refs, "ref", nil, "repository-relative file or directory ref (repeatable)")
 	nf.StringVar(&vaultNew.Source, "source", "", "manual (default), extracted or inferred")
 	nf.Float64Var(&vaultConfidence, "confidence", 0, "confidence in [0, 1] (required with --source inferred)")
 	nf.StringVar(&vaultNew.Dir, "dir", "", "subdirectory of the vault")
 	nf.StringVar(&vaultNew.Body, "body", "", "body text after the title heading; - reads stdin")
 	vaultSearchCmd.Flags().IntVar(&vaultSearchMax, "limit", 20, "maximum hits")
+	vaultRefsCmd.Flags().StringVar(&vaultRefsType, "type", "", "only notes of this type")
 	f := vaultListCmd.Flags()
 	f.StringVar(&vaultFilter.Type, "type", "", "only notes of this type")
 	f.StringVar(&vaultFilter.Tag, "tag", "", "only notes with this tag")
 	f.StringVar(&vaultFilter.Source, "source", "", "only notes with this source (manual, extracted, inferred)")
-	vaultCmd.AddCommand(vaultNewCmd, vaultListCmd, vaultShowCmd, vaultSearchCmd, vaultLinksCmd, vaultBacklinksCmd, vaultCheckCmd)
+	vaultCmd.AddCommand(vaultNewCmd, vaultListCmd, vaultShowCmd, vaultSearchCmd, vaultLinksCmd, vaultBacklinksCmd, vaultRefsCmd, vaultCheckCmd)
 	rootCmd.AddCommand(vaultCmd)
 }
 
@@ -242,6 +257,9 @@ func printVaultShow(v any) {
 	n := r.Note
 	fmt.Println("---")
 	fmt.Printf("title: %q\ntype: %s\nsource: %s\n", n.Data.Title, n.Type, n.Source)
+	if n.Status != "" {
+		fmt.Printf("status: %s\n", n.Status)
+	}
 	if n.Confidence != nil {
 		fmt.Printf("confidence: %g\n", *n.Confidence)
 	}
@@ -250,6 +268,9 @@ func printVaultShow(v any) {
 	}
 	if len(n.Data.Aliases) > 0 {
 		fmt.Printf("aliases: [%s]\n", ones(n.Data.Aliases))
+	}
+	if len(n.Data.Refs) > 0 {
+		fmt.Printf("refs: [%s]\n", ones(n.Data.Refs))
 	}
 	for _, kv := range [][2]string{{"created", n.Created}, {"updated", n.Updated}} {
 		if kv[1] != "" {
@@ -315,5 +336,13 @@ func printVaultSearch(v any) {
 	for i := range r.Hits {
 		h := &r.Hits[i]
 		fmt.Printf("%s:%d\t%s\t%s\n", one(h.File), h.Line, one(h.Data.Title), one(h.Data.Snippet))
+	}
+}
+
+func printVaultRefs(v any) {
+	r := v.(*vault.RefsResult)
+	for i := range r.Matches {
+		m := &r.Matches[i]
+		fmt.Printf("%s\t%s\t%s\t%s\n", one(m.Note.Path), m.Note.Type, one(m.Note.Data.Title), ones(m.MatchedRefs))
 	}
 }

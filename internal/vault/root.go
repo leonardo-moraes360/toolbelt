@@ -90,12 +90,20 @@ func openAt(root string, cfg config.VaultConfig) (*Vault, error) {
 	if err != nil {
 		return nil, errorf(ExitError, "vault_path_outside_repo", "%v", err)
 	}
+	if !insideRoot(root, dir) {
+		return nil, errorf(ExitError, "vault_path_outside_repo", "vault.path %s resolves outside the repository", cfg.Path)
+	}
 	rel, err := filepath.Rel(root, dir)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if err != nil {
 		return nil, errorf(ExitError, "vault_path_outside_repo", "vault.path %s resolves outside the repository", cfg.Path)
 	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return nil, errorf(ExitFail, "vault_not_found", "vault %s is not a directory", cfg.Path)
 	}
 	return &Vault{Root: root, Dir: dir, Rel: filepath.ToSlash(rel), Cfg: cfg}, nil
+}
+
+func insideRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
