@@ -144,12 +144,13 @@ var busChannelListCmd = &cobra.Command{
 	Short: "Lists channels",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		onlyOpen, _ := cmd.Flags().GetBool("open")
 		s, err := openBusStore()
 		if err != nil {
 			return err
 		}
 		defer s.Close()
-		chs, err := s.Channels()
+		chs, err := s.ChannelsFiltered(onlyOpen)
 		if err != nil {
 			return err
 		}
@@ -159,13 +160,47 @@ var busChannelListCmd = &cobra.Command{
 		if len(chs) == 0 {
 			fmt.Println("no channels")
 		}
+		now := time.Now().UTC()
 		for _, ch := range chs {
 			exp := "-"
 			if ch.ExpiresAt != nil {
 				exp = ch.ExpiresAt.Format("2006-01-02T15:04:05Z07:00")
 			}
-			fmt.Printf("%s\towner=%s\texpires=%s\n", ch.Name, ch.Owner, exp)
+			status := channelStatusLabel(&ch, now)
+			fmt.Printf("%s\towner=%s\texpires=%s\tstatus=%s\n", ch.Name, ch.Owner, exp, status)
 		}
+		return nil
+	},
+}
+
+func channelStatusLabel(ch *bus.Channel, now time.Time) string {
+	if ch.ClosedAt != nil {
+		return "closed"
+	}
+	if ch.ExpiresAt != nil && !now.Before(*ch.ExpiresAt) {
+		return "expired"
+	}
+	return "open"
+}
+
+var busChannelCloseCmd = &cobra.Command{
+	Use:   "close <channel>",
+	Short: "Closes a channel (refuses new writes while keeping history readable; human only)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		s, err := openBusStore()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		ch, err := s.CloseChannel(args[0])
+		if err != nil {
+			return err
+		}
+		if jsonOutput {
+			return printBusJSON(ch)
+		}
+		fmt.Printf("channel: %s  closed %s\n", ch.Name, ch.ClosedAt.Local().Format(time.RFC3339))
 		return nil
 	},
 }
@@ -188,6 +223,9 @@ var busChannelShowCmd = &cobra.Command{
 			return printBusJSON(st) // no Agent Cards: their session is a vendor resume handle
 		}
 		fmt.Printf("lease: %s\n", st.Lease)
+		if st.ClosedAt != nil {
+			fmt.Printf("closed: %s\n", st.ClosedAt.Local().Format(time.RFC3339))
+		}
 		if len(st.Agents) == 0 {
 			fmt.Println("no agents in the channel")
 		}
@@ -199,7 +237,11 @@ var busChannelShowCmd = &cobra.Command{
 			if c.Outcome != nil {
 				outcome = *c.Outcome
 			}
-			fmt.Printf("claim %s\towner=%s\tepoch=%d\t%s\toutcome=%s\n", c.Thread, c.Owner, c.Epoch, c.State, outcome)
+			paths := ""
+			if len(c.Paths) > 0 {
+				paths = "\tpaths=" + strings.Join(c.Paths, ",")
+			}
+			fmt.Printf("claim %s\towner=%s\tepoch=%d\t%s\toutcome=%s%s\n", c.Thread, c.Owner, c.Epoch, c.State, outcome, paths)
 		}
 		return nil
 	},
@@ -358,10 +400,9 @@ func overrideString(changed bool, dst *string, f interface {
 }
 
 // warnBusDependencies: the payload is opaque to the broker, so a task.assign
-// that names dependencies is not ordered by the bus (tb router orders by
-// ticket dependencies).
-func warnBusDependencies(typ bus.Type, payload []byte) {
-	if typ != bus.TypeTaskAssign || len(payload) == 0 {
+// that puts dependencies inside --payload (instead of --dep) is not enforced.
+func warnBusDependencies(typ bus.Type, payload []byte, hasFlagDeps bool) {
+	if typ != bus.TypeTaskAssign || len(payload) == 0 || hasFlagDeps {
 		return
 	}
 	var obj map[string]json.RawMessage
@@ -370,7 +411,7 @@ func warnBusDependencies(typ bus.Type, payload []byte) {
 	}
 	for _, k := range []string{"deps", "dependencies"} {
 		if _, ok := obj[k]; ok {
-			fmt.Fprintf(os.Stderr, "warning: the bus does not enforce %q in a task.assign payload (the payload is opaque to the broker); order dependent work with tb router and ticket dependencies, or send the next task when the first completes\n", k)
+			fmt.Fprintf(os.Stderr, "warning: the bus does not enforce %q in a task.assign payload (the payload is opaque to the broker); pass --dep on tb bus send (or deps in tb_bus_send) so the broker enforces dependencies\n", k)
 			return
 		}
 	}
@@ -382,9 +423,9 @@ var busSendCmd = &cobra.Command{
 	Long: `Publishes a bus/0.1 message.
 
 The payload is opaque to the broker: the bus never reads, validates or orders
-by it. A task.assign payload with "deps" or "dependencies" is not enforced
-(a warning is printed); dependency order between tasks is tb router's job,
-from ticket dependencies.`,
+by it. For task.assign, use --dep to declare broker-enforced task dependencies
+and --path to declare repo-relative paths/globs (warns on overlaps across open
+tasks and active claims).`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		f := cmd.Flags()
@@ -392,6 +433,8 @@ from ticket dependencies.`,
 		typ, _ := f.GetString("type")
 		thread, _ := f.GetString("thread")
 		parent, _ := f.GetString("parent")
+		deps, _ := f.GetStringSlice("dep")
+		paths, _ := f.GetStringSlice("path")
 		causation, _ := f.GetString("causation")
 		idem, _ := f.GetString("idempotency-key")
 		ttl, _ := f.GetString("ttl")
@@ -400,21 +443,29 @@ from ticket dependencies.`,
 		if err != nil {
 			return err
 		}
-		warnBusDependencies(bus.Type(typ), payload)
+		warnBusDependencies(bus.Type(typ), payload, len(deps) > 0)
 		s, m, err := busMember(cmd)
 		if err != nil {
 			return err
 		}
 		defer s.Close()
 		res, err := s.Send(m, &bus.SendInput{
-			To: to, Type: bus.Type(typ), Thread: thread, Parent: parent, CausationID: causation,
-			IdempotencyKey: idem, TTL: ttl, Payload: payload,
+			To: to, Type: bus.Type(typ), Thread: thread, Parent: parent, Deps: deps, Paths: paths,
+			CausationID: causation, IdempotencyKey: idem, TTL: ttl, Payload: payload,
 		})
 		if err != nil {
 			return err
 		}
+		for _, ov := range res.Overlaps {
+			fmt.Fprintf(os.Stderr, "warning: path overlap on %s with %s (%s): %q overlaps %q\n",
+				res.Message.Thread, ov.Thread, ov.State, ov.Path, ov.OtherPath)
+		}
 		if jsonOutput {
-			return printBusJSON(map[string]any{"envelope": bus.Wrap(&res.Message), "duplicate": res.Duplicate})
+			out := map[string]any{"envelope": bus.Wrap(&res.Message), "duplicate": res.Duplicate}
+			if len(res.Overlaps) > 0 {
+				out["overlaps"] = res.Overlaps
+			}
+			return printBusJSON(out)
 		}
 		dup := ""
 		if res.Duplicate {
@@ -469,22 +520,53 @@ func printMessages(msgs []bus.Message, empty string) {
 
 var busClaimCmd = &cobra.Command{
 	Use:   "claim <thread>",
-	Short: "Takes the thread/ticket as sole owner",
+	Short: "Takes the thread/ticket as sole owner (optionally reserving repo-relative paths)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		paths, _ := cmd.Flags().GetStringSlice("path")
+		force, _ := cmd.Flags().GetBool("force")
 		s, m, err := busMember(cmd)
 		if err != nil {
 			return err
 		}
 		defer s.Close()
-		c, err := s.ClaimThread(m, args[0])
+		c, err := s.ClaimThreadWithOptions(m, args[0], bus.ClaimOptions{Paths: paths, Force: force})
 		if err != nil {
 			return err
 		}
 		if jsonOutput {
 			return printBusJSON(c)
 		}
-		fmt.Printf("%s owns %s (epoch %d: pass it to complete)\n", c.Owner, c.Thread, c.Epoch)
+		extra := ""
+		if len(c.Paths) > 0 {
+			extra = " paths=" + strings.Join(c.Paths, ",")
+		}
+		fmt.Printf("%s owns %s (epoch %d: pass it to complete)%s\n", c.Owner, c.Thread, c.Epoch, extra)
+		return nil
+	},
+}
+
+var busReleaseCmd = &cobra.Command{
+	Use:   "release <thread>",
+	Short: "Manually releases a held claim (owner, or router/supervisor with --force)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		epoch, _ := cmd.Flags().GetInt64("epoch")
+		reason, _ := cmd.Flags().GetString("reason")
+		force, _ := cmd.Flags().GetBool("force")
+		s, m, err := busMember(cmd)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		c, err := s.Release(m, args[0], bus.ReleaseOptions{Epoch: epoch, Reason: reason, Force: force})
+		if err != nil {
+			return err
+		}
+		if jsonOutput {
+			return printBusJSON(c)
+		}
+		fmt.Printf("released %s (was owned by %s, epoch %d, reason %s)\n", c.Thread, c.Owner, c.Epoch, c.ReleaseReason)
 		return nil
 	},
 }
@@ -521,9 +603,15 @@ var busCompleteCmd = &cobra.Command{
 			if len(res.OpenChildren) > 0 {
 				out["open_children"] = res.OpenChildren
 			}
+			if len(res.Unblocked) > 0 {
+				out["unblocked"] = res.Unblocked
+			}
 			return printBusJSON(out)
 		}
 		fmt.Printf("%s completed by %s (task.result %s)\n", res.Claim.Thread, res.Claim.Owner, res.Message.ID)
+		if len(res.Unblocked) > 0 {
+			fmt.Printf("unblocked: %s\n", strings.Join(res.Unblocked, ", "))
+		}
 		return nil
 	},
 }
@@ -671,13 +759,84 @@ func formatTree(nodes []bus.TreeNode) string {
 	return sb.String()
 }
 
+var busTasksCmd = &cobra.Command{
+	Use:   "tasks <channel>",
+	Short: "Lists tasks and claims in a channel with state, owner, lease, deps, paths and parent (no payloads)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		f := cmd.Flags()
+		state, _ := f.GetString("state")
+		owner, _ := f.GetString("owner")
+		thread, _ := f.GetString("thread")
+		s, err := openBusStore()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		res, err := s.Tasks(args[0], bus.TasksFilter{State: state, Owner: owner, Thread: thread})
+		if err != nil {
+			return err
+		}
+		if jsonOutput {
+			return printBusJSON(res)
+		}
+		if len(res.Tasks) == 0 {
+			fmt.Println("no tasks")
+			return nil
+		}
+		fmt.Print(formatTasks(res.Tasks))
+		return nil
+	},
+}
+
+func formatTasks(tasks []bus.TaskInfo) string {
+	var wThread, wState, wOwner int
+	for i := range tasks {
+		t := &tasks[i]
+		wThread = max(wThread, len(t.Thread))
+		wState = max(wState, len(t.State))
+		wOwner = max(wOwner, len(t.Owner))
+	}
+	var sb strings.Builder
+	for i := range tasks {
+		t := &tasks[i]
+		line := fmt.Sprintf("%-*s  %-*s  %-*s", wThread, t.Thread, wState, t.State, wOwner, t.Owner)
+		line += formatTaskExtras(t)
+		sb.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	return sb.String()
+}
+
+func formatTaskExtras(t *bus.TaskInfo) string {
+	var parts []string
+	if t.LeaseEndsAt != nil {
+		parts = append(parts, "lease="+t.LeaseEndsAt.Format(time.RFC3339))
+	}
+	if len(t.BlockedBy) > 0 {
+		parts = append(parts, "blocked_by="+strings.Join(t.BlockedBy, ","))
+	} else if len(t.Deps) > 0 {
+		parts = append(parts, "deps="+strings.Join(t.Deps, ","))
+	}
+	if len(t.Paths) > 0 {
+		parts = append(parts, "paths="+strings.Join(t.Paths, ","))
+	}
+	if t.Parent != "" {
+		parts = append(parts, "parent="+t.Parent)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "  " + strings.Join(parts, "  ")
+}
+
 func init() {
 	busChannelCreateCmd.Flags().String("owner", "", "owner agent name (receives supervisor invite)")
 	busChannelCreateCmd.Flags().Duration("ttl", 0, "channel duration (0 = no expiry)")
 	busChannelCreateCmd.Flags().Duration("invite-ttl", bus.DefaultInviteTTL, "owner invite duration")
 	busChannelCreateCmd.Flags().Duration("lease", bus.DefaultLease, "agent lease: a claim whose owner has not heartbeated for this long can be taken over (30s to 1h)")
+	busChannelListCmd.Flags().Bool("open", false, "list only open (non-closed, non-expired) channels")
 	busChannelExtendCmd.Flags().Duration("ttl", 0, "new duration from now (0 = no expiry)")
-	busChannelCmd.AddCommand(busChannelCreateCmd, busChannelListCmd, busChannelShowCmd, busChannelExtendCmd)
+	busChannelCmd.AddCommand(busChannelCreateCmd, busChannelListCmd, busChannelShowCmd, busChannelExtendCmd, busChannelCloseCmd)
 
 	busInviteCmd.Flags().String("role", "worker", "fixed role: router|supervisor|worker|reviewer")
 	busInviteCmd.Flags().Duration("ttl", bus.DefaultInviteTTL, "invite duration")
@@ -701,6 +860,8 @@ func init() {
 	sf.String("type", "", "task.assign|task.status|query|reply|ack|urgent")
 	sf.String("thread", "", "thread (ex.: TKT-001)")
 	sf.String("parent", "", "task.assign only: parent thread you hold, linking this sub-task into its delegation tree (max depth 3, 8 open children)")
+	sf.StringSlice("dep", nil, "task.assign only: dependency thread IDs that must complete before claiming (repeatable)")
+	sf.StringSlice("path", nil, "task.assign only: repo-relative paths or globs touched by this task (repeatable; warns on overlaps)")
 	sf.String("causation", "", "ID of the message that caused this one")
 	sf.String("idempotency-key", "", "dedupe key per sender")
 	sf.String("ttl", "", "message duration (e.g. 30m)")
@@ -714,6 +875,14 @@ func init() {
 	rf.Int64("since", 0, "rereads from this seq (inclusive)")
 
 	addMemberFlags(busClaimCmd)
+	busClaimCmd.Flags().StringSlice("path", nil, "repo-relative paths or globs to reserve with this claim (repeatable)")
+	busClaimCmd.Flags().Bool("force", false, "override active path-overlap conflicts with other claims")
+
+	addMemberFlags(busReleaseCmd)
+	busReleaseCmd.Flags().Int64("epoch", 0, "optional epoch fence (fails with lease_lost if the claim epoch changed)")
+	busReleaseCmd.Flags().String("reason", "manual", "release reason ([a-z_], default manual)")
+	busReleaseCmd.Flags().Bool("force", false, "router/supervisor only: release another agent's claim")
+
 	addMemberFlags(busCompleteCmd)
 	busCompleteCmd.Flags().String("result", "", "result: JSON object or @file")
 	busCompleteCmd.Flags().Int64("epoch", 0, "epoch returned by claim (required: fences a stale owner)")
@@ -727,6 +896,10 @@ func init() {
 	busTreeCmd.Flags().Bool("all", false, "also list threads without children")
 	busTreeCmd.Flags().Int("limit", bus.DefaultTreeLimit, "at most N trees, newest first")
 
-	busCmd.AddCommand(busChannelCmd, busInviteCmd, busJoinCmd, busSendCmd, busRecvCmd, busClaimCmd, busCompleteCmd, busHeartbeatCmd, busWatchdogCmd, busLogCmd, busTreeCmd)
+	busTasksCmd.Flags().String("state", "", "filter by state (open|blocked|assigned|claimed|expired|released|completed|revoked)")
+	busTasksCmd.Flags().String("owner", "", "filter by claim owner (agent name or agent:<name>)")
+	busTasksCmd.Flags().String("thread", "", "filter to one thread")
+
+	busCmd.AddCommand(busChannelCmd, busInviteCmd, busJoinCmd, busSendCmd, busRecvCmd, busClaimCmd, busReleaseCmd, busCompleteCmd, busHeartbeatCmd, busWatchdogCmd, busLogCmd, busTreeCmd, busTasksCmd)
 	rootCmd.AddCommand(busCmd)
 }

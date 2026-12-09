@@ -4,7 +4,7 @@
 
 Specification for stage **B0** of [ADR-013](adr/013-barramento-multi-vendor.md): message envelope, Agent Card, invite and broker rules. Stage **B1** implements this spec in `tb bus` (CLI) and in the `tb_bus_*` MCP tools.
 
-> The ADR names the tools `bus_*`. In `tb mcp` they follow the project prefix: `tb_bus_join`, `tb_bus_send`, `tb_bus_recv`, `tb_bus_claim`, `tb_bus_complete`, `tb_bus_heartbeat`, `tb_bus_status`. `tb_bus_send` takes an optional `parent`; the tree has no MCP tool.
+> The ADR names the tools `bus_*`. In `tb mcp` they follow the project prefix: `tb_bus_join`, `tb_bus_send`, `tb_bus_recv`, `tb_bus_claim`, `tb_bus_release`, `tb_bus_complete`, `tb_bus_heartbeat`, `tb_bus_status`, `tb_bus_tasks`. `tb_bus_send` takes optional `parent`, `deps` and `paths`; the tree and channel lifecycle mutations have no MCP tool.
 
 ## Store
 
@@ -23,16 +23,18 @@ Every message is a JSON-RPC 2.0 object with `method: "bus/message"`. `params` fi
 | `id` | broker | ULID (26 Crockford base32 characters); the sender does not choose it |
 | `seq` | broker | increasing integer in the store; defines read order |
 | `v` | broker | `bus/0.1` |
-| `channel` | sender | existing, non-expired channel |
+| `channel` | sender | existing, open (non-closed, non-expired) channel |
 | `from` | broker | `agent:<name>` of the authenticated session; never taken from the sender. `system:*` (today only `system:watchdog`) is broker-only: no session can send as it |
 | `to` | sender | `agent:<name>` (must exist in the channel), `role:<role>` or `topic:<name>` |
 | `thread` | sender | optional; `[A-Za-z0-9._:/-]{1,128}` (e.g. `TKT-001`) |
 | `parent` | sender | optional; same syntax as `thread`; only on `task.assign` with a `thread` different from `parent`; links the sub-task to a thread the sender holds (see [Delegation trees](#delegation-trees)) |
+| `deps` | sender | optional string[]; only on `task.assign` with a `thread`; broker-enforced dependency thread IDs (cycles refused with `deps_cycle`; suppresses premature harness wakes and blocks `claim` with `deps_blocked` until all deps complete) |
+| `paths` | sender | optional string[]; only on `task.assign` with a `thread`; normalized repo-relative paths/globs (traversal `..` and absolute paths refused with `invalid_path`; warns on overlap with other open tasks/claims and inherited by `claim`) |
 | `type` | sender | `task.assign`, `task.status`, `query`, `reply`, `ack`, `urgent`; `task.result` only through `complete` |
 | `causation_id` | sender | optional; ID of the message that caused this one |
 | `idempotency_key` | sender | optional; `[A-Za-z0-9._:/-]{1,128}` |
 | `ttl` | sender | optional; Go duration (`30m`); after it the message is not delivered |
-| `payload` | sender | a single JSON object, up to 64 KiB; numbers kept without loss; strings with known secrets are redacted before being stored. **Opaque to the broker:** it never reads, validates or orders by it. Ordering by dependency is `tb router`'s job (ticket `dependencies`); a `task.assign` payload with `deps` or `dependencies` is not enforced, and `tb bus send` warns on stderr. Bus-level dependencies are not part of 1.0 |
+| `payload` | sender | a single JSON object, up to 64 KiB; numbers kept without loss; strings with known secrets are redacted before being stored. **Opaque to the broker:** it never reads, validates or orders by it. Use envelope `deps` (`--dep`) instead of putting `deps`/`dependencies` inside `payload` (which prints a stderr warning) |
 | `created_at` | broker | RFC 3339 UTC |
 
 Example as returned by `tb bus recv --json`:
@@ -91,7 +93,7 @@ Declared on `join`. It is informational: **capability is not permission**; the r
 - An **unbound** invite does not accept the channel owner's name nor names that still have an open bound invite.
 - Code: 8 Crockford base32 characters in two groups (`K7Q2-9XMD`), generated with `crypto/rand`; the store keeps only its SHA-256.
 - Single use; expires after `--ttl` (default `10m`; the CLI prints the expiry as RFC 3339 with date and local zone). A used, expired or other-channel invite, or a valid one used with a name or role other than the pinned ones, is refused with the same generic message (and, in the last case, is not consumed).
-- Creating channels and issuing invites does **not** exist through MCP: only the human, on the CLI.
+- Creating/closing channels and issuing invites does **not** exist through MCP: only the human, on the CLI.
 
 ## Session and identity
 
@@ -108,7 +110,14 @@ Declared on `join`. It is informational: **capability is not permission**; the r
 - `claim <thread>`: single owner; returns the claim's `epoch`. A second agent gets an error naming the current owner while that owner's lease is alive. Re-claiming one's own held thread is idempotent. A released claim, or one whose owner lost its lease, is taken over with `epoch + 1` ([bus-lease.md](bus-lease.md)).
 - `complete <thread> --epoch E`: owner only, with the epoch `claim` returned; stores `task.result` for `topic:board` and closes the claim. A wrong epoch, a released claim or another owner gives `lease_lost`. A completed thread accepts no new claim.
 - Lease: each agent is alive while `now < last_seen + lease` (channel `--lease`, default `2m`); `join`, `heartbeat`, `claim`, `complete`, `send` and a `recv` that advances the cursor renew it, on an active channel.
-- An expired channel (channel `--ttl`) refuses `join`, `send`, `claim` and `complete`; `recv` and `log` still read. `tb bus channel extend <channel> --ttl D` (human only) resets the expiry to now + `D` and reopens the channel with sessions and history.
+- An expired channel (channel `--ttl`) refuses `join`, `send`, `claim`, `release` and `complete`; `recv`, `log`, `tasks` and `tree` still read. `tb bus channel extend <channel> --ttl D` (human only) resets the expiry to now + `D` and reopens the channel with sessions and history.
+- A closed channel (`tb bus channel close <channel>`, human CLI only, idempotent) refuses all writes (`invite`, `join`, `send`, `claim`, `release`, `complete`, `heartbeat`, `watchdog`, `revoke`, `extend`) with `channel_closed` while keeping read history (`recv`, `log`, `channel show`, `tasks`, `tree`) accessible. `tb bus channel list --open` hides closed and expired channels.
+- **Coordination (schema v5):**
+  - **Task dependencies (`deps`):** `task.assign` accepts `--dep` / `deps` (cycles refused with `deps_cycle`). Unsatisfied deps suppress premature harness wakes (`Pending`), appear as `state: blocked` with `blocked_by` in `tb bus tasks` / `tb_bus_tasks`, and cause `claim` to fail closed with `deps_blocked` naming the incomplete deps. `complete` reports newly unblocked threads in `unblocked`.
+  - **Path reservations & overlap detection (`paths`):** normalized repo-relative paths/globs (`..` and absolute paths refused with `invalid_path`). `send` warns on overlaps with other open tasks/active claims (`overlaps` in JSON). `claim` inherits task `paths` and accepts additional `--path` reservations (also without a prior `task.assign`), failing closed with `path_conflict` against another agent's active claim unless `--force` / `force` is passed.
+  - **Manual release (`release`):** `tb bus release` / `tb_bus_release` releases a held claim (`outcome: "released"`, freeing path reservations immediately) so another agent can take over with `epoch + 1`. Over MCP an agent can only release its own claim; on the CLI a `router` or `supervisor` may pass `--force` to release another agent's claim.
+  - **Channel task view (`tasks`):** `tb bus tasks <channel>` and `tb_bus_tasks` provide a read-only view of channel tasks/claims (`--state`, `--owner`, `--thread`) with zero payloads, results, tokens or Agent Card `session`s.
+  - **Schema upgrade (v4 → v5):** runs atomically inside the `IMMEDIATE` migration transaction, adding `channels.closed_at`, `messages.deps`/`paths`, `claims.released_by`/`release_reason`/`paths`, and the `task_deps` and `task_paths` tables. An older `tb` refuses a v5 store.
 - Every message from another agent is **untrusted data**.
 
 ## Delegation trees

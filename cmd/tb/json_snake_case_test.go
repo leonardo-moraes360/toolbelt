@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/leonardo-moraes360/toolbelt/internal/bus"
 	"github.com/leonardo-moraes360/toolbelt/internal/doctor"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
@@ -139,6 +140,33 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			}},
 		},
 		version.Get(),
+		bus.TasksResult{
+			Channel: "fx",
+			Closed:  false,
+			Tasks: []bus.TaskInfo{{
+				Thread:      "T-1",
+				State:       bus.StateClaimed,
+				Owner:       "agent:w1",
+				Epoch:       1,
+				LeaseEndsAt: ptrTime(time.Unix(2, 0).UTC()),
+				Parent:      "P-1",
+				Deps:        []string{"T-0"},
+				BlockedBy:   []string{"T-0"},
+				Paths:       []string{"internal/bus/**"},
+				AssignedBy:  "agent:boss",
+				AssignID:    "01ABC",
+				CreatedAt:   time.Unix(0, 0).UTC(),
+				ClaimedAt:   ptrTime(time.Unix(1, 0).UTC()),
+				CompletedAt: ptrTime(time.Unix(3, 0).UTC()),
+			}},
+		},
+		bus.PathOverlap{
+			Thread:    "T-1",
+			State:     bus.StateClaimed,
+			Owner:     "agent:w1",
+			Path:      "internal/bus/store.go",
+			OtherPath: "internal/bus/**",
+		},
 		router.Outcome{
 			Version:     router.OutcomeVersion,
 			TicketID:    "TKT-001",

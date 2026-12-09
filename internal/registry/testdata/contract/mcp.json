@@ -139,13 +139,25 @@
     {
       "name": "tb_bus_claim",
       "tier": "experimental",
-      "description": "[experimental] Claims the thread/ticket as sole owner and returns its epoch, which complete needs (parity with tb bus claim)",
+      "description": "[experimental] Claims the thread/ticket as sole owner (optionally reserving repo-relative paths) and returns its epoch, which complete needs (parity with tb bus claim)",
       "inputSchema": {
         "type": "object",
         "properties": {
           "channel": {
             "type": "string",
             "description": "Channel (optional if this connection joined only one)"
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Override active path-overlap conflicts with other claims",
+            "default": false
+          },
+          "paths": {
+            "type": "array",
+            "description": "Optional repo-relative paths or globs to reserve with this claim (fails closed on overlap with another active claim unless force is true)",
+            "items": {
+              "type": "string"
+            }
           },
           "thread": {
             "type": "string",
@@ -345,6 +357,41 @@
       }
     },
     {
+      "name": "tb_bus_release",
+      "tier": "experimental",
+      "description": "[experimental] Releases this connection's own held claim so another agent can take it over and frees its path reservations (parity with tb bus release; cannot release another agent's claim)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "Channel (optional if this connection joined only one)"
+          },
+          "epoch": {
+            "type": "integer",
+            "description": "Optional epoch fence (fails with lease_lost if the claim epoch changed)"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional release reason ([a-z_], default manual)"
+          },
+          "thread": {
+            "type": "string",
+            "description": "Thread (e.g. TKT-001)"
+          }
+        },
+        "required": [
+          "thread"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "tb_bus_send",
       "tier": "experimental",
       "description": "[experimental] Publishes a bus/0.1 message as this connection's agent (parity with tb bus send). from is set by the broker.",
@@ -359,6 +406,13 @@
             "type": "string",
             "description": "Channel (optional if this connection joined only one)"
           },
+          "deps": {
+            "type": "array",
+            "description": "task.assign only: dependency thread IDs that must complete before this thread can be claimed",
+            "items": {
+              "type": "string"
+            }
+          },
           "idempotency_key": {
             "type": "string",
             "description": "Per-sender dedupe key"
@@ -366,6 +420,13 @@
           "parent": {
             "type": "string",
             "description": "task.assign only: the parent thread you hold (claim it first), so this sub-task joins its delegation tree; the broker checks ownership, depth (max 3) and open children (max 8)"
+          },
+          "paths": {
+            "type": "array",
+            "description": "task.assign only: repo-relative paths or globs touched by this task (warns on overlaps across open tasks/claims)",
+            "items": {
+              "type": "string"
+            }
           },
           "payload": {
             "type": "object",
@@ -403,13 +464,45 @@
     {
       "name": "tb_bus_status",
       "tier": "experimental",
-      "description": "[experimental] Agents of this connection's channel (alive, last_seen; no Agent Cards) and open claims (owner, epoch, state held/expired/released/revoked, outcome null/expired/revoked/taken_over) (parity with tb bus channel show)",
+      "description": "[experimental] Agents of this connection's channel (alive, last_seen; no Agent Cards) and open claims (owner, epoch, state held/expired/released/revoked, outcome null/expired/released/revoked/taken_over) (parity with tb bus channel show)",
       "inputSchema": {
         "type": "object",
         "properties": {
           "channel": {
             "type": "string",
             "description": "Channel (optional if this connection joined only one)"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "tb_bus_tasks",
+      "tier": "experimental",
+      "description": "[experimental] Lists tasks and claims in this connection's channel with state, owner, lease expiry, deps, blocked_by, paths and parent; carries no payloads, results, tokens or Agent Card sessions (parity with tb bus tasks)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "Channel (optional if this connection joined only one)"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Filter by claim owner (agent name or agent:<name>)"
+          },
+          "state": {
+            "type": "string",
+            "description": "Filter by state (open|blocked|assigned|claimed|expired|released|completed|revoked)"
+          },
+          "thread": {
+            "type": "string",
+            "description": "Filter to one thread"
           }
         }
       },

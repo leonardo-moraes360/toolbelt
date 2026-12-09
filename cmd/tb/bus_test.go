@@ -785,3 +785,82 @@ func TestBusJoinAutoDetectsWakeFileCLI(t *testing.T) {
 		t.Fatalf("unexpected wake_mismatch on tb bus run --invite:\n%s", okStderr.String())
 	}
 }
+
+func runBusText(t *testing.T, tbBin, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(tbBin, append([]string{"bus"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("tb bus %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func assertBusErrContains(t *testing.T, tbBin, dir, want string, args ...string) {
+	t.Helper()
+	if _, stderr, err := runBusErr(tbBin, dir, args...); err == nil || !strings.Contains(stderr, want) {
+		t.Fatalf("tb bus %v: want err containing %q, got err=%v stderr=%s", args, want, err, stderr)
+	}
+}
+
+func TestBusCoordinationCLIEndToEnd(t *testing.T) {
+	tbBin := buildTB(t)
+	dir := t.TempDir()
+	workerCode := busCLISetup(t, tbBin, dir)
+	runBus(t, tbBin, dir, "join", "fx", "--invite", workerCode, "--name", "grok-1", "--role", "worker")
+	runBus(t, tbBin, dir, "channel", "create", "open-ch", "--owner", "claude-main")
+
+	// Send T-1 and T-2 (--dep T-1, overlapping --path) -> overlap warning on stderr.
+	runBus(t, tbBin, dir, "send", "--channel", "fx", "--as", "claude-main", "--to", "role:worker",
+		"--type", "task.assign", "--thread", "T-1", "--path", "internal/bus/**", "--payload", `{"secret":"CLI-TASKS-SECRET"}`)
+	_, stderr, err := runBusErr(tbBin, dir, "send", "--channel", "fx", "--as", "claude-main", "--to", "role:worker",
+		"--type", "task.assign", "--thread", "T-2", "--dep", "T-1", "--path", "internal/bus/store.go")
+	if err != nil || !strings.Contains(stderr, "warning: path overlap on T-2 with T-1") {
+		t.Fatalf("overlap warning: err=%v stderr=%s", err, stderr)
+	}
+
+	assertBusErrContains(t, tbBin, dir, "deps_blocked", "claim", "T-2", "--channel", "fx", "--as", "grok-1")
+	runBus(t, tbBin, dir, "claim", "T-1", "--channel", "fx", "--as", "grok-1")
+	assertTasksCLI(t, tbBin, dir)
+
+	// Path conflict on another owner's standalone claim; --force overrides; release frees paths.
+	assertBusErrContains(t, tbBin, dir, "path_conflict", "claim", "RES-1", "--channel", "fx", "--as", "claude-main", "--path", "internal/bus/lease.go")
+	runBus(t, tbBin, dir, "claim", "RES-1", "--channel", "fx", "--as", "claude-main", "--path", "internal/bus/lease.go", "--force")
+	runBus(t, tbBin, dir, "release", "RES-1", "--channel", "fx", "--as", "claude-main", "--reason", "done_early")
+
+	// Complete T-1 unblocks T-2; supervisor force-releases T-2 after grok-1 claims it.
+	var comp struct {
+		Unblocked []string `json:"unblocked"`
+	}
+	unmarshalOut(t, runBus(t, tbBin, dir, "complete", "T-1", "--channel", "fx", "--as", "grok-1", "--epoch", "1"), &comp)
+	if len(comp.Unblocked) != 1 || comp.Unblocked[0] != "T-2" {
+		t.Fatalf("complete unblocked: %+v", comp)
+	}
+	runBus(t, tbBin, dir, "claim", "T-2", "--channel", "fx", "--as", "grok-1")
+	runBus(t, tbBin, dir, "release", "T-2", "--channel", "fx", "--as", "claude-main", "--force", "--reason", "reassign")
+
+	// Channel close refuses new sends while keeping tasks/show readable; list --open hides closed channel.
+	runBus(t, tbBin, dir, "channel", "close", "fx")
+	assertBusErrContains(t, tbBin, dir, "channel_closed", "send", "--channel", "fx", "--as", "claude-main", "--to", "topic:board", "--type", "query")
+	runBus(t, tbBin, dir, "tasks", "fx")
+	runBus(t, tbBin, dir, "channel", "show", "fx")
+	var openChs []bus.Channel
+	unmarshalOut(t, runBus(t, tbBin, dir, "channel", "list", "--open"), &openChs)
+	if len(openChs) != 1 || openChs[0].Name != "open-ch" {
+		t.Fatalf("channel list --open: %+v", openChs)
+	}
+}
+
+func assertTasksCLI(t *testing.T, tbBin, dir string) {
+	t.Helper()
+	tasksText := runBusText(t, tbBin, dir, "tasks", "fx")
+	if !strings.Contains(tasksText, "T-1") || !strings.Contains(tasksText, "blocked_by=T-1") || strings.Contains(tasksText, "CLI-TASKS-SECRET") {
+		t.Fatalf("tasks text:\n%s", tasksText)
+	}
+	var tasksJSON bus.TasksResult
+	unmarshalOut(t, runBus(t, tbBin, dir, "tasks", "fx", "--state", "blocked"), &tasksJSON)
+	if len(tasksJSON.Tasks) != 1 || tasksJSON.Tasks[0].Thread != "T-2" {
+		t.Fatalf("tasks json blocked: %+v", tasksJSON)
+	}
+}

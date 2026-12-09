@@ -618,3 +618,57 @@ func TestClaudeWakeFailsWhenToolbeltServerDoesNotConnect(t *testing.T) {
 		t.Fatalf("outcome = %+v", out)
 	}
 }
+
+func TestBlockedTaskAssignDoesNotWakeUntilDepCompletes(t *testing.T) {
+	e := newEnv(t)
+	e.writeConfig(t, fastCfg+"wake_on:\n  - task.assign\n")
+	if _, err := e.store.Send(e.owner, &bus.SendInput{
+		To: "agent:boss", Type: bus.TypeTaskAssign, Thread: "T-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Send(e.owner, &bus.SendInput{
+		To: "role:worker", Type: bus.TypeTaskAssign, Thread: "T-2", Deps: []string{"T-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAdapter{}
+	h := e.open(t, f)
+	runFor(t, h, 250*time.Millisecond)
+	if len(f.got()) != 0 {
+		t.Fatalf("blocked task.assign woke worker prematurely: %+v", f.got())
+	}
+	c1, err := e.store.ClaimThread(e.owner, "T-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Complete(e.owner, "T-1", c1.Epoch, nil); err != nil {
+		t.Fatal(err)
+	}
+	runFor(t, h, 300*time.Millisecond)
+	if got := f.got(); len(got) != 1 || got[0].Count != 1 {
+		t.Fatalf("unblocked task.assign should wake worker once: %+v", got)
+	}
+}
+
+func TestClosedChannelSuspendsWakesAndFailsOnce(t *testing.T) {
+	e := newEnv(t)
+	e.writeConfig(t, fastCfg)
+	e.send(t, bus.TypeQuery, "")
+	if _, err := e.store.CloseChannel("ch"); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAdapter{}
+	h := e.open(t, f)
+	runFor(t, h, 250*time.Millisecond)
+	if len(f.got()) != 0 {
+		t.Fatalf("woke on closed channel: %+v", f.got())
+	}
+	if a := readAudit(t, e); strings.Count(a, `"channel_closed"`) != 1 {
+		t.Fatalf("channel_closed should be audited once: %s", a)
+	}
+	h.Close()
+	if err := e.open(t, f).Run(context.Background(), true); err == nil || !strings.Contains(err.Error(), "is closed") {
+		t.Fatalf("--once on closed channel: %v", err)
+	}
+}
