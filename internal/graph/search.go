@@ -2,6 +2,7 @@ package graph
 
 import (
 	"math"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +19,14 @@ const (
 	weightTitle   = 3.0
 	weightPath    = 1.0
 	weightPackage = 1.0
+
+	// Doc-noise dampening (dogfood #8, #20): keep code symbols ahead of
+	// duplicated translation docs and doc sections on non-doc queries while
+	// leaving code node scores unchanged (1.0).
+	weightDocSection       = 0.35
+	weightDocFile          = 0.55
+	weightMirrorDocSection = 0.15
+	weightMirrorDocFile    = 0.25
 )
 
 // Ranking tiers, highest first. Within a tier hits are ordered by BM25 score,
@@ -35,11 +44,13 @@ type SearchHit struct {
 	Score float64
 	tier  int
 
-	Lines         string   `json:"lines,omitempty"`
-	ScoreSemantic *float64 `json:"score_semantic,omitempty"`
-	RankLexical   *int     `json:"rank_lexical,omitempty"`
-	RankSemantic  *int     `json:"rank_semantic,omitempty"`
-	ScoreFused    *float64 `json:"score_fused,omitempty"`
+	Lines          string   `json:"lines,omitempty"`
+	ScoreSemantic  *float64 `json:"score_semantic,omitempty"`
+	RankLexical    *int     `json:"rank_lexical,omitempty"`
+	RankSemantic   *int     `json:"rank_semantic,omitempty"`
+	ScoreFused     *float64 `json:"score_fused,omitempty"`
+	MatchedAlias   string   `json:"matched_alias,omitempty"`
+	MatchedConcept string   `json:"matched_concept,omitempty"`
 }
 
 type searchStats struct {
@@ -87,34 +98,21 @@ func (s *Store) SearchRanked(query string, limit int) []SearchHit {
 	st := statsFor(idx)
 	qTerms := uniqueTerms(tokenize(query))
 	n := float64(len(idx.Nodes))
-	idf := make(map[string]float64, len(qTerms))
-	for _, t := range qTerms {
-		d := float64(st.df[t])
-		idf[t] = math.Log(1 + (n-d+0.5)/(d+0.5))
+	idf := computeIDFs(qTerms, st.df, n)
+	exp := expandConceptQuery(idx, q, qTerms)
+	var extraIDF map[string]float64
+	if exp != nil && len(exp.extraTermList) > 0 {
+		extraIDF = computeIDFs(exp.extraTermList, st.df, n)
 	}
+	docFocused := isDocFocusedQuery(q, qTerms)
+	localized := isLocalizedQuery(query, q, qTerms)
 
 	var hits []SearchHit
 	for i := range idx.Nodes {
-		nd := &idx.Nodes[i]
-		score := 0.0
-		for _, t := range qTerms {
-			f := st.docs[i][t]
-			if f == 0 {
-				continue
-			}
-			norm := 1 - bm25B + bm25B*st.lengths[i]/st.avgLen
-			score += idf[t] * f * (bm25K1 + 1) / (f + bm25K1*norm)
+		hit, ok := scoreSearchNode(&idx.Nodes[i], i, q, qTerms, st, idf, exp, extraIDF, docFocused, localized)
+		if ok {
+			hits = append(hits, hit)
 		}
-		tier := tierTerms
-		switch {
-		case strings.EqualFold(nd.Title, q):
-			tier = tierExact
-		case strings.Contains(st.haystack[i], q):
-			tier = tierSubstring
-		case score == 0:
-			continue
-		}
-		hits = append(hits, SearchHit{Node: *nd, Score: score, tier: tier})
 	}
 	sort.Slice(hits, func(a, b int) bool {
 		ha, hb := &hits[a], &hits[b]
@@ -241,4 +239,201 @@ func uniqueTerms(terms []string) []string {
 		}
 	}
 	return out
+}
+
+func computeIDFs(terms []string, df map[string]int, n float64) map[string]float64 {
+	idf := make(map[string]float64, len(terms))
+	for _, t := range terms {
+		d := float64(df[t])
+		idf[t] = math.Log(1 + (n-d+0.5)/(d+0.5))
+	}
+	return idf
+}
+
+func scoreSearchNode(
+	nd *Node,
+	i int,
+	q string,
+	qTerms []string,
+	st *searchStats,
+	idf map[string]float64,
+	exp *conceptExpansion,
+	extraIDF map[string]float64,
+	docFocused, localized bool,
+) (SearchHit, bool) {
+	litScore := 0.0
+	for _, t := range qTerms {
+		f := st.docs[i][t]
+		if f == 0 {
+			continue
+		}
+		norm := 1 - bm25B + bm25B*st.lengths[i]/st.avgLen
+		litScore += idf[t] * f * (bm25K1 + 1) / (f + bm25K1*norm)
+	}
+	litTier := tierTerms
+	litMatched := true
+	switch {
+	case strings.EqualFold(nd.Title, q):
+		litTier = tierExact
+	case strings.Contains(st.haystack[i], q):
+		litTier = tierSubstring
+	case litScore == 0:
+		litMatched = false
+	}
+
+	res := expansionOutcome{tier: litTier, score: litScore, include: litMatched}
+	if exp != nil {
+		res = exp.apply(nd, st.docs[i], st.lengths[i], st.avgLen, extraIDF, litTier, litScore, litMatched)
+	}
+	if !res.include {
+		return SearchHit{}, false
+	}
+	tier, score := applyDocNoiseDampening(nd, res.tier, res.score, docFocused, localized)
+	return SearchHit{
+		Node:           *nd,
+		Score:          score,
+		tier:           tier,
+		MatchedAlias:   res.matchedAlias,
+		MatchedConcept: res.matchedConcept,
+	}, true
+}
+
+func applyDocNoiseDampening(nd *Node, tier int, score float64, docFocused, localized bool) (outTier int, outScore float64) {
+	mirror := isTranslationMirrorPath(nd.Path)
+	switch nd.Type {
+	case NodeSection:
+		if mirror && !localized {
+			if tier > tierTerms {
+				tier = tierTerms
+			}
+			return tier, score * weightMirrorDocSection
+		}
+		if !docFocused && !localized {
+			if tier > tierTerms {
+				tier = tierTerms
+			}
+			return tier, score * weightDocSection
+		}
+	case NodeFile:
+		if !isDocFilePath(nd.Path) {
+			return tier, score
+		}
+		if mirror && !localized {
+			if tier > tierTerms {
+				tier = tierTerms
+			}
+			return tier, score * weightMirrorDocFile
+		}
+		if !docFocused && !localized {
+			return tier, score * weightDocFile
+		}
+	}
+	return tier, score
+}
+
+var (
+	translationLangCodes = map[string]bool{
+		"pt": true, "es": true, "fr": true, "de": true, "it": true,
+		"ja": true, "ko": true, "zh": true, "ru": true, "nl": true,
+		"pl": true, "tr": true, "uk": true, "vi": true, "id": true,
+		"ar": true, "he": true, "sv": true, "da": true, "fi": true,
+		"no": true, "cs": true, "en": true,
+	}
+	docQueryTerms = map[string]bool{
+		"doc": true, "docs": true, "readme": true, "changelog": true,
+		"adr": true, "spec": true, "specs": true, "guide": true,
+		"guides": true, "manual": true, "tutorial": true,
+		"license": true, "contributing": true, "security": true,
+	}
+	localizedQueryTerms = map[string]bool{
+		"barramento": true, "grafo": true, "busca": true, "arquitetura": true,
+		"guia": true, "resumo": true, "comandos": true, "codigo": true,
+		"codigos": true, "saida": true, "configuracao": true, "instalacao": true,
+		"documentacao": true, "traducao": true, "memoria": true, "seguranca": true,
+		"decisao": true, "como": true, "para": true, "sobre": true,
+	}
+)
+
+// isTranslationMirrorPath reports whether p is under a translated docs mirror
+// such as docs/pt-BR/... or docs/es/... (BCP-47 locale segment right under docs/).
+func isTranslationMirrorPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	slash := strings.ToLower(filepath.ToSlash(p))
+	rest, ok := strings.CutPrefix(slash, "docs/")
+	if !ok {
+		return false
+	}
+	seg, _, hasSlash := strings.Cut(rest, "/")
+	if !hasSlash || seg == "" {
+		return false
+	}
+	lang, region, hasDash := strings.Cut(seg, "-")
+	if !translationLangCodes[lang] {
+		return false
+	}
+	if !hasDash {
+		return true
+	}
+	return len(region) >= 2 && len(region) <= 4 && isASCIIAlphaNum(region)
+}
+
+func isASCIIAlphaNum(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isDocFilePath(p string) bool {
+	if p == "" {
+		return false
+	}
+	slash := strings.ToLower(filepath.ToSlash(p))
+	if strings.HasPrefix(slash, "docs/") {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(slash)) {
+	case ".md", ".mdx", ".html", ".htm", ".txt":
+		return true
+	default:
+		return false
+	}
+}
+
+func isDocFocusedQuery(lowerQ string, qTerms []string) bool {
+	for _, marker := range []string{"docs/", ".md", ".mdx", ".html", ".txt", "section:"} {
+		if strings.Contains(lowerQ, marker) {
+			return true
+		}
+	}
+	for _, t := range qTerms {
+		if docQueryTerms[t] {
+			return true
+		}
+	}
+	return false
+}
+
+func isLocalizedQuery(rawQuery, lowerQ string, qTerms []string) bool {
+	for _, r := range rawQuery {
+		if r > 127 && (unicode.IsLetter(r) || unicode.IsMark(r)) {
+			return true
+		}
+	}
+	for _, marker := range []string{"pt-br", "pt_br", "docs/pt", "zh-cn", "zh-tw", "es-mx"} {
+		if strings.Contains(lowerQ, marker) {
+			return true
+		}
+	}
+	for _, t := range qTerms {
+		if localizedQueryTerms[t] {
+			return true
+		}
+	}
+	return false
 }

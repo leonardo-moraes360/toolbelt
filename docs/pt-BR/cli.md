@@ -241,9 +241,9 @@ Flags:
   --json              JSON output (global flag)
 ```
 
-Ordem em três faixas: (1) título idêntico à consulta; (2) nós que contêm a consulta como substring de título/path/pacote/ID — o que a busca antiga trazia; (3) nós que só casam termos. Dentro de cada faixa, ranking BM25 sobre título, path e pacote (título pesa 3×), com camelCase, `snake_case` e separadores de path quebrados em termos; consulta com várias palavras casa qualquer termo. Empates ordenam por ID. Com mais resultados que `--limit`, o corte é feito nessa ordem.
+Ordem em três faixas: (1) título idêntico à consulta; (2) nós que contêm a consulta como substring de título/path/pacote/ID — o que a busca antiga trazia; (3) nós que só casam termos. Dentro de cada faixa, ranking BM25 sobre título, path e pacote (título pesa 3×), com camelCase, `snake_case` e separadores de path quebrados em termos; consulta com várias palavras casa qualquer termo. Empates ordenam por ID. Com mais resultados que `--limit`, o corte é feito nessa ordem. Em consultas de código (não focadas em docs), nós `section` e espelhos traduzidos (como `docs/pt-BR/…`) recebem peso reduzido para que símbolos de código fiquem à frente do ruído de documentação, enquanto consultas em português/localizadas ou focadas em docs continuam achando a documentação diretamente. Quando o vault tem notas `type: concept` cujo título ou `aliases` casam com a consulta, a expansão determinística em Go puro impulsiona o conceito canônico, seus alvos `represents` e sinônimos correspondentes; acertos expandidos trazem `matched_alias` e `matched_concept` no JSON (e `[alias: <alias>]` no texto).
 
-Com `--mode semantic`, a consulta vira embedding e é ranqueada por similaridade de cosseno sobre os chunks dos arquivos, agrupados por nó de arquivo; `--mode hybrid` funde os rankings léxico e semântico com RRF (k = 60), empates por ID do nó. Os dois precisam do [índice vetorial](#índice-vetorial) e nunca o reindexam. JSON nesses modos: `{"stale", "mode", "stale_vectors", "nodes": [...]}`, cada nó com os campos de sempre mais `lines`, `score_semantic`, `rank_lexical`, `rank_semantic` e `score_fused`; a saída de texto acrescenta `:<lines>` ao path. A saída do `lexical` (padrão) não muda.
+Com `--mode semantic`, a consulta vira embedding e é ranqueada por similaridade de cosseno sobre os chunks dos arquivos, agrupados por nó de arquivo; `--mode hybrid` funde os rankings léxico e semântico com RRF (k = 60), empates por ID do nó. Os dois precisam do [índice vetorial](#índice-vetorial) e nunca o reindexam. JSON nesses modos: `{"stale", "mode", "stale_vectors", "nodes": [...]}`, cada nó com os campos de sempre mais `lines`, `score_semantic`, `rank_lexical`, `rank_semantic` e `score_fused`; a saída de texto acrescenta `:<lines>` ao path. A saída do `lexical` (padrão) mantém exatamente o mesmo formato quando nenhum alias de conceito casa.
 
 **`tb graph callers`:**
 
@@ -283,9 +283,11 @@ Flags:
 tb graph impact [flags]
 
 Flags:
-  --file <path>       Modified file
+  --file <path>       Modified file (default: changed files from git diff against HEAD)
   --depth <n>         Depth (default: 2)
 ```
+
+Sem `--file`, o `tb graph impact` inspeciona arquivos alterados (staged e unstaged) contra `HEAD` via `git diff` e calcula o impacto combinado (imprimindo uma mensagem acionável se a árvore de trabalho não tiver alterações). Com `--file`, analisa apenas o arquivo informado.
 
 **`tb graph explain`:**
 
@@ -298,9 +300,11 @@ Flags:
 
 Mostra o nó (com `path:start-end` quando há intervalo de linhas) e as arestas
 de saída e entrada (`source`, `confidence`). O nó resolve por ID exato → título
-exato → sufixo de função → arquivo/pacote. Chamadas cujo alvo não tem nó no
-índice (stdlib, receptor não resolvido) são contadas em `unresolved_out`. Até 50
-vizinhos por sentido (`truncated_*`).
+exato → alias de conceito → sufixo de função → arquivo/pacote. Chamadas cujo
+alvo não tem nó no índice (stdlib, receptor não resolvido) são contadas em
+`unresolved_out`. Até 50 vizinhos por sentido (`truncated_*`).
+
+**`tb graph stats`:** mostra contagens de nós/arestas por tipo mais `edge_lint_issues` (validação determinística de domínio/imagem em Go puro sobre cada `EdgeType`; `edge_lint_details` entra no JSON quando houver violações).
 
 **`tb graph path`:**
 
@@ -982,9 +986,9 @@ tb vault refs <caminho>... [--type T] # notas cujos refs do frontmatter casam co
 tb vault check                # exit 1 com erros; avisos mantêm exit 0
 ```
 
-- **Raiz e config:** a raiz é o pai do `.toolbelt/` encontrado a partir do diretório atual, e a config é lida de `<raiz>/.toolbelt/config.yaml` (`vault.path`, `vault.max_note_bytes` default 256 KiB, `vault.types` default `fact, decision, context, log`). O `vault.path` precisa resolver dentro do repositório (`vault_path_outside_repo`, exit 2); vault inexistente é `vault_not_found` (exit 1).
+- **Raiz e config:** a raiz é o pai do `.toolbelt/` encontrado a partir do diretório atual, e a config é lida de `<raiz>/.toolbelt/config.yaml` (`vault.path`, `vault.max_note_bytes` default 256 KiB, `vault.types` default `fact, decision, context, log, concept`). O `vault.path` precisa resolver dentro do repositório (`vault_path_outside_repo`, exit 2); vault inexistente é `vault_not_found` (exit 1).
 - **Varredura:** symlinks nunca são seguidos, diretórios que começam com `.` (`.obsidian/`, `.trash/`) são pulados, FIFOs e outros arquivos não regulares viram avisos `not_regular` e nunca são abertos; a leitura usa `O_NOFOLLOW|O_NONBLOCK` mais uma checagem com `fstat`.
-- **Frontmatter:** `title`, `type`, `status` (`active`, `accepted`, `proposed`, `superseded`, `deprecated`, `retired`, `archived`, `rejected`), `tags`, `aliases`, `refs` (arquivos ou prefixos de diretório relativos ao repositório), `root` / `pinned` (booleanos que isentam de `orphan_note`), `source` (default `manual`), `confidence` (obrigatório com `source: inferred`), `created`, `updated`; campos desconhecidos são mantidos e ignorados.
+- **Frontmatter:** `title`, `type`, `status` (`active`, `accepted`, `proposed`, `superseded`, `deprecated`, `retired`, `archived`, `rejected`), `tags`, `aliases`, `refs` (arquivos ou prefixos de diretório relativos ao repositório; `type: concept` também aceita wikilinks, IDs de nó do grafo e nomes de símbolo), `authoritative` (booleano ou ref de fonte em `type: concept`), `root` / `pinned` (booleanos que isentam de `orphan_note`), `source` (default `manual`), `confidence` (obrigatório com `source: inferred`), `created`, `updated`; campos desconhecidos são mantidos e ignorados.
 - **Wikilinks:** `[[nota]]`, `[[pasta/nota]]` (também caminho parcial, como no Obsidian), `[[nota#heading]]`, `[[nota|rótulo]]`, `![[embed]]` e `[[inv:<id>]]` (validado contra `.toolbelt/invariants.yaml` como `invariant`, `retired_invariant` ou `missing_invariant`). O casamento ignora maiúsculas. Duas notas com o mesmo nome são `ambiguous_link` (erro, onde o Obsidian escolhe o caminho mais curto); aliases não resolvem links. Um alvo sem nota correspondente é anexo quando um anexo casa com ele ou a extensão tem 1–8 letras/dígitos (`pic.png`, não `Dr. Smith`): encontrado é `attachment`, ausente é aviso `missing_attachment`, vários são aviso `ambiguous_attachment`. Notas grandes demais ou ilegíveis continuam resolvendo como alvo de link.
 - **`<nota>`** em `show`/`links`/`backlinks` é um caminho de nota (com ou sem `.md`) ou um link (`a`, `[[a]]`, `a#heading`, `[[a|rótulo]]`).
 - **`refs`:** `tb vault refs <caminho>... [--type T]` retorna as notas cujos `refs:` casam com os arquivos ou prefixos de diretório informados (igualdade ou prefixo em fronteira de segmento nos dois sentidos).
@@ -995,7 +999,7 @@ tb vault check                # exit 1 com erros; avisos mantêm exit 0
 - **`new`:** o nome do arquivo é o slug do título redigido (até 80 bytes) em `--dir`; nunca sobrescreve (`note_exists`, exit 1), recusa título com caractere de controle ou sem letras (`bad_title`), caminhos `--ref` inseguros (`bad_ref`) e um `--dir` que sai do vault ou passa por symlink (`dir_outside_vault`). O frontmatter é gerado por um encoder YAML; título e corpo são redigidos antes de gravar (`redacted: true`).
 - **`search`:** substring sem diferenciar maiúsculas e acentos em título, aliases, tags e corpo, depois de redigir cada nota, então uma consulta nunca sonda um segredo; um acerto por nota, com a linha e um trecho de até 200 runas.
 - **MCP:** `tb_vault_list`, `tb_vault_show`, `tb_vault_search`, `tb_vault_links`, `tb_vault_backlinks`, `tb_vault_refs`, `tb_vault_check` (só leitura) e `tb_vault_new`, que grava sempre `source: inferred` e exige `confidence`.
-- **Grafo:** com `TB_GRAPH=on`, o `tb graph index` acrescenta cada nota como `note:<caminho>` (título redigido, proveniência de `source`/`confidence`), os headings dela como seções, wikilinks resolvidos como arestas `links` e tags como nós `tag:<tag>`; `tb graph explain note:<caminho>` e `tb graph path` funcionam sobre eles. O vault nunca é lido pelo indexador Markdown genérico (que segue symlinks); `vault.graph: false` deixa as notas de fora.
+- **Grafo:** com `TB_GRAPH=on`, o `tb graph index` acrescenta cada nota como `note:<caminho>` (título redigido, proveniência de `source`/`confidence`), os headings dela como seções, wikilinks resolvidos como arestas `links` e tags como nós `tag:<tag>`; notas com `type: concept` viram nós `concept:<caminho>` (carregando `aliases` redigidos e `authoritative`) cujos `refs`, wikilinks, links Markdown e menções em backtick viram arestas `represents` e alimentam a expansão determinística por aliases em `tb graph search`. `tb graph explain note:<caminho>` / `concept:<caminho>` e `tb graph path` funcionam sobre eles. O vault nunca é lido pelo indexador Markdown genérico (que segue symlinks); `vault.graph: false` deixa as notas de fora.
 
 ### `tb verify` — Verificação Adversarial (✓ Fase 1/2)
 

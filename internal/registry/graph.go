@@ -180,7 +180,7 @@ func handleGraphSearch(ctx context.Context, args map[string]any) (any, error) {
 	if mode != vecsearch.ModeLexical {
 		return graphVectorSearch(ctx, s, mode, q, limit)
 	}
-	return graphNodesPayload(s, s.Search(q, limit)), nil
+	return graphPayload(s, map[string]any{"nodes": s.SearchLexical(q, limit)}), nil
 }
 
 func handleGraphCallers(_ context.Context, args map[string]any) (any, error) {

@@ -345,3 +345,68 @@ func checkIssueLines(t *testing.T, c *CheckResult) {
 		}
 	}
 }
+
+func TestConceptFrontmatterFields(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("k", 30)
+	_, v := newRepo(t, map[string]string{
+		"order.md": "---\ntitle: Order\ntype: concept\naliases: [purchase, " + secret + "]\nauthoritative: true\nrefs:\n  - internal/order.go\n  - " + secret + "\n---\n# Order\n",
+		"src.md":   "---\ntitle: Ledger\ntype: concept\nauthoritative: internal/ledger.go\nrefs: internal/entry.go\n---\n# Ledger\n",
+		"bad.md":   "---\ntitle: Bad\ntype: concept\nauthoritative: 123\nrefs: 456\n---\n# Bad\n",
+	})
+
+	g, err := v.Graph()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]GraphNote{}
+	for _, n := range g.Notes {
+		byPath[n.Path] = n
+	}
+	ord := byPath["order"]
+	if ord.Type != "concept" || !ord.Authoritative || len(ord.Aliases) != 2 || len(ord.Refs) != 2 {
+		t.Fatalf("order GraphNote = %+v", ord)
+	}
+	if strings.Contains(strings.Join(ord.Aliases, " "), secret) || strings.Contains(strings.Join(ord.Refs, " "), secret) {
+		t.Fatalf("aliases/refs not redacted: %+v", ord)
+	}
+	src := byPath["src"]
+	if !src.Authoritative || src.AuthoritativeSource != "internal/ledger.go" || len(src.Refs) != 1 {
+		t.Fatalf("src GraphNote = %+v", src)
+	}
+	c := check(t, v)
+	if cs := codes(c); cs["bad_frontmatter"] != 2 {
+		t.Fatalf("expected 2 bad_frontmatter issues for bad.md, got %v", cs)
+	}
+}
+
+func TestConceptRefsReconciliationAndSecurity(t *testing.T) {
+	root, v := newRepo(t, map[string]string{
+		"index.md":   "# Index\n[[billing]] [[customer]] [[unsafe]]\n",
+		"billing.md": "# Billing\n",
+		// refs intentionally appears BEFORE type: concept to verify key-order independence.
+		"customer.md": "---\ntitle: Customer\nrefs:\n  - internal/app.go\n  - LoadCustomer\n  - \"[[billing]]\"\n  - func:example.com/shop.LoadCustomer\n  - file:internal/app.go\n  - internal/missing.go\ntype: concept\nauthoritative: true\n---\n# Customer\n",
+		"unsafe.md":   "---\ntitle: Unsafe\ntype: concept\nrefs:\n  - ../escape.go\n  - \"[[../escape]]\"\n  - file:../escape.go\n  - internal/escape-link\n  - escape-root\n---\n# Unsafe\n",
+	})
+	write(t, filepath.Join(root, "internal", "app.go"), "package internal\n")
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	write(t, outside, "nope\n")
+	if err := os.Symlink(outside, filepath.Join(root, "internal", "escape-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape-root")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := check(t, v)
+	cs := codes(res)
+	if cs["bad_ref"] != 5 || cs["ref_missing"] != 1 || res.OK || res.ExitCode != ExitFail {
+		t.Fatalf("concept refs check = %v (res %+v)", cs, res)
+	}
+	refsRes, err := v.Refs([]string{"internal/app.go"}, "concept")
+	if err != nil || len(refsRes.Matches) != 1 || refsRes.Matches[0].Note.Path != "customer" {
+		t.Fatalf("v.Refs concept = %+v, err=%v", refsRes, err)
+	}
+	if got := strings.Join(refsRes.Matches[0].MatchedRefs, ","); got != "file:internal/app.go,internal/app.go" {
+		t.Fatalf("matched refs = %q, want file:internal/app.go,internal/app.go", got)
+	}
+}

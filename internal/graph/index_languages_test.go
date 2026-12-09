@@ -130,7 +130,8 @@ func TestSkipLargeFiles(t *testing.T) {
 }
 
 func hasNode(idx *Index, typ NodeType, title string) bool {
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if n.Type == typ && n.Title == title {
 			return true
 		}
@@ -139,7 +140,8 @@ func hasNode(idx *Index, typ NodeType, title string) bool {
 }
 
 func hasImport(idx *Index, title string) bool {
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if n.Type == NodePackage && n.Title == title {
 			return true
 		}
@@ -148,7 +150,8 @@ func hasImport(idx *Index, title string) bool {
 		if e.Type != EdgeImports {
 			continue
 		}
-		for _, n := range idx.Nodes {
+		for i := range idx.Nodes {
+			n := &idx.Nodes[i]
 			if n.ID == e.TargetID && n.Title == title {
 				return true
 			}
@@ -159,7 +162,8 @@ func hasImport(idx *Index, title string) bool {
 
 func titles(idx *Index, typ NodeType) []string {
 	var out []string
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if n.Type == typ {
 			out = append(out, n.Title)
 		}

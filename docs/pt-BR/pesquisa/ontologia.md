@@ -56,3 +56,11 @@ Um campo opcional `authoritative:` na nota de conceito nomeia o arquivo, a tabel
 ## Ordem sugerida
 
 Itens 1 e 2 numa mudança só, depois da v1.0.0; depois o item 3, se as notas de conceito forem usadas.
+
+## Estado da implementação (v1.1)
+
+- **Implementado (§§1–2 + metadado `authoritative`):**
+  - O padrão de `vault.types` agora inclui `concept` ([internal/config/config.go](../../../internal/config/config.go)); o frontmatter do vault reconhece `aliases`, `refs` e `authoritative` (`true`/`false` ou caminho da fonte) opcionais com redação de segredos ([internal/vault/note.go](../../../internal/vault/note.go), [internal/vault/graph.go](../../../internal/vault/graph.go)).
+  - Notas do vault com `type: concept` são indexadas como `concept:<caminho>` (`NodeConcept`) com arestas `EdgeRepresents` ligando o conceito a seus `refs`, wikilinks, links Markdown e menções em backtick ([internal/graph/ontology.go](../../../internal/graph/ontology.go)).
+  - `tb graph search` / `tb_graph_search` executa expansão determinística de consulta por aliases em Go puro (sem LLM), impulsionando conceitos casados (com precedência para `authoritative`) e seus alvos `represents`, registrando `matched_alias` e `matched_concept` nos acertos expandidos.
+  - `LintEdges` ([internal/graph/edge_lint.go](../../../internal/graph/edge_lint.go)) valida domínio e imagem de cada `EdgeType` (incluindo `EdgeRepresents`) e expõe `edge_lint_issues` em `tb graph stats`.

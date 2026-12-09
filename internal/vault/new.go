@@ -218,7 +218,7 @@ func (v *Vault) newFields(o *NewOptions) (*newFrontmatter, bool, error) {
 		refs := make([]string, 0, len(o.Refs))
 		seen := map[string]bool{}
 		for _, r := range o.Refs {
-			c, ok := cleanRef(r)
+			c, ok := cleanNoteRef(fm.Type, r)
 			if !ok {
 				return nil, false, errorf(ExitError, "bad_ref", "ref %q must be a clean repository-relative path", Redact(r))
 			}

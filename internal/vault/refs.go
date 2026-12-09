@@ -4,9 +4,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
+)
+
+var (
+	conceptNodePrefixes = []string{
+		"file:", "func:", "pkg:", "class:", "section:", "component:",
+		"hook:", "route:", "playbook:", "note:", "concept:", "tag:",
+	}
+	reBareFileExt = regexp.MustCompile(`\.[a-z0-9]{1,5}$`)
 )
 
 // RefMatch is one note whose frontmatter refs match at least one queried path.
@@ -44,6 +53,92 @@ func cleanRef(raw string) (string, bool) {
 		return "", false
 	}
 	return trimmed, true
+}
+
+func hasTraversalSegment(s string) bool {
+	for _, seg := range strings.Split(s, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func isConceptWikilinkRef(raw string) bool {
+	if !strings.HasPrefix(raw, "[[") || !strings.HasSuffix(raw, "]]") {
+		return false
+	}
+	inner := strings.TrimSpace(raw[2 : len(raw)-2])
+	if inner == "" || strings.Contains(inner, "\\") || strings.HasPrefix(inner, "/") {
+		return false
+	}
+	target := inner
+	if i := strings.IndexAny(target, "|#"); i >= 0 {
+		target = strings.TrimSpace(target[:i])
+	}
+	return target != "" && !hasTraversalSegment(target)
+}
+
+func splitConceptNodeRef(raw string) (prefix, rest string, ok bool) {
+	for _, p := range conceptNodePrefixes {
+		if strings.HasPrefix(raw, p) {
+			return p, raw[len(p):], true
+		}
+	}
+	return "", "", false
+}
+
+// cleanNoteRef validates a frontmatter ref for noteType. Regular notes require
+// clean repository-relative paths; type: concept notes additionally allow
+// wikilinks, typed graph node IDs (enforcing cleanRef on file:/section: paths),
+// and bare symbol names while keeping path-traversal protections intact.
+func cleanNoteRef(noteType, raw string) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(noteType), "concept") {
+		return cleanConceptRef(raw)
+	}
+	return cleanRef(raw)
+}
+
+func cleanConceptRef(raw string) (string, bool) {
+	if raw == "" || strings.TrimSpace(raw) != raw || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", false
+	}
+	if strings.HasPrefix(raw, "[[") || strings.HasSuffix(raw, "]]") {
+		if isConceptWikilinkRef(raw) {
+			return raw, true
+		}
+		return "", false
+	}
+	if prefix, rest, ok := splitConceptNodeRef(raw); ok {
+		return cleanConceptNodeRef(prefix, rest)
+	}
+	return cleanRef(raw)
+}
+
+func cleanConceptNodeRef(prefix, rest string) (string, bool) {
+	switch prefix {
+	case "file:":
+		clean, valid := cleanRef(rest)
+		if !valid {
+			return "", false
+		}
+		return prefix + clean, true
+	case "section:":
+		pathPart, frag, hasFrag := strings.Cut(rest, "#")
+		clean, valid := cleanRef(pathPart)
+		if !valid {
+			return "", false
+		}
+		if hasFrag {
+			return prefix + clean + "#" + frag, true
+		}
+		return prefix + clean, true
+	default:
+		if rest == "" || strings.Contains(rest, "\\") || hasTraversalSegment(rest) {
+			return "", false
+		}
+		return prefix + rest, true
+	}
 }
 
 // cleanQueryPath normalizes a user-supplied repo-relative path for refs queries,
@@ -84,8 +179,18 @@ func refMatchesPath(ref, query string) bool {
 func matchedRefsFor(refs, queries []string) []string {
 	var matched []string
 	for _, r := range refs {
+		if isConceptWikilinkRef(r) {
+			continue
+		}
+		pathRef := r
+		if prefix, rest, ok := splitConceptNodeRef(r); ok {
+			if prefix != "file:" {
+				continue
+			}
+			pathRef = rest
+		}
 		for _, q := range queries {
-			if refMatchesPath(r, q) {
+			if refMatchesPath(pathRef, q) {
 				matched = append(matched, r)
 				break
 			}
@@ -148,18 +253,51 @@ func (v *Vault) MatchDecisions(paths []string) ([]RefMatch, error) {
 
 // checkRefs validates that each frontmatter ref exists on disk inside v.Root
 // and that neither the target nor any ancestor directory escapes v.Root via symlink.
+// For type: concept notes, non-path refs (wikilinks, non-file graph node IDs, and
+// bare symbols that do not exist as files or symlinks) are skipped for disk checks
+// while file paths and symlinks remain strictly validated.
 func (v *Vault) checkRefs(n *Note) []Issue {
 	if len(n.Refs) == 0 {
 		return nil
 	}
 	line := n.fieldLines["refs"]
+	isConcept := strings.EqualFold(strings.TrimSpace(n.Type), "concept")
 	var out []Issue
 	for _, ref := range n.Refs {
-		if is := v.checkOneRef(n.File, line, ref); is != nil {
+		var is *Issue
+		if isConcept {
+			is = v.checkConceptRef(n.File, line, ref)
+		} else {
+			is = v.checkOneRef(n.File, line, ref)
+		}
+		if is != nil {
 			out = append(out, *is)
 		}
 	}
 	return out
+}
+
+func (v *Vault) checkConceptRef(file string, line int, ref string) *Issue {
+	if isConceptWikilinkRef(ref) {
+		return nil
+	}
+	if prefix, rest, ok := splitConceptNodeRef(ref); ok {
+		switch prefix {
+		case "file:":
+			return v.checkOneRef(file, line, rest)
+		case "section:":
+			pathPart, _, _ := strings.Cut(rest, "#")
+			return v.checkOneRef(file, line, pathPart)
+		default:
+			return nil
+		}
+	}
+	if !strings.Contains(ref, "/") {
+		if _, err := os.Lstat(filepath.Join(v.Root, ref)); errors.Is(err, os.ErrNotExist) && !reBareFileExt.MatchString(ref) {
+			return nil
+		}
+	}
+	return v.checkOneRef(file, line, ref)
 }
 
 func (v *Vault) checkOneRef(file string, line int, ref string) *Issue {

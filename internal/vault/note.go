@@ -48,29 +48,32 @@ type IssueData struct {
 
 // Note is one parsed note (R4–R7).
 type Note struct {
-	Path       string // relative to the vault, "/", without ".md"
-	File       string // relative to the repository root, "/"
-	Name       string // file name without ".md"
-	Title      string
-	Type       string
-	Status     string
-	Source     string
-	Tags       []string
-	Aliases    []string
-	Refs       []string
-	Root       bool
-	Pinned     bool
-	Confidence *float64
-	Created    string
-	Updated    string
-	Body       string // text after the frontmatter
-	Headings   []mdparse.Heading
-	Links      []mdparse.Wikilink
-	Issues     []Issue
+	Path                string // relative to the vault, "/", without ".md"
+	File                string // relative to the repository root, "/"
+	Name                string // file name without ".md"
+	Title               string
+	Type                string
+	Status              string
+	Source              string
+	Tags                []string
+	Aliases             []string
+	Refs                []string
+	Root                bool
+	Pinned              bool
+	Authoritative       bool
+	AuthoritativeSource string
+	Confidence          *float64
+	Created             string
+	Updated             string
+	Body                string // text after the frontmatter
+	Headings            []mdparse.Heading
+	Links               []mdparse.Wikilink
+	Issues              []Issue
 
 	line       int            // the frontmatter line being parsed
 	titleLine  int            // line of the title: its frontmatter key or its H1
 	fieldLines map[string]int // frontmatter key → file line
+	rawRefs    []string       // raw frontmatter refs, validated after type is known
 	unread     bool           // too large or not regular: linkable, never parsed
 	rawHead    string         // the source, for line arithmetic (search)
 }
@@ -145,6 +148,9 @@ func (n *Note) frontmatter(src string, types []string) {
 		n.field(k.Value, v, line, types)
 	}
 	n.fieldLines = lines
+	if len(n.rawRefs) > 0 {
+		n.validateRefs(lines["refs"])
+	}
 	if n.Title != "" {
 		n.titleLine = lines["title"]
 	}
@@ -159,18 +165,19 @@ func (n *Note) frontmatter(src string, types []string) {
 // fieldParsers handle the recognized frontmatter keys (R4); unknown keys
 // are ignored.
 var fieldParsers = map[string]func(n *Note, v *yaml.Node, types []string) string{
-	"title":      (*Note).parseTitle,
-	"type":       (*Note).parseType,
-	"status":     (*Note).parseStatus,
-	"tags":       (*Note).parseTags,
-	"aliases":    (*Note).parseAliases,
-	"refs":       (*Note).parseRefs,
-	"root":       func(n *Note, v *yaml.Node, _ []string) string { return parseBool(v, &n.Root) },
-	"pinned":     func(n *Note, v *yaml.Node, _ []string) string { return parseBool(v, &n.Pinned) },
-	"source":     (*Note).parseSource,
-	"confidence": (*Note).parseConfidence,
-	"created":    func(n *Note, v *yaml.Node, _ []string) string { return parseDate(v, &n.Created) },
-	"updated":    func(n *Note, v *yaml.Node, _ []string) string { return parseDate(v, &n.Updated) },
+	"title":         (*Note).parseTitle,
+	"type":          (*Note).parseType,
+	"status":        (*Note).parseStatus,
+	"tags":          (*Note).parseTags,
+	"aliases":       (*Note).parseAliases,
+	"refs":          (*Note).parseRefs,
+	"root":          func(n *Note, v *yaml.Node, _ []string) string { return parseBool(v, &n.Root) },
+	"pinned":        func(n *Note, v *yaml.Node, _ []string) string { return parseBool(v, &n.Pinned) },
+	"authoritative": (*Note).parseAuthoritative,
+	"source":        (*Note).parseSource,
+	"confidence":    (*Note).parseConfidence,
+	"created":       func(n *Note, v *yaml.Node, _ []string) string { return parseDate(v, &n.Created) },
+	"updated":       func(n *Note, v *yaml.Node, _ []string) string { return parseDate(v, &n.Updated) },
 }
 
 // field applies one key; a parser returns the bad_frontmatter detail, or "".
@@ -277,11 +284,16 @@ func (n *Note) parseRefs(v *yaml.Node, _ []string) string {
 	if !ok {
 		return "must be a string or a list of strings"
 	}
+	n.rawRefs = list
+	return ""
+}
+
+func (n *Note) validateRefs(line int) {
 	seen := map[string]bool{}
-	for _, raw := range list {
-		clean, valid := cleanRef(raw)
+	for _, raw := range n.rawRefs {
+		clean, valid := cleanNoteRef(n.Type, raw)
 		if !valid {
-			n.issue("bad_ref", LevelError, n.line, raw, "")
+			n.issue("bad_ref", LevelError, line, raw, "")
 			continue
 		}
 		if !seen[clean] {
@@ -289,7 +301,34 @@ func (n *Note) parseRefs(v *yaml.Node, _ []string) string {
 			n.Refs = append(n.Refs, clean)
 		}
 	}
-	return ""
+	n.rawRefs = nil
+}
+
+func (n *Note) parseAuthoritative(v *yaml.Node, _ []string) string {
+	if v.Kind == yaml.ScalarNode && v.Tag == "!!bool" {
+		b, err := strconv.ParseBool(v.Value)
+		if err != nil {
+			return "must be a boolean or string"
+		}
+		n.Authoritative = b
+		return ""
+	}
+	if s, ok := str(v); ok {
+		s = strings.TrimSpace(s)
+		switch strings.ToLower(s) {
+		case "":
+			return "must be a boolean or non-empty string"
+		case "true":
+			n.Authoritative = true
+		case "false":
+			n.Authoritative = false
+		default:
+			n.Authoritative = true
+			n.AuthoritativeSource = s
+		}
+		return ""
+	}
+	return "must be a boolean or string"
 }
 
 func parseBool(v *yaml.Node, dst *bool) string {

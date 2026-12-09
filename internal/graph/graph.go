@@ -46,6 +46,14 @@ const (
 	EdgeMirror   EdgeType = "mirror"
 )
 
+// ConceptMeta holds optional ontology metadata for NodeConcept nodes.
+// Embedded via pointer so Node stays compact (zero extra bytes on
+// non-concept nodes, flattened transparently into Node JSON).
+type ConceptMeta struct {
+	Aliases       []string `json:"aliases,omitempty"`
+	Authoritative bool     `json:"authoritative,omitempty"`
+}
+
 type Node struct {
 	ID         string   `json:"id"`
 	Type       NodeType `json:"type"`
@@ -56,6 +64,20 @@ type Node struct {
 	Package    string   `json:"package,omitempty"`
 	Source     string   `json:"source"`
 	Confidence float64  `json:"confidence"`
+	*ConceptMeta
+}
+
+// NodeAliases returns the concept aliases of n, or nil when unset.
+func (n *Node) NodeAliases() []string {
+	if n == nil || n.ConceptMeta == nil {
+		return nil
+	}
+	return n.Aliases
+}
+
+// IsAuthoritative reports whether n is marked as an authoritative concept.
+func (n *Node) IsAuthoritative() bool {
+	return n != nil && n.ConceptMeta != nil && n.Authoritative
 }
 
 type Edge struct {
@@ -175,11 +197,12 @@ func (s *Store) Stats() map[string]int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	stats := map[string]int{
-		"nodes": len(s.index.Nodes),
-		"edges": len(s.index.Edges),
+		"nodes":            len(s.index.Nodes),
+		"edges":            len(s.index.Edges),
+		"edge_lint_issues": len(LintEdges(s.index)),
 	}
-	for _, n := range s.index.Nodes {
-		stats["nodes_"+string(n.Type)]++
+	for i := range s.index.Nodes {
+		stats["nodes_"+string(s.index.Nodes[i].Type)]++
 	}
 	for _, e := range s.index.Edges {
 		stats["edges_"+string(e.Type)]++
@@ -300,47 +323,60 @@ func (s *Store) Deps(moduleOrFile string, transitive bool) []Node {
 }
 
 func (s *Store) Impact(file string, depth int) []Node {
+	return s.ImpactFiles([]string{file}, depth)
+}
+
+// ImpactFiles computes the combined caller impact across one or more files.
+func (s *Store) ImpactFiles(files []string, depth int) []Node {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if depth <= 0 {
 		depth = 2
 	}
-	ids := s.findPackageOrFileIDs(file)
-	funcs := map[string]bool{}
-	for _, id := range ids {
-		for _, e := range s.index.Edges {
-			if e.Type == EdgeDefines && e.SourceID == id {
-				funcs[e.TargetID] = true
-			}
-		}
-	}
+	funcs := s.collectDefinedFuncs(files)
 	seen := map[string]bool{}
 	var out []Node
 	frontier := keys(funcs)
 	for d := 0; d < depth; d++ {
 		var next []string
 		for _, tid := range frontier {
-			for _, e := range s.index.Edges {
-				if e.Type != EdgeCalls || e.TargetID != tid {
-					continue
-				}
-				if e.Confidence < MinCallsConfidence {
-					continue
-				}
-				if seen[e.SourceID] {
-					continue
-				}
-				seen[e.SourceID] = true
-				if n, ok := s.nodeByID(e.SourceID); ok {
-					out = append(out, n)
-					next = append(next, e.SourceID)
-				}
-			}
+			next = s.appendImpactCallers(tid, seen, &out, next)
 		}
 		frontier = next
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+func (s *Store) collectDefinedFuncs(files []string) map[string]bool {
+	funcs := map[string]bool{}
+	for _, file := range files {
+		if strings.TrimSpace(file) == "" {
+			continue
+		}
+		for _, id := range s.findPackageOrFileIDs(file) {
+			for _, e := range s.index.Edges {
+				if e.Type == EdgeDefines && e.SourceID == id {
+					funcs[e.TargetID] = true
+				}
+			}
+		}
+	}
+	return funcs
+}
+
+func (s *Store) appendImpactCallers(tid string, seen map[string]bool, out *[]Node, next []string) []string {
+	for _, e := range s.index.Edges {
+		if e.Type != EdgeCalls || e.TargetID != tid || e.Confidence < MinCallsConfidence || seen[e.SourceID] {
+			continue
+		}
+		seen[e.SourceID] = true
+		if n, ok := s.nodeByID(e.SourceID); ok {
+			*out = append(*out, n)
+			next = append(next, e.SourceID)
+		}
+	}
+	return next
 }
 
 func (s *Store) RequireEnabled() error {
@@ -351,9 +387,9 @@ func (s *Store) RequireEnabled() error {
 }
 
 func (s *Store) nodeByID(id string) (Node, bool) {
-	for _, n := range s.index.Nodes {
-		if n.ID == id {
-			return n, true
+	for i := range s.index.Nodes {
+		if s.index.Nodes[i].ID == id {
+			return s.index.Nodes[i], true
 		}
 	}
 	return Node{}, false
@@ -366,13 +402,14 @@ func (s *Store) findFunctionIDs(name string) []string {
 	}
 	var ids []string
 	seen := map[string]bool{}
-	for _, n := range s.index.Nodes {
+	for i := range s.index.Nodes {
+		n := &s.index.Nodes[i]
 		switch n.Type {
 		case NodeFunction, NodeComponent, NodeHook:
 		default:
 			continue
 		}
-		if !functionQueryMatches(&n, name) {
+		if !functionQueryMatches(n, name) {
 			continue
 		}
 		if seen[n.ID] {
@@ -399,7 +436,8 @@ func functionQueryMatches(n *Node, query string) bool {
 func (s *Store) findPackageOrFileIDs(q string) []string {
 	q = strings.TrimSpace(q)
 	var ids []string
-	for _, n := range s.index.Nodes {
+	for i := range s.index.Nodes {
+		n := &s.index.Nodes[i]
 		if n.Type != NodePackage && n.Type != NodeFile {
 			continue
 		}

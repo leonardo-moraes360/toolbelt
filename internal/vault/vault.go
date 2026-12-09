@@ -5,16 +5,17 @@ import "sort"
 // NoteInfo is a note in command output: tb-generated and validated fields
 // outside, note data inside Data (R11, R18).
 type NoteInfo struct {
-	Path       string   `json:"path"`
-	File       string   `json:"file"`
-	Type       string   `json:"type"`
-	Status     string   `json:"status,omitempty"`
-	Source     string   `json:"source"`
-	Confidence *float64 `json:"confidence,omitempty"`
-	Created    string   `json:"created,omitempty"`
-	Updated    string   `json:"updated,omitempty"`
-	Data       NoteData `json:"data"`
-	Warnings   []Issue  `json:"warnings,omitempty"`
+	Path          string   `json:"path"`
+	File          string   `json:"file"`
+	Type          string   `json:"type"`
+	Status        string   `json:"status,omitempty"`
+	Source        string   `json:"source"`
+	Confidence    *float64 `json:"confidence,omitempty"`
+	Authoritative bool     `json:"authoritative,omitempty"`
+	Created       string   `json:"created,omitempty"`
+	Updated       string   `json:"updated,omitempty"`
+	Data          NoteData `json:"data"`
+	Warnings      []Issue  `json:"warnings,omitempty"`
 }
 
 // NoteData is the note-derived part of NoteInfo, redacted (R15).
@@ -28,7 +29,7 @@ type NoteData struct {
 
 func info(n *Note, withBody bool) NoteInfo {
 	ni := NoteInfo{Path: n.Path, File: n.File, Type: n.Type, Status: n.Status, Source: n.Source, Confidence: n.Confidence,
-		Created: n.Created, Updated: n.Updated,
+		Authoritative: n.Authoritative, Created: n.Created, Updated: n.Updated,
 		Data:     NoteData{Title: Redact(n.Title), Tags: redactAll(n.Tags), Aliases: redactAll(n.Aliases), Refs: redactAll(n.Refs)},
 		Warnings: redactIssues(n.Issues)}
 	if withBody {

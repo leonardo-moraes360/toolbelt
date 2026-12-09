@@ -243,10 +243,7 @@ func TestCallersFiltersLowConfidenceEdges(t *testing.T) {
 }
 
 func hasCallEdge(idx *Index, sourceTitle, targetTitle string) bool {
-	byID := map[string]Node{}
-	for _, n := range idx.Nodes {
-		byID[n.ID] = n
-	}
+	byID := nodeIDs(idx)
 	for _, e := range idx.Edges {
 		if e.Type != EdgeCalls {
 			continue
@@ -261,10 +258,7 @@ func hasCallEdge(idx *Index, sourceTitle, targetTitle string) bool {
 }
 
 func callEdges(idx *Index) []string {
-	byID := map[string]Node{}
-	for _, n := range idx.Nodes {
-		byID[n.ID] = n
-	}
+	byID := nodeIDs(idx)
 	var out []string
 	for _, e := range idx.Edges {
 		if e.Type != EdgeCalls {

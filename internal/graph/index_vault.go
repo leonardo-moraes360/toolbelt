@@ -74,36 +74,27 @@ func indexVault(v *vault.Vault, nodes map[string]Node, edges *[]Edge) {
 		log.Warn("vault not indexed", "error", err)
 		return
 	}
+	noteIDByPath := make(map[string]string, len(data.Notes))
+	for i := range data.Notes {
+		noteIDByPath[data.Notes[i].Path] = vaultNodeID(&data.Notes[i])
+	}
 	for i := range data.Notes {
 		n := &data.Notes[i]
-		id := "note:" + n.Path
-		nodes[id] = Node{ID: id, Type: NodeNote, Path: n.File, Title: n.Title, Source: n.Source, Confidence: n.Confidence}
-		ranges := markdownSectionRanges(n.Headings, n.TotalLines)
-		for hi, h := range n.Headings {
-			sec := "section:" + n.File + "#" + slugify(h.Text)
-			nodes[sec] = Node{
-				ID: sec, Type: NodeSection, Path: n.File,
-				StartLine: ranges[hi][0], EndLine: ranges[hi][1],
-				Title: h.Text, Source: "extracted", Confidence: 0.9,
-			}
-			*edges = append(*edges, Edge{SourceID: id, TargetID: sec, Type: EdgeDefines, Source: "extracted", Confidence: 0.9})
+		if isConceptNote(n) {
+			indexConceptNote(n, noteIDByPath, nodes, edges)
+			continue
 		}
+		id := vaultNodeID(n)
+		nodes[id] = Node{ID: id, Type: NodeNote, Path: n.File, Title: n.Title, Source: n.Source, Confidence: n.Confidence}
+		appendVaultHeadingsAndTags(id, n, nodes, edges)
 		seen := map[string]bool{}
 		for _, l := range n.Links {
-			target := "note:" + l.ToPath
-			if l.Heading != "" {
-				target = "section:" + l.ToFile + "#" + slugify(l.Heading)
-			}
+			target := resolveVaultLinkTarget(l, noteIDByPath)
 			if seen[target] {
 				continue
 			}
 			seen[target] = true
 			*edges = append(*edges, Edge{SourceID: id, TargetID: target, Type: EdgeLinks, Source: "extracted", Confidence: 0.9})
-		}
-		for _, t := range n.Tags {
-			tag := "tag:" + t
-			nodes[tag] = Node{ID: tag, Type: NodeTag, Title: t, Source: "extracted", Confidence: 1.0}
-			*edges = append(*edges, Edge{SourceID: id, TargetID: tag, Type: EdgeTagged, Source: "extracted", Confidence: 1.0})
 		}
 		*edges = append(*edges, docLinkEdges(id, n.File, collectMDLinks(n.Body))...)
 		*edges = append(*edges, docMentionEdges(id, n.Body)...)
@@ -112,13 +103,31 @@ func indexVault(v *vault.Vault, nodes map[string]Node, edges *[]Edge) {
 	remapNoteFiles(data, *edges)
 }
 
-// remapNoteFiles points file: targets that are vault notes at their note:
-// node, since a note has no file: node (R22): Markdown links and mentions,
-// from other notes or from docs/, keep resolving.
+func appendVaultHeadingsAndTags(id string, n *vault.GraphNote, nodes map[string]Node, edges *[]Edge) {
+	ranges := markdownSectionRanges(n.Headings, n.TotalLines)
+	for hi, h := range n.Headings {
+		sec := "section:" + n.File + "#" + slugify(h.Text)
+		nodes[sec] = Node{
+			ID: sec, Type: NodeSection, Path: n.File,
+			StartLine: ranges[hi][0], EndLine: ranges[hi][1],
+			Title: h.Text, Source: "extracted", Confidence: 0.9,
+		}
+		*edges = append(*edges, Edge{SourceID: id, TargetID: sec, Type: EdgeDefines, Source: "extracted", Confidence: 0.9})
+	}
+	for _, t := range n.Tags {
+		tag := "tag:" + t
+		nodes[tag] = Node{ID: tag, Type: NodeTag, Title: t, Source: "extracted", Confidence: 1.0}
+		*edges = append(*edges, Edge{SourceID: id, TargetID: tag, Type: EdgeTagged, Source: "extracted", Confidence: 1.0})
+	}
+}
+
+// remapNoteFiles points file: targets that are vault notes at their note: or
+// concept: node, since a note has no file: node (R22): Markdown links and
+// mentions, from other notes or from docs/, keep resolving.
 func remapNoteFiles(data *vault.GraphData, edges []Edge) {
 	byFile := map[string]string{}
 	for i := range data.Notes {
-		byFile["file:"+data.Notes[i].File] = "note:" + data.Notes[i].Path
+		byFile["file:"+data.Notes[i].File] = vaultNodeID(&data.Notes[i])
 	}
 	for i := range edges {
 		if id, ok := byFile[edges[i].TargetID]; ok {
