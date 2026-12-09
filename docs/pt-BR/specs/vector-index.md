@@ -40,7 +40,7 @@ Ele sai em três fases, cada uma usável sozinha:
 ## Não-objetivos
 
 - Backends de GPU, builds de CPU acima do piso do ADR-018, download de modelo pelo tb, APIs remotas de embedding.
-- Vetores por nó (por função): os nós do grafo não têm intervalos de linhas hoje, então o V1 gera embeddings de trechos de arquivo (ver Unidades).
+- Devolver nós individuais de símbolo como IDs separados na busca semântica (a v2 alinha os trechos nos intervalos de linha de funções/tipos/seções e continua agrupando os acertos semânticos por nó de arquivo/nota com `lines` do melhor trecho).
 - Usar vetores em `callers`, `impact`, `explain` ou `path`, ou como fontes do EGM.
 - Substituir o BM25: lexical continua sendo o modo padrão.
 
@@ -81,7 +81,8 @@ Uma **unidade** é um trecho de um arquivo que o indexador do grafo já lê (sua
 - **Pacote compartilhado de segredos:** o `internal/egm` importa o `internal/graph`, então o graph não pode importar o egm. O V1 move o `Redact` e os globs de negação da R7 (`denyBaseGlob`, `denyPathGlob`) para um pacote folha, `internal/secrets`, ao lado de `mem.SecretPatterns`. O egm e o graph passam a importá-lo, e o egm mantém o comportamento (os testes dele não podem mudar).
 - **Arquivos pulados:** um arquivo cujo nome bate com a lista de negação nunca é lido para embedding.
 - **Redação primeiro:** o **arquivo inteiro** é redigido antes de ser dividido em trechos, então um segredo que atravessa a fronteira entre trechos (um bloco PEM) ainda é pego. Um segredo só chega ao filho como `[REDACTED]`.
-- **Divisão em trechos:** os trechos são cortados em fronteiras de linha, com no máximo `chunk_lines` linhas e `chunk_bytes` bytes, e `overlap_lines` de sobreposição. Uma única linha acima de `chunk_bytes` é cortada numa fronteira UTF-8.
+- **Divisão em trechos:** quando os nós indexados num arquivo trazem intervalos 1-based `start_line`..`end_line` (funções, métodos, tipos/classes, seções Markdown/HTML/vault), os trechos alinham nessas fronteiras (anexando até 16 linhas contíguas de comentário de documentação imediatamente anteriores em declarações de código e particionando intervalos aninhados sem duplicar linhas), enquanto lacunas descobertas e arquivos sem nós com intervalo caem em janelas deslizantes de linhas. Todo trecho respeita `chunk_lines` linhas e `chunk_bytes` bytes (corpos longos são fatiados estritamente dentro do próprio intervalo com `overlap_lines`, e uma única linha acima de `chunk_bytes` é cortada numa fronteira UTF-8). Todos os bytes continuam vindo estritamente do texto redigido por inteiro.
+- **Versão do armazenamento:** o cabeçalho `v: 2` do `graph.vec` marca a divisão alinhada a nós (mesmo layout de registro `TBVEC1` da `v: 1`); um arquivo `v: 1` é informado como `vectors_stale` na busca e reconstruído de forma atômica no próximo `tb graph index --vectors`.
 - **Identidade:** cada unidade registra o caminho, o intervalo de linhas, o sha256 do texto redigido e uma flag `truncated`. A flag é marcada quando o filho precisou cortar a unidade no contexto do modelo.
 
 Um acerto semântico é informado como o nó do arquivo, com o intervalo de linhas do melhor trecho em `lines`. Nós de docs (vault e Markdown) são mapeados do mesmo jeito.

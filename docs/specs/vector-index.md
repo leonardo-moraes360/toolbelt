@@ -40,7 +40,7 @@ It ships in three phases, each usable alone:
 ## Non-Goals
 
 - GPU backends, CPU builds above the ADR-018 floor, model download by tb, remote embedding APIs.
-- Node-level (function-level) vectors: graph nodes carry no line ranges today, so V1 embeds file chunks (see Units).
+- Returning individual symbol nodes as separate semantic hit IDs (v2 aligns chunks on function/type/section line ranges and still groups semantic hits by file/note node with the best chunk's `lines`).
 - Using vectors in `callers`, `impact`, `explain` or `path`, or as EGM sources.
 - Replacing BM25: lexical stays the default mode.
 
@@ -81,7 +81,8 @@ A **unit** is a chunk of a file that the graph indexer already reads (its langua
 - **Shared secrets package:** `internal/egm` imports `internal/graph`, so graph cannot import egm. V1 moves `Redact` and the R7 deny globs (`denyBaseGlob`, `denyPathGlob`) into a leaf package, `internal/secrets`, next to `mem.SecretPatterns`. egm and graph both import it, and egm keeps its behavior (its tests must not change).
 - **Skipped files:** a file whose name matches the deny list is never read for embedding.
 - **Redaction first:** the **whole file** is redacted before chunking, so a secret that spans a chunk boundary (a PEM block) is still caught. A secret reaches the child only as `[REDACTED]`.
-- **Chunking:** chunks are cut on line boundaries, at most `chunk_lines` lines and `chunk_bytes` bytes, with `overlap_lines` of overlap. A single line over `chunk_bytes` is cut at a UTF-8 boundary.
+- **Chunking:** when indexed nodes in a file carry 1-based `start_line`..`end_line` ranges (functions, methods, types/classes, Markdown/HTML/vault sections), chunks align to those node boundaries (attaching up to 16 contiguous leading doc-comment lines for code declarations and partitioning nested ranges without duplicating lines), while uncovered gaps and files without ranged nodes fall back to sliding line windows. Every chunk stays within `chunk_lines` lines and `chunk_bytes` bytes (long bodies split strictly within their own range with `overlap_lines`, and a single line over `chunk_bytes` is cut at a UTF-8 boundary). Every byte still comes strictly from the whole-file redacted text.
+- **Store version:** `graph.vec` header `v: 2` marks node-aligned chunking (same `TBVEC1` record layout as `v: 1`); a `v: 1` store is reported as `vectors_stale` on search and rebuilt atomically on the next `tb graph index --vectors`.
 - **Identity:** each unit records its path, line range, the sha256 of its redacted text, and a `truncated` flag. The flag is set when the child had to cut the unit to the model context.
 
 A semantic hit is reported as the file node, with the best chunk's line range as `lines`. Docs nodes (vault and Markdown) map the same way.

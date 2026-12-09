@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 )
 
 const symGo = `package internal
@@ -51,5 +53,55 @@ func TestSymbolRefsChecker(t *testing.T) {
 	all := strings.Join(msgs, "\n")
 	if !strings.Contains(all, "`Missing` not found") || strings.Contains(all, "L3") {
 		t.Fatalf("findings:\n%s", all)
+	}
+}
+
+func TestSymbolReceiverMethodsMatchGraphRanges(t *testing.T) {
+	src := `package store
+
+type A struct{}
+type B[T any] struct{}
+
+func (a *A) Open() {
+	_ = a
+}
+
+func (b B[T]) Open() {
+	_ = b
+}
+`
+	f := newFlow(t, "")
+	writeFile(t, filepath.Join(f.root, "internal", "store.go"), src)
+	f.edit("`internal/missing.go`", "`internal/store.go#A.Open` `internal/store.go#B.Open`")
+	gitT(t, f.root, "add", ".")
+	gitT(t, f.root, "commit", "-qm", "cite methods")
+	o := f.opts()
+	o.Engine = EngineDeterministic
+	rep := f.must(Review(context.Background(), &o)).Report
+	for _, fd := range rep.Findings {
+		if strings.Contains(fd.Message, "Open") {
+			t.Fatalf("unexpected finding for receiver methods: %+v", fd)
+		}
+	}
+	idx, err := graph.BuildFromRoot(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syms, err := graph.GoSymbols([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]graph.Node{}
+	for _, n := range idx.Nodes {
+		if n.Path == "internal/store.go" && n.Type == graph.NodeFunction {
+			byTitle[n.Title] = n
+		}
+	}
+	for _, name := range []string{"A.Open", "B.Open"} {
+		sym, got := findSymbol(syms, name)
+		n, ok := byTitle[name]
+		if got != symFound || !ok || n.StartLine != sym.StartLine || n.EndLine != sym.EndLine {
+			t.Errorf("%s: sym=%+v got=%v node=%+v ok=%v", name, sym, got, n, ok)
+		}
 	}
 }

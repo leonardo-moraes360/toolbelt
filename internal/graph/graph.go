@@ -50,6 +50,8 @@ type Node struct {
 	ID         string   `json:"id"`
 	Type       NodeType `json:"type"`
 	Path       string   `json:"path,omitempty"`
+	StartLine  int      `json:"start_line,omitempty"`
+	EndLine    int      `json:"end_line,omitempty"`
 	Title      string   `json:"title"`
 	Package    string   `json:"package,omitempty"`
 	Source     string   `json:"source"`
@@ -64,10 +66,12 @@ type Edge struct {
 	Confidence float64  `json:"confidence"`
 }
 
-// IndexVersion is bumped when stored node IDs change shape. An index with an
-// older (or missing) version reads as stale, so the next index rebuilds it.
+// IndexVersion is bumped when stored node IDs or node schema change shape.
+// An index with an older (or missing) version reads as stale, so the next index
+// rebuilds it.
 // v2: Go package IDs are import paths; method IDs carry the receiver.
-const IndexVersion = 2
+// v3: nodes carry 1-based start_line/end_line; Go indexes type declarations.
+const IndexVersion = 3
 
 type Index struct {
 	Version     int    `json:"version"`

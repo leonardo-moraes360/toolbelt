@@ -2,7 +2,7 @@
 
 # `tb egm brainstorm`, `tb egm draft` and symbol-level drift — Phase C spec
 
-Author: toolbelt · Status: **partly implemented** (round 1, not reviewed; D1–D7 resolved; slices C1–C5 implemented, C6 deferred after 1.0) · Date: 2026-11-22 · Decision: [ADR-015](../adr/015-egm-nativo.md) (§8) · Depends on: [core](egm-nativo.md) (Phase A), [trust](egm-trust.md) (Phase A.2), [drift and bootstrap](egm-drift-bootstrap.md) (Phase B)
+Author: toolbelt · Status: **implemented** (slices C1–C6 implemented; D1–D7 resolved) · Date: 2026-11-22 · Decision: [ADR-015](../adr/015-egm-nativo.md) (§8) · Depends on: [core](egm-nativo.md) (Phase A), [trust](egm-trust.md) (Phase A.2), [drift and bootstrap](egm-drift-bootstrap.md) (Phase B)
 
 ## Overview
 
@@ -282,9 +282,9 @@ A file-level `source_missing` of a symbol-scoped path stays `source_missing`. Se
 | **C1** (done) | `tb egm brainstorm` (R1–R5), `brainstorm` persona, `egm.brainstorm.max_bytes`, docs | one PR |
 | C2 (done) | `tb egm draft` new document (R6–R10, R12), `draft` persona, `egm.draft.max_bytes` (D2: no checker) | one PR |
 | C3 (done) | `draft --update` (R11) | one PR |
-| C4 | `graph.GoSymbols`, symbol citations (R13–R17), `refs` verification | one PR |
-| C5 | receipt v3, CI freshness, drift statuses (R18–R22), `docs/egm-ci.md` | one PR |
-| C6 | graph line ranges and method IDs (R23–R24) | one PR, independent of C1–C5 |
+| C4 (done) | `graph.GoSymbols`, symbol citations (R13–R17), `refs` verification | one PR |
+| C5 (done) | receipt v3, CI freshness, drift statuses (R18–R22), `docs/egm-ci.md` | one PR |
+| C6 (done) | graph line ranges (`start_line`/`end_line`, Go type nodes, `explain` `path:start-end`) and receiver-qualified method IDs (R23–R24) | one PR, independent of C1–C5 |
 
 C1 and C4 have no dependency on each other and can run in parallel; C5 needs C4; C3 needs C2.
 

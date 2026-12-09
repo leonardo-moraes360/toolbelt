@@ -84,12 +84,15 @@ func indexMarkupDoc(rel, src string, markdown bool) ([]Node, []Edge, error) {
 	var edges []Edge
 
 	// Headings outside the frontmatter and fenced code (vault spec R6).
-	for _, h := range mdparse.Headings(src) {
+	headings := mdparse.Headings(src)
+	ranges := markdownSectionRanges(headings, len(mdparse.Lines(src)))
+	for i, h := range headings {
 		title := h.Text
 		secID := "section:" + slash + "#" + slugify(title)
 		nodes = append(nodes, Node{
-			ID: secID, Type: NodeSection, Path: slash, Title: title,
-			Source: "extracted", Confidence: 0.9,
+			ID: secID, Type: NodeSection, Path: slash,
+			StartLine: ranges[i][0], EndLine: ranges[i][1],
+			Title: title, Source: "extracted", Confidence: 0.9,
 		})
 		edges = append(edges, Edge{
 			SourceID: docID, TargetID: secID, Type: EdgeDefines, Source: "extracted", Confidence: 0.9,
@@ -112,16 +115,19 @@ func indexHTMLDoc(rel, src string) ([]Node, []Edge, error) {
 	}}
 	var edges []Edge
 
-	for _, m := range reHTMLHeading.FindAllStringSubmatch(src, -1) {
-		title := strings.TrimSpace(stripTags(m[2]))
+	headingMatches := reHTMLHeading.FindAllStringSubmatchIndex(src, -1)
+	headingRanges := htmlSectionRanges(src, headingMatches)
+	for i, m := range headingMatches {
+		title := strings.TrimSpace(stripTags(src[m[4]:m[5]]))
 		if title == "" {
 			continue
 		}
 		slug := slugify(title)
 		secID := "section:" + slash + "#" + slug
 		nodes = append(nodes, Node{
-			ID: secID, Type: NodeSection, Path: slash, Title: title,
-			Source: "extracted", Confidence: 0.85,
+			ID: secID, Type: NodeSection, Path: slash,
+			StartLine: headingRanges[i][0], EndLine: headingRanges[i][1],
+			Title: title, Source: "extracted", Confidence: 0.85,
 		})
 		edges = append(edges, Edge{
 			SourceID: docID, TargetID: secID, Type: EdgeDefines, Source: "extracted", Confidence: 0.85,
