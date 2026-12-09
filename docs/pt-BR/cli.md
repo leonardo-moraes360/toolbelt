@@ -2319,28 +2319,34 @@ não repassam o ambiente completo ao `sh -c`. Só passam chaves da allowlist emb
 | Arg MCP `pass_env` | Só chaves já presentes em `env.pass` da config **global** (`~/.config/toolbelt/config.yaml` ou `-c`); qualquer outra é recusada (o modelo não libera segredos, e a config do próprio repositório não conta porque o agente pode escrevê-la) |
 
 Segredos: qualquer nome contendo `TOKEN`, `SECRET`, `KEY` ou `PASSWORD`
-(case-insensitive) é bloqueado sem opt-in. No `tb_run` do MCP, o `env.pass` só é
-lido da config global.
+(case-insensitive) é bloqueado sem opt-in. No `tb_run`, `tb_verify_run` e
+`tb_stack` do MCP, o `env.pass` só é lido da config global (ou `-c`): o
+`env.pass` do `.toolbelt/config.yaml` do repositório (inclusive na ref base) é
+ignorado via MCP.
 
 ### Sandbox do `tb_run` no MCP
 
-O `tb_run` do MCP roda `sh -c` sob Landlock, como `tb router` e `tb bus run`.
+O `tb_run`, o `tb_verify_run` e o `tb_stack` (ao rodar a etapa `verify`) do MCP
+rodam comandos filhos `sh -c` sob Landlock, como `tb router` e `tb bus run`.
 O filho pode:
 
-- **escrever** na raiz do repositório (o diretório com `.toolbelt`, ou o
-  diretório de trabalho do servidor), no próprio `TMPDIR` (criado a cada chamada e
-  apagado depois) e nos caches de toolchain que existirem: `GOCACHE`, `GOMODCACHE`,
+- **escrever** na raiz do repositório/worktree (no `tb_run`, o diretório com
+  `.toolbelt` ou o diretório de trabalho do servidor; em `tb_verify_run`/`tb_stack`,
+  a raiz do git worktree verificado), no próprio `TMPDIR` (criado a cada comando e
+  apagado depois; além do diretório temporário privado de coverprofile durante a
+  cobertura Go) e nos caches de toolchain que existirem: `GOCACHE`, `GOMODCACHE`,
   `$GOPATH/pkg/sumdb`, os caches de npm, pip e uv, `$CARGO_HOME/registry`;
 - **ler** os diretórios do sistema (`/usr`, `/etc`, `/lib`...), toda entrada do
-  `PATH` exceto `/`, `$HOME` e seus ancestrais, o `GOROOT` e o diretório do
-  arquivo `GOENV`;
+  `PATH` exceto `/`, `$HOME` e seus ancestrais, o `GOROOT`, o diretório do
+  arquivo `GOENV` e (para git worktrees destacados/vinculados em
+  `tb_verify_run`/`tb_stack`) o diretório comum de metadados `.git` do worktree;
 - nada além disso: `$HOME` (`~/.ssh`, `~/.gitconfig`, histórico do shell), o `/tmp`
   compartilhado e outros repositórios ficam fechados. O git funciona, mas avisa
   que não consegue ler `~/.gitconfig`.
 
-O `cwd` precisa ser a raiz do repositório ou estar abaixo dela. Caminhos extras e
-o opt-out vêm só da config global, porque o repositório (e o
-`.toolbelt/config.yaml` dele) é gravável de dentro do sandbox:
+No `tb_run`, o `cwd` precisa ser a raiz do repositório ou estar abaixo dela.
+Caminhos extras e o opt-out vêm só da config global (ou `-c`), porque o
+repositório (e o `.toolbelt/config.yaml` dele) é gravável de dentro do sandbox:
 
 ```yaml
 # ~/.config/toolbelt/config.yaml
@@ -2350,9 +2356,12 @@ sandbox:
   allow_unsandboxed: false    # true: roda sem isolamento quando não há Landlock
 ```
 
-Sem Landlock (macOS, Windows, kernels sem o LSM), o `tb_run` falha fechado, a
-menos que `sandbox.allow_unsandboxed: true`. O resultado traz
-`sandboxed: true|false`. A rede não é restringida.
+Sem Landlock (macOS, Windows, kernels sem o LSM), `tb_run`, `tb_verify_run` e
+`tb_stack` (com `verify`) falham fechados, a menos que
+`sandbox.allow_unsandboxed: true` esteja na config global confiável
+(`dry_run: true` e ops sem `verify` no `tb_stack` não executam comandos de
+shell). O resultado de `tb_run` traz `sandboxed: true|false`. A rede não é
+restringida.
 
 ---
 

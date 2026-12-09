@@ -53,6 +53,10 @@ type RepoConfig struct {
 // from the base file are named in a warning. baseSHA and headSHA must be
 // resolved SHAs.
 func LoadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, explicit bool) (RepoConfig, error) {
+	return loadVerifyConfig(repoDir, baseSHA, headSHA, user, explicit, false)
+}
+
+func loadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, explicit, trustedEnvPassOnly bool) (RepoConfig, error) {
 	var rc RepoConfig
 	if user == nil {
 		user = config.DefaultConfig()
@@ -85,8 +89,8 @@ func LoadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, exp
 		if base, err = parseRepoSections(data); err != nil {
 			return rc, fmt.Errorf("%s malformed at base %s: %w", repoConfigPath, shortSHA(baseSHA), err)
 		}
-		if err := base.overlay(&rc); err != nil {
-			return rc, fmt.Errorf("%s malformed at base %s: %w", repoConfigPath, shortSHA(baseSHA), err)
+		if err := overlayBaseSections(&rc, &base, baseSHA, trustedEnvPassOnly); err != nil {
+			return rc, err
 		}
 	default:
 		rc.Source = ConfigSourceNone
@@ -129,6 +133,42 @@ func (s *repoSections) overlay(rc *RepoConfig) error {
 		}
 	}
 	return nil
+}
+
+func overlayBaseSections(rc *RepoConfig, base *repoSections, baseSHA string, trustedEnvPassOnly bool) error {
+	trustedPass := append([]string(nil), rc.Env.Pass...)
+	if err := base.overlay(rc); err != nil {
+		return fmt.Errorf("%s malformed at base %s: %w", repoConfigPath, shortSHA(baseSHA), err)
+	}
+	if trustedEnvPassOnly {
+		if hasUntrustedPassKeys(rc.Env.Pass, trustedPass) {
+			rc.Warnings = append(rc.Warnings, "ignored "+repoConfigPath+" env.pass over MCP (use global config env.pass)")
+		}
+		rc.Env.Pass = trustedPass
+	}
+	return nil
+}
+
+// hasUntrustedPassKeys reports whether candidate contains any non-empty key
+// that is not already present in trusted.
+func hasUntrustedPassKeys(candidate, trusted []string) bool {
+	if len(candidate) == 0 {
+		return false
+	}
+	allowed := make(map[string]struct{}, len(trusted))
+	for _, k := range trusted {
+		if k = strings.TrimSpace(k); k != "" {
+			allowed[k] = struct{}{}
+		}
+	}
+	for _, k := range candidate {
+		if k = strings.TrimSpace(k); k != "" {
+			if _, ok := allowed[k]; !ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ignoredWorktreeKeys compares the working tree's verify: and env: keys with

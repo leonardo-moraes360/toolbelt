@@ -2297,28 +2297,34 @@ do not pass the full environment to `sh -c`. They only pass keys from the built-
 | MCP arg `pass_env` | Only keys already in `env.pass` of the **global** config (`~/.config/toolbelt/config.yaml` or `-c`); any other key is refused (the model cannot opt secrets in, and the repository's own config does not count because the agent can write it) |
 
 Secrets: any name containing `TOKEN`, `SECRET`, `KEY`, or `PASSWORD`
-(case-insensitive) is blocked without opt-in. For MCP `tb_run`, `env.pass` is read
-only from the global config.
+(case-insensitive) is blocked without opt-in. For MCP `tb_run`, `tb_verify_run`
+and `tb_stack`, `env.pass` is read only from the global config (or `-c`):
+repository `.toolbelt/config.yaml` `env.pass` (including at the base ref) is
+ignored over MCP.
 
 ### MCP `tb_run` sandbox
 
-MCP `tb_run` runs `sh -c` under Landlock, like `tb router` and `tb bus run`.
+MCP `tb_run`, `tb_verify_run` and `tb_stack` (when running the `verify` op)
+run `sh -c` child commands under Landlock, like `tb router` and `tb bus run`.
 The child can:
 
-- **write** to the repository root (the directory holding `.toolbelt`, or the
-  server's working directory), to its own `TMPDIR` (created per call and removed
-  afterwards) and to the toolchain caches that exist: `GOCACHE`, `GOMODCACHE`,
+- **write** to the repository/worktree root (for `tb_run`, the directory holding
+  `.toolbelt` or the server's working directory; for `tb_verify_run`/`tb_stack`,
+  the verified git worktree root), to its own `TMPDIR` (created per command and
+  removed afterwards; plus the private coverprofile temp dir during Go coverage)
+  and to the toolchain caches that exist: `GOCACHE`, `GOMODCACHE`,
   `$GOPATH/pkg/sumdb`, the npm, pip and uv caches, `$CARGO_HOME/registry`;
 - **read** the system dirs (`/usr`, `/etc`, `/lib`...), every `PATH` entry
-  except `/`, `$HOME` and its ancestors, `GOROOT`, and the dir holding the `GOENV`
-  file;
+  except `/`, `$HOME` and its ancestors, `GOROOT`, the dir holding the `GOENV`
+  file, and (for detached/linked git worktrees in `tb_verify_run`/`tb_stack`)
+  the worktree's `.git` common metadata directory;
 - reach nothing else: `$HOME` (`~/.ssh`, `~/.gitconfig`, shell history), the
   shared `/tmp` and other repositories stay closed. Git works, but warns that it
   cannot read `~/.gitconfig`.
 
-`cwd` must be the repository root or below it. Extra paths and the opt-out
-come only from the global config, because the repository (and its
-`.toolbelt/config.yaml`) is writable from inside the sandbox:
+For `tb_run`, `cwd` must be the repository root or below it. Extra paths and the
+opt-out come only from the global config (or `-c`), because the repository (and
+its `.toolbelt/config.yaml`) is writable from inside the sandbox:
 
 ```yaml
 # ~/.config/toolbelt/config.yaml
@@ -2328,9 +2334,11 @@ sandbox:
   allow_unsandboxed: false    # true: run without isolation when Landlock is unavailable
 ```
 
-Without Landlock (macOS, Windows, kernels without the LSM) `tb_run` fails
-closed unless `sandbox.allow_unsandboxed: true`. The result carries
-`sandboxed: true|false`. The network is not restricted.
+Without Landlock (macOS, Windows, kernels without the LSM) `tb_run`,
+`tb_verify_run` and `tb_stack` (with `verify`) fail closed unless
+`sandbox.allow_unsandboxed: true` in the trusted global config (`dry_run: true`
+and non-verify `tb_stack` ops execute no shell commands). `tb_run`'s result
+carries `sandboxed: true|false`. The network is not restricted.
 
 ---
 

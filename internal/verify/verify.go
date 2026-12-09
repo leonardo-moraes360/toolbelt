@@ -70,6 +70,13 @@ type Config struct {
 	AppliedOverrides []string
 	// Visual configures the visual ruler; nil uses its defaults.
 	Visual *VisualConfig
+	// Sandbox, when non-nil, runs every verify child command (gates, checks,
+	// visible/hidden tests, coverage) inside the fail-closed Landlock sandbox
+	// (used by MCP tb_verify_run and tb_stack, M8ven finding 8).
+	Sandbox *SandboxOptions
+	// TrustedEnvPassOnly prevents base-ref .toolbelt/config.yaml from overlaying
+	// env.pass; only TrustedConfig's env.pass (global or -c) applies.
+	TrustedEnvPassOnly bool
 }
 
 type Result struct {
@@ -581,6 +588,13 @@ func (t *tailBuffer) String() string {
 }
 
 func runConfiguredCmd(ctx context.Context, cfg *Config, command, configKey string) (ok bool, output string, err error) {
+	return runConfiguredCmdWithWrite(ctx, cfg, command, configKey)
+}
+
+func runConfiguredCmdWithWrite(ctx context.Context, cfg *Config, command, configKey string, extraWrite ...string) (ok bool, output string, err error) {
+	if cfg.Sandbox != nil {
+		return runConfiguredCmdInSandbox(ctx, cfg, command, configKey, extraWrite...)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, "sh", "-c", command) //nolint:gosec // operator-configured ruler
