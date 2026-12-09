@@ -288,8 +288,9 @@ func buildPath(byID map[string]Node, prev map[string]adjacency, end string) []Pa
 
 func (s *Store) nodesByID() map[string]Node {
 	m := make(map[string]Node, len(s.index.Nodes))
-	for _, n := range s.index.Nodes {
-		m[n.ID] = n
+	for i := range s.index.Nodes {
+		n := &s.index.Nodes[i]
+		m[n.ID] = *n
 	}
 	return m
 }
@@ -302,14 +303,15 @@ func (s *Store) resolveNodeIDs(query string) []string {
 	if q == "" {
 		return nil
 	}
-	for _, n := range s.index.Nodes {
-		if n.ID == q {
-			return []string{n.ID}
+	for i := range s.index.Nodes {
+		if s.index.Nodes[i].ID == q {
+			return []string{s.index.Nodes[i].ID}
 		}
 	}
 	var ids []string
 	seen := map[string]bool{}
-	for _, n := range s.index.Nodes {
+	for i := range s.index.Nodes {
+		n := &s.index.Nodes[i]
 		if n.Title == q && !seen[n.ID] {
 			seen[n.ID] = true
 			ids = append(ids, n.ID)

@@ -47,7 +47,7 @@ const (
 )
 
 // ConceptMeta holds optional ontology metadata for NodeConcept nodes.
-// Embedded via pointer so Node stays <= 128 bytes (zero extra bytes on
+// Embedded via pointer so Node stays compact (zero extra bytes on
 // non-concept nodes, flattened transparently into Node JSON).
 type ConceptMeta struct {
 	Aliases       []string `json:"aliases,omitempty"`
@@ -58,6 +58,8 @@ type Node struct {
 	ID         string   `json:"id"`
 	Type       NodeType `json:"type"`
 	Path       string   `json:"path,omitempty"`
+	StartLine  int      `json:"start_line,omitempty"`
+	EndLine    int      `json:"end_line,omitempty"`
 	Title      string   `json:"title"`
 	Package    string   `json:"package,omitempty"`
 	Source     string   `json:"source"`
@@ -86,10 +88,12 @@ type Edge struct {
 	Confidence float64  `json:"confidence"`
 }
 
-// IndexVersion is bumped when stored node IDs change shape. An index with an
-// older (or missing) version reads as stale, so the next index rebuilds it.
+// IndexVersion is bumped when stored node IDs or node schema change shape.
+// An index with an older (or missing) version reads as stale, so the next index
+// rebuilds it.
 // v2: Go package IDs are import paths; method IDs carry the receiver.
-const IndexVersion = 2
+// v3: nodes carry 1-based start_line/end_line; Go indexes type declarations.
+const IndexVersion = 3
 
 type Index struct {
 	Version     int    `json:"version"`
@@ -197,8 +201,8 @@ func (s *Store) Stats() map[string]int {
 		"edges":            len(s.index.Edges),
 		"edge_lint_issues": len(LintEdges(s.index)),
 	}
-	for _, n := range s.index.Nodes {
-		stats["nodes_"+string(n.Type)]++
+	for i := range s.index.Nodes {
+		stats["nodes_"+string(s.index.Nodes[i].Type)]++
 	}
 	for _, e := range s.index.Edges {
 		stats["edges_"+string(e.Type)]++
@@ -383,9 +387,9 @@ func (s *Store) RequireEnabled() error {
 }
 
 func (s *Store) nodeByID(id string) (Node, bool) {
-	for _, n := range s.index.Nodes {
-		if n.ID == id {
-			return n, true
+	for i := range s.index.Nodes {
+		if s.index.Nodes[i].ID == id {
+			return s.index.Nodes[i], true
 		}
 	}
 	return Node{}, false
@@ -398,13 +402,14 @@ func (s *Store) findFunctionIDs(name string) []string {
 	}
 	var ids []string
 	seen := map[string]bool{}
-	for _, n := range s.index.Nodes {
+	for i := range s.index.Nodes {
+		n := &s.index.Nodes[i]
 		switch n.Type {
 		case NodeFunction, NodeComponent, NodeHook:
 		default:
 			continue
 		}
-		if !functionQueryMatches(&n, name) {
+		if !functionQueryMatches(n, name) {
 			continue
 		}
 		if seen[n.ID] {
@@ -431,7 +436,8 @@ func functionQueryMatches(n *Node, query string) bool {
 func (s *Store) findPackageOrFileIDs(q string) []string {
 	q = strings.TrimSpace(q)
 	var ids []string
-	for _, n := range s.index.Nodes {
+	for i := range s.index.Nodes {
+		n := &s.index.Nodes[i]
 		if n.Type != NodePackage && n.Type != NodeFile {
 			continue
 		}

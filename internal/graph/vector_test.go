@@ -373,7 +373,7 @@ func TestBuildVectorsTooMany(t *testing.T) {
 
 func TestLoadVectorsCorrupt(t *testing.T) {
 	s := &VectorStore{
-		Header: VectorHeader{V: 1, ModelSHA256: "m", Dims: 3, ChunkLines: 4, ChunkBytes: 64, Count: 2},
+		Header: VectorHeader{V: vectorVersion, ModelSHA256: "m", Dims: 3, ChunkLines: 4, ChunkBytes: 64, Count: 2},
 		records: []vectorRecord{
 			{Path: "a.go", Start: 1, End: 4, Vec: []float32{1, 0, 0}},
 			{Path: "b/c.md", Start: 3, End: 3, Truncated: true, Vec: []float32{0, 1, 0}},
@@ -531,9 +531,9 @@ func checkHybridDeterministic(t *testing.T, idx *Index, store *VectorStore, fake
 func checkPrunedIndex(t *testing.T, idx *Index, store *VectorStore, fake *fakeEmbedder) {
 	t.Helper()
 	pruned := &Index{Root: idx.Root, Fingerprint: "other"}
-	for _, n := range idx.Nodes {
-		if n.Path != "docs/note.md" {
-			pruned.Nodes = append(pruned.Nodes, n)
+	for i := range idx.Nodes {
+		if idx.Nodes[i].Path != "docs/note.md" {
+			pruned.Nodes = append(pruned.Nodes, idx.Nodes[i])
 		}
 	}
 	hits, err := SearchSemantic(context.Background(), pruned, store, fake, "giraffe acacia leaves", 10)

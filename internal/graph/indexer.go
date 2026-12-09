@@ -197,20 +197,20 @@ func BuildFromRootOpts(root string, opts *BuildOptions) (*Index, error) {
 			log.Warn("graph node source failed; skipping", "error", srcErr)
 			continue
 		}
-		for _, n := range ns {
-			if _, exists := nodes[n.ID]; exists {
-				log.Warn("graph node source id collides with an indexed node; skipping", "id", n.ID)
+		for i := range ns {
+			if _, exists := nodes[ns[i].ID]; exists {
+				log.Warn("graph node source id collides with an indexed node; skipping", "id", ns[i].ID)
 				continue
 			}
-			nodes[n.ID] = n
+			nodes[ns[i].ID] = ns[i]
 		}
 		edges = append(edges, es...)
 	}
 
 	edges = resolveSoftMentions(nodes, edges)
 
-	for _, n := range nodes {
-		idx.Nodes = append(idx.Nodes, n)
+	for id := range nodes {
+		idx.Nodes = append(idx.Nodes, nodes[id])
 	}
 	idx.Edges = edges
 	stampIndexFingerprint(idx, abs, opts)
@@ -259,8 +259,8 @@ func walkSourceFile(
 		if err != nil {
 			continue
 		}
-		for _, n := range fileNodes {
-			nodes[n.ID] = n
+		for i := range fileNodes {
+			nodes[fileNodes[i].ID] = fileNodes[i]
 		}
 		*edges = append(*edges, fileEdges...)
 	}
@@ -289,7 +289,8 @@ func resolveSoftMentions(nodes map[string]Node, edges []Edge) []Edge {
 
 func indexNodesByTitle(nodes map[string]Node) map[string][]string {
 	byTitle := map[string][]string{}
-	for id, n := range nodes {
+	for id := range nodes {
+		n := nodes[id]
 		switch n.Type {
 		case NodeFunction, NodeClass, NodeFile, NodeSection, NodeComponent, NodeHook, NodeRoute, NodeNote, NodeConcept:
 			key := strings.ToLower(n.Title)

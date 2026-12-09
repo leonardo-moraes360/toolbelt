@@ -67,29 +67,41 @@ func (JSIndexer) IndexFile(root, rel string) ([]Node, []Edge, error) {
 }
 
 func extractJSFunctions(modName, relPath, fileID, src string) (map[string]string, []Node, []Edge) {
+	li := newLineIndex(src)
 	funcIDs := map[string]string{}
 	var nodes []Node
 	var edges []Edge
-	add := func(name string, conf float64) {
-		if _, ok := funcIDs[name]; ok {
-			return
+	add := func(re *regexp.Regexp, conf float64) {
+		for _, m := range re.FindAllStringSubmatchIndex(src, -1) {
+			if len(m) < 4 || m[2] < 0 || m[3] <= m[2] {
+				continue
+			}
+			name := src[m[2]:m[3]]
+			if _, ok := funcIDs[name]; ok {
+				continue
+			}
+			startLine := li.lineAt(m[2])
+			endLine := startLine
+			if _, endOff, ok := jsFindBody(src, m[1]); ok && endOff > m[0] {
+				if endOff >= len(src) {
+					endOff = len(src) - 1
+				}
+				endLine = max(startLine, li.lineAt(endOff))
+			}
+			id := "func:" + modName + "." + name
+			funcIDs[name] = id
+			nodes = append(nodes, Node{
+				ID: id, Type: NodeFunction, Path: relPath,
+				StartLine: startLine, EndLine: endLine,
+				Title: name, Package: modName, Source: "extracted", Confidence: conf,
+			})
+			edges = append(edges, Edge{
+				SourceID: fileID, TargetID: id, Type: EdgeDefines, Source: "extracted", Confidence: conf,
+			})
 		}
-		id := "func:" + modName + "." + name
-		funcIDs[name] = id
-		nodes = append(nodes, Node{
-			ID: id, Type: NodeFunction, Path: relPath,
-			Title: name, Package: modName, Source: "extracted", Confidence: conf,
-		})
-		edges = append(edges, Edge{
-			SourceID: fileID, TargetID: id, Type: EdgeDefines, Source: "extracted", Confidence: conf,
-		})
 	}
-	for _, name := range uniqueMatches(reJSFuncDecl, src) {
-		add(name, 0.85)
-	}
-	for _, name := range uniqueMatches(reJSFuncAssign, src) {
-		add(name, 0.8)
-	}
+	add(reJSFuncDecl, 0.85)
+	add(reJSFuncAssign, 0.8)
 	return funcIDs, nodes, edges
 }
 
@@ -472,6 +484,9 @@ func stripJSComments(src string) string {
 		if i+1 < len(src) && src[i] == '/' && src[i+1] == '*' {
 			i += 2
 			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+				if src[i] == '\n' {
+					b.WriteByte('\n')
+				}
 				i++
 			}
 			if i+1 < len(src) {

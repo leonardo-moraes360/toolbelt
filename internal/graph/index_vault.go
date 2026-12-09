@@ -104,9 +104,14 @@ func indexVault(v *vault.Vault, nodes map[string]Node, edges *[]Edge) {
 }
 
 func appendVaultHeadingsAndTags(id string, n *vault.GraphNote, nodes map[string]Node, edges *[]Edge) {
-	for _, h := range n.Headings {
+	ranges := markdownSectionRanges(n.Headings, n.TotalLines)
+	for hi, h := range n.Headings {
 		sec := "section:" + n.File + "#" + slugify(h.Text)
-		nodes[sec] = Node{ID: sec, Type: NodeSection, Path: n.File, Title: h.Text, Source: "extracted", Confidence: 0.9}
+		nodes[sec] = Node{
+			ID: sec, Type: NodeSection, Path: n.File,
+			StartLine: ranges[hi][0], EndLine: ranges[hi][1],
+			Title: h.Text, Source: "extracted", Confidence: 0.9,
+		}
 		*edges = append(*edges, Edge{SourceID: id, TargetID: sec, Type: EdgeDefines, Source: "extracted", Confidence: 0.9})
 	}
 	for _, t := range n.Tags {

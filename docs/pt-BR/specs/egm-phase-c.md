@@ -2,7 +2,7 @@
 
 # `tb egm brainstorm`, `tb egm draft` e drift por símbolo — spec da Fase C
 
-Autor: toolbelt · Status: **parcialmente implementada** (rodada 1, não revisada; D1–D7 resolvidas; fatias C1–C5 implementadas, C6 adiada para depois da 1.0) · Data: 2026-11-22 · Decisão: [ADR-015](../adr/015-egm-nativo.md) (§8) · Depende de: [núcleo](egm-nativo.md) (Fase A), [confiança](egm-trust.md) (Fase A.2), [drift e bootstrap](egm-drift-bootstrap.md) (Fase B)
+Autor: toolbelt · Status: **implementada** (fatias C1–C6 implementadas; D1–D7 resolvidas) · Data: 2026-11-22 · Decisão: [ADR-015](../adr/015-egm-nativo.md) (§8) · Depende de: [núcleo](egm-nativo.md) (Fase A), [confiança](egm-trust.md) (Fase A.2), [drift e bootstrap](egm-drift-bootstrap.md) (Fase B)
 
 ## Visão geral
 
@@ -282,9 +282,9 @@ Um `source_missing` por arquivo de um caminho com escopo de símbolo continua `s
 | **C1** (feito) | `tb egm brainstorm` (R1–R5), persona `brainstorm`, `egm.brainstorm.max_bytes`, docs | um PR |
 | C2 (feito) | `tb egm draft` documento novo (R6–R10, R12), persona `draft`, `egm.draft.max_bytes` (D2: sem checker) | um PR |
 | C3 (feito) | `draft --update` (R11) | um PR |
-| C4 | `graph.GoSymbols`, citações de símbolo (R13–R17), verificação no `refs` | um PR |
-| C5 | recibo v3, frescor no CI, status de drift (R18–R22), `docs/egm-ci.md` | um PR |
-| C6 | intervalos de linha e IDs de método no grafo (R23–R24) | um PR, independente de C1–C5 |
+| C4 (feito) | `graph.GoSymbols`, citações de símbolo (R13–R17), verificação no `refs` | um PR |
+| C5 (feito) | recibo v3, frescor no CI, status de drift (R18–R22), `docs/egm-ci.md` | um PR |
+| C6 (feito) | intervalos de linha no grafo (`start_line`/`end_line`, nós de tipo Go, `explain` `path:start-end`) e IDs de método com receiver (R23–R24) | um PR, independente de C1–C5 |
 
 C1 e C4 não dependem um do outro e podem andar em paralelo; o C5 precisa do C4; o C3 precisa do C2.
 

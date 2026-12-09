@@ -46,6 +46,12 @@ func GoSymbols(src []byte) ([]Symbol, error) {
 	if err != nil {
 		return nil, err
 	}
+	return goSymbolsFromAST(fset, f, src, true), nil
+}
+
+// goSymbolsFromAST extracts top-level Go declarations from an already parsed
+// file so GoSymbols (egm) and GoIndexer (graph) share one extractor (C6, R23).
+func goSymbolsFromAST(fset *token.FileSet, f *ast.File, src []byte, computeHash bool) []Symbol {
 	var out []Symbol
 	add := func(name, kind string, from, to token.Pos) {
 		// PositionFor(.., false) ignores //line directives: ranges are
@@ -54,8 +60,12 @@ func GoSymbols(src []byte) ([]Symbol, error) {
 		if a.Offset < 0 || b.Offset+1 > len(src) || b.Offset < a.Offset {
 			return
 		}
-		sum := sha256.Sum256(src[a.Offset : b.Offset+1])
-		out = append(out, Symbol{Name: name, Kind: kind, StartLine: a.Line, EndLine: b.Line, SHA256: hex.EncodeToString(sum[:])})
+		sym := Symbol{Name: name, Kind: kind, StartLine: a.Line, EndLine: b.Line}
+		if computeHash {
+			sum := sha256.Sum256(src[a.Offset : b.Offset+1])
+			sym.SHA256 = hex.EncodeToString(sum[:])
+		}
+		out = append(out, sym)
 	}
 	for _, d := range f.Decls {
 		switch d := d.(type) {
@@ -79,7 +89,7 @@ func GoSymbols(src []byte) ([]Symbol, error) {
 		n := out[i].Name
 		out[i].Ambiguous = count[n] > 1 || n == "_" || n == "init"
 	}
-	return out, nil
+	return out
 }
 
 // genSymbols adds the specs of one type, const or var declaration.

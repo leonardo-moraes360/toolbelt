@@ -17,6 +17,7 @@ type GraphNote struct {
 	Authoritative       bool
 	AuthoritativeSource string            // redacted, when authoritative names a source
 	Headings            []mdparse.Heading // titles redacted
+	TotalLines          int               // 1-based line count of the note file
 	Links               []GraphLink
 	Body                string // redacted, for Markdown links and mentions
 }
@@ -48,7 +49,8 @@ func (v *Vault) Graph() (*GraphData, error) {
 			Path: n.Path, File: n.File, Title: Redact(n.Title), Type: n.Type, Source: n.Source,
 			Confidence: confidenceOf(n), Tags: redactAll(n.Tags), Aliases: redactAll(n.Aliases),
 			Refs: redactAll(n.Refs), Authoritative: n.Authoritative,
-			AuthoritativeSource: Redact(n.AuthoritativeSource), Body: Redact(n.Body),
+			AuthoritativeSource: Redact(n.AuthoritativeSource),
+			TotalLines:          len(mdparse.Lines(n.rawHead)), Body: Redact(n.Body),
 		}
 		for _, h := range n.Headings {
 			h.Text = Redact(h.Text)

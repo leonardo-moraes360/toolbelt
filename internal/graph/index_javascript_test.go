@@ -97,8 +97,8 @@ export default function handler() {
 }
 
 func callerTitlesContain(nodes []Node, title string) bool {
-	for _, n := range nodes {
-		if n.Title == title {
+	for i := range nodes {
+		if nodes[i].Title == title {
 			return true
 		}
 	}
@@ -106,10 +106,7 @@ func callerTitlesContain(nodes []Node, title string) bool {
 }
 
 func hasResolvedCallTarget(idx *Index, title, wantPkg string) bool {
-	byID := map[string]Node{}
-	for _, n := range idx.Nodes {
-		byID[n.ID] = n
-	}
+	byID := nodeIDs(idx)
 	for _, e := range idx.Edges {
 		if e.Type != EdgeCalls {
 			continue

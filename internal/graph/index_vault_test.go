@@ -29,9 +29,9 @@ func edgeExists(idx *Index, from, to string, typ EdgeType) bool {
 }
 
 func nodeByID(idx *Index, id string) (Node, bool) {
-	for _, n := range idx.Nodes {
-		if n.ID == id {
-			return n, true
+	for i := range idx.Nodes {
+		if idx.Nodes[i].ID == id {
+			return idx.Nodes[i], true
 		}
 	}
 	return Node{}, false
@@ -122,9 +122,10 @@ func checkVaultEdgesAndLeaks(t *testing.T, idx *Index) {
 			t.Errorf("missing edge %v", e)
 		}
 	}
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if strings.Contains(n.Title, "TOP SECRET") || strings.HasPrefix(n.ID, "note:.obsidian") || n.ID == "note:missing" {
-			t.Fatalf("unexpected node %+v", n)
+			t.Fatalf("unexpected node %+v", *n)
 		}
 	}
 }

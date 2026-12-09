@@ -8,8 +8,8 @@ import (
 
 func nodeIDs(idx *Index) map[string]Node {
 	m := map[string]Node{}
-	for _, n := range idx.Nodes {
-		m[n.ID] = n
+	for i := range idx.Nodes {
+		m[idx.Nodes[i].ID] = idx.Nodes[i]
 	}
 	return m
 }

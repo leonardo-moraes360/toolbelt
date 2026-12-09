@@ -134,6 +134,9 @@ func TestConceptNodeIngestionAndRepresents(t *testing.T) {
 	if hasNodeID(idx, "note:customer") {
 		t.Fatal("concept note must not also emit note:customer")
 	}
+	if sec, ok := nodeByID(idx, "section:.toolbelt/vault/customer.md#customer"); !ok || sec.StartLine <= 0 || sec.EndLine < sec.StartLine {
+		t.Fatalf("concept section missing line range: %+v (ok=%v)", sec, ok)
+	}
 	assertConceptEdges(t, idx)
 	assertConceptRedacted(t, idx, secret)
 

@@ -328,7 +328,7 @@ var graphExplainCmd = &cobra.Command{
 			if i > 0 {
 				fmt.Println()
 			}
-			fmt.Printf("%s  %s  %s\n", ex.Node.ID, ex.Node.Type, ex.Node.Path)
+			fmt.Printf("%s  %s  %s\n", ex.Node.ID, ex.Node.Type, nodeLocation(&ex.Node))
 			fmt.Printf("  output (%d):\n", ex.OutDegree)
 			printNeighbors(ex.Outgoing, ex.TruncatedOut, "→")
 			if ex.UnresolvedOut > 0 {
@@ -339,6 +339,16 @@ var graphExplainCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+func nodeLocation(n *graph.Node) string {
+	if n.Path == "" || n.StartLine <= 0 {
+		return n.Path
+	}
+	if n.EndLine >= n.StartLine {
+		return fmt.Sprintf("%s:%d-%d", n.Path, n.StartLine, n.EndLine)
+	}
+	return fmt.Sprintf("%s:%d", n.Path, n.StartLine)
 }
 
 func printNeighbors(ns []graph.Neighbor, truncated int, arrow string) {
@@ -505,7 +515,8 @@ func printGraphNodes(kind string, s *graph.Store, nodes []graph.Node) error {
 		fmt.Println("(empty)")
 		return nil
 	}
-	for _, n := range nodes {
+	for i := range nodes {
+		n := &nodes[i]
 		fmt.Printf("%-28s %-10s %s\n", n.ID, n.Type, n.Path)
 	}
 	return nil

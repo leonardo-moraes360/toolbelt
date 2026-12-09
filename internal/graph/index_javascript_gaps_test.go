@@ -225,7 +225,8 @@ export function beta() { return 3; }
 
 func hasFilePath(idx *Index, want string) bool {
 	want = filepath.ToSlash(want)
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if n.Type == NodeFile && filepath.ToSlash(n.Path) == want {
 			return true
 		}
@@ -235,7 +236,8 @@ func hasFilePath(idx *Index, want string) bool {
 
 func filePaths(idx *Index) []string {
 	var out []string
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if n.Type == NodeFile {
 			out = append(out, n.Path)
 		}
@@ -244,7 +246,8 @@ func filePaths(idx *Index) []string {
 }
 
 func hasImportTitle(idx *Index, title string) bool {
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if n.Type == NodePackage && n.Title == title {
 			return true
 		}
@@ -254,7 +257,8 @@ func hasImportTitle(idx *Index, title string) bool {
 
 func importTitles(idx *Index) []string {
 	var out []string
-	for _, n := range idx.Nodes {
+	for i := range idx.Nodes {
+		n := &idx.Nodes[i]
 		if n.Type == NodePackage && (strings.HasPrefix(n.Title, ".") || strings.HasPrefix(n.Title, "@/") || strings.HasPrefix(n.Title, "@")) {
 			out = append(out, n.Title)
 		}
@@ -283,10 +287,7 @@ func hasImportResolvedTo(idx *Index, rel string) bool {
 }
 
 func jsCallEdges(idx *Index) []string {
-	byID := map[string]Node{}
-	for _, n := range idx.Nodes {
-		byID[n.ID] = n
-	}
+	byID := nodeIDs(idx)
 	var out []string
 	for _, e := range idx.Edges {
 		if e.Type != EdgeCalls {

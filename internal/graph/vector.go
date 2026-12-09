@@ -36,8 +36,10 @@ const (
 	DefaultChunkBytes   = 1536
 	DefaultOverlapLines = 8
 
-	vectorMagic   = "TBVEC1"
-	vectorVersion = 1
+	vectorMagic = "TBVEC1"
+	// v1: fixed sliding line windows.
+	// v2: function/type/section-aligned chunking (same TBVEC1 record layout).
+	vectorVersion = 2
 	rrfK          = 60
 
 	// Read-side caps, so a hostile or corrupt header cannot make LoadVectors
@@ -367,6 +369,7 @@ func collectUnits(repoRoot string, idx *Index, o *VectorOptions) (units []unit, 
 		return nil, 0, 0, err
 	}
 	defer root.Close()
+	rangesByPath := fileNodeRanges(idx)
 	for _, rel := range unitFiles(idx) {
 		if secrets.Denied(rel) {
 			denied++
@@ -377,7 +380,7 @@ func collectUnits(repoRoot string, idx *Index, o *VectorOptions) (units []unit, 
 			continue
 		}
 		redacted, _ := secrets.Redact(text)
-		cs := chunkText(redacted, o.ChunkLines, o.ChunkBytes, o.OverlapLines)
+		cs := chunkFileForNodes(redacted, rangesByPath[rel], o.ChunkLines, o.ChunkBytes, o.OverlapLines)
 		if len(cs) == 0 {
 			continue
 		}
@@ -412,7 +415,11 @@ type segment struct {
 // than maxBytes is split into pieces cut at UTF-8 boundaries. Whitespace-only
 // chunks are skipped.
 func chunkText(text string, maxLines, maxBytes, overlap int) []chunk {
-	segs := splitSegments(text, maxBytes)
+	return chunkTextAt(text, 1, maxLines, maxBytes, overlap)
+}
+
+func chunkTextAt(text string, startLine, maxLines, maxBytes, overlap int) []chunk {
+	segs := splitSegmentsAt(text, startLine, maxBytes)
 	var out []chunk
 	for i := 0; i < len(segs); {
 		j, size := i, 0
@@ -438,11 +445,12 @@ func chunkText(text string, maxLines, maxBytes, overlap int) []chunk {
 	return out
 }
 
-// splitSegments splits text into lines (keeping the newline), cutting a line
-// longer than maxBytes into pieces at UTF-8 boundaries.
-func splitSegments(text string, maxBytes int) []segment {
+// splitSegmentsAt splits text into lines (keeping the newline), numbering from
+// startLine and cutting a line longer than maxBytes into pieces at UTF-8
+// boundaries.
+func splitSegmentsAt(text string, startLine, maxBytes int) []segment {
 	var segs []segment
-	line := 1
+	line := startLine
 	for rest := text; rest != ""; line++ {
 		l := rest
 		if i := strings.IndexByte(rest, '\n'); i >= 0 {
@@ -574,7 +582,7 @@ func decodeHeader(data []byte, maxChunks int) (VectorHeader, []byte, error) {
 		return h, nil, invalid("bad header")
 	}
 	p = p[hl:]
-	if h.V != vectorVersion || h.Dims <= 0 || h.Dims > maxVectorDims || h.Count < 0 {
+	if h.V < 1 || h.V > vectorVersion || h.Dims <= 0 || h.Dims > maxVectorDims || h.Count < 0 {
 		return h, nil, invalid("bad header fields")
 	}
 	if maxChunks > 0 && h.Count > maxChunks {
@@ -707,8 +715,8 @@ func semanticRanking(ctx context.Context, idx *Index, store *VectorStore, emb em
 		return nil, nil
 	}
 	info := emb.Info()
-	if info.ModelSHA256 != store.Header.ModelSHA256 || info.Dims != store.Header.Dims {
-		return nil, fmt.Errorf("%w: store built with another model", ErrVectorsStale)
+	if store.Header.V != vectorVersion || info.ModelSHA256 != store.Header.ModelSHA256 || info.Dims != store.Header.Dims {
+		return nil, fmt.Errorf("%w: store built with another model or format", ErrVectorsStale)
 	}
 	vecs, _, err := emb.Embed(ctx, embed.KindQuery, []string{query})
 	if err != nil {

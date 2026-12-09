@@ -182,14 +182,18 @@ do caminho, arquivo regular, teto de tamanho).
 IDs de nó em Go: um pacote é `pkg:<import path>` (o path do módulo no `go.mod`
 mais próximo mais o diretório; o diretório relativo à raiz quando não há
 `go.mod`), então cada `package main` de `cmd/*` é um nó próprio. Uma função é
-`func:<import path>.<Nome>` e um método `func:<import path>.<Recv>.<Nome>`
-(ponteiro e parâmetros de tipo removidos do receptor). Chamadas por import
-resolvem para o ID do pacote importado, e `recv.m()` dentro de um método
-resolve para o método do mesmo receptor. `callers --function Nome` ainda casa
-um método pelo nome simples. Os índices gravados levam `"version": 2`; um
-índice sem ele (ou mais antigo) é lido como desatualizado e reconstruído no
-próximo `tb graph index`. **Quebra de IDs gravados:** `func:main.Run` e
-`pkg:main` de builds anteriores deixam de existir.
+`func:<import path>.<Nome>`, um método `func:<import path>.<Recv>.<Nome>`
+(ponteiro e parâmetros de tipo removidos do receptor) e uma declaração de tipo
+`class:<import path>.<Nome>` (`type: "class"`). Chamadas por import resolvem
+para o ID do pacote importado, e `recv.m()` dentro de um método resolve para o
+método do mesmo receptor. `callers --function Nome` ainda casa um método pelo
+nome simples. Nós indexados de símbolos e seções (funções/métodos/tipos Go,
+seções Markdown/HTML/vault e funções/classes de outras linguagens) levam
+`start_line` e `end_line` inclusivos a partir de 1 (`omitempty`). Os índices
+gravados levam `"version": 3`; um índice sem ele (ou mais antigo, incluindo
+v1/v2) é lido como desatualizado e reconstruído no próximo `tb graph index`.
+**Quebra de IDs gravados:** `func:main.Run` e `pkg:main` de builds anteriores
+deixam de existir.
 
 Frescor do índice: cada `graph.json` guarda um `fingerprint` (mtime+tamanho dos
 arquivos indexáveis). Em `search`/`callers`/`deps`/`impact`/`explain`/`path`/`stats`, se o
@@ -294,10 +298,11 @@ Flags:
   --limit <n>         Maximum explained nodes (default: 5)
 ```
 
-Mostra o nó com as arestas de saída e entrada (`source`, `confidence`). O nó
-resolve por ID exato → título exato → alias de conceito → sufixo de função → arquivo/pacote.
-Chamadas cujo alvo não tem nó no índice (stdlib, receptor não resolvido) são
-contadas em `unresolved_out`. Até 50 vizinhos por sentido (`truncated_*`).
+Mostra o nó (com `path:start-end` quando há intervalo de linhas) e as arestas
+de saída e entrada (`source`, `confidence`). O nó resolve por ID exato → título
+exato → alias de conceito → sufixo de função → arquivo/pacote. Chamadas cujo
+alvo não tem nó no índice (stdlib, receptor não resolvido) são contadas em
+`unresolved_out`. Até 50 vizinhos por sentido (`truncated_*`).
 
 **`tb graph stats`:** mostra contagens de nós/arestas por tipo mais `edge_lint_issues` (validação determinística de domínio/imagem em Go puro sobre cada `EdgeType`; `edge_lint_details` entra no JSON quando houver violações).
 
@@ -380,7 +385,7 @@ graph:
 
 - `graph.vector.enabled` (padrão `false`); `graph.embed.model` é um path absoluto para um arquivo GGUF e `graph.embed.model_sha256` é obrigatório.
 - `graph.embed.threads` tem padrão min(4, NumCPU), `graph.embed.timeout` `2m`; `graph.vector.max_chunks` 50000; `chunk_lines`/`chunk_bytes`/`overlap_lines` 40/1536/8.
-- O filho de embedding `tb __graph-embed` roda em sandbox (Landlock + seccomp: sem sockets, workdir vazio e só leitura, tmp privado, `HOME` vazio, env mínimo). Arquivos da deny list (segredos) nunca viram embedding, e cada arquivo é redigido por inteiro antes de virar chunks. `graph.embed.allow_unsandboxed: true` deixa o filho rodar sem a sandbox completa (aviso `embed_unsandboxed`).
+- O filho de embedding `tb __graph-embed` roda em sandbox (Landlock + seccomp: sem sockets, workdir vazio e só leitura, tmp privado, `HOME` vazio, env mínimo). Arquivos da deny list (segredos) nunca viram embedding, e cada arquivo é redigido por inteiro antes de virar chunks; quando os nós trazem `start_line`..`end_line`, os chunks alinham nas fronteiras de funções/tipos/seções (`graph.vec` `v: 2`, reconstruindo arquivos `v: 1` com `--vectors`). `graph.embed.allow_unsandboxed: true` deixa o filho rodar sem a sandbox completa (aviso `embed_unsandboxed`).
 - Motivos: `vectors_disabled`, `vectors_stale`, `vectors_invalid`, `vectors_too_many`, `model_path`, `model_mismatch`, `model_unsupported`, `embed_unavailable`, `embed_unsandboxed`, `embed_protocol`, `embed_crashed`, `embed_timeout`, `config_untrusted`. Um build sem `embednative` responde `embed_unavailable`.
 - MCP: o `tb_graph_search` aceita `mode` (`lexical`|`semantic`|`hybrid`, padrão `lexical`) e devolve o mesmo JSON da CLI (`mode`, `stale_vectors`, nós com `lines`, `score_semantic`, `rank_lexical`, `rank_semantic`, `score_fused`) mais um array `warnings`; o `tb_graph_index` aceita `vectors` (booleano, padrão `false`) e o payload ganha as estatísticas `vectors`. Sem eles a saída não muda. As consultas pelo MCP nunca reindexam os vetores. Os erros usam os mesmos motivos, com os avisos anexados ao texto do erro.
 - O `tb mcp` mantém um filho de embedding aquecido por servidor: reaproveitado entre consultas, reiniciado quando a config de embed muda ou o filho quebra, morto depois de 5 minutos ocioso e na saída.

@@ -48,8 +48,8 @@ func SourceFingerprint(root string, opts *BuildOptions) (string, error) {
 		if srcErr != nil {
 			continue
 		}
-		for _, n := range ns {
-			fw.lines = append(fw.lines, "nodesource|"+n.ID+"|"+string(n.Type))
+		for i := range ns {
+			fw.lines = append(fw.lines, "nodesource|"+ns[i].ID+"|"+string(ns[i].Type))
 		}
 	}
 	lines := fw.lines
