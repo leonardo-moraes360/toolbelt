@@ -398,6 +398,10 @@
       "tier": "experimental"
     },
     {
+      "path": "tb bus channel close",
+      "tier": "experimental"
+    },
+    {
       "path": "tb bus channel create",
       "tier": "experimental",
       "flags": [
@@ -436,7 +440,14 @@
     },
     {
       "path": "tb bus channel list",
-      "tier": "experimental"
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "open",
+          "type": "bool",
+          "default": "false"
+        }
+      ]
     },
     {
       "path": "tb bus channel show",
@@ -455,6 +466,16 @@
           "name": "channel",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "default": "false"
+        },
+        {
+          "name": "path",
+          "type": "stringSlice",
+          "default": "[]"
         }
       ]
     },
@@ -641,6 +662,37 @@
       ]
     },
     {
+      "path": "tb bus release",
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "as",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "epoch",
+          "type": "int64",
+          "default": "0"
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "default": "false"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "default": "manual"
+        }
+      ]
+    },
+    {
       "path": "tb bus run",
       "tier": "experimental",
       "flags": [
@@ -711,6 +763,11 @@
           "default": ""
         },
         {
+          "name": "dep",
+          "type": "stringSlice",
+          "default": "[]"
+        },
+        {
           "name": "idempotency-key",
           "type": "string",
           "default": ""
@@ -719,6 +776,11 @@
           "name": "parent",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "path",
+          "type": "stringSlice",
+          "default": "[]"
         },
         {
           "name": "payload",
@@ -742,6 +804,27 @@
         },
         {
           "name": "type",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "path": "tb bus tasks",
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "owner",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "thread",
           "type": "string",
           "default": ""
         }

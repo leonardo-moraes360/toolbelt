@@ -155,6 +155,8 @@ func registerBusTools() {
 				"type":            {Type: "string", Description: "task.assign|task.status|query|reply|ack|urgent"},
 				"thread":          {Type: "string", Description: "Thread (e.g. TKT-001)"},
 				"parent":          {Type: "string", Description: "task.assign only: the parent thread you hold (claim it first), so this sub-task joins its delegation tree; the broker checks ownership, depth (max 3) and open children (max 8)"},
+				"deps":            {Type: "array", Items: &Property{Type: "string"}, Description: "task.assign only: dependency thread IDs that must complete before this thread can be claimed"},
+				"paths":           {Type: "array", Items: &Property{Type: "string"}, Description: "task.assign only: repo-relative paths or globs touched by this task (warns on overlaps across open tasks/claims)"},
 				"causation_id":    {Type: "string", Description: "ID of the message that caused this one"},
 				"idempotency_key": {Type: "string", Description: "Per-sender dedupe key"},
 				"ttl":             {Type: "string", Description: "Duration (e.g. 30m)"},
@@ -180,18 +182,40 @@ func registerBusTools() {
 		},
 		Handler: handleBusRecv,
 	})
+	registerBusClaimTools(&chProp)
+	registerBusLeaseTools(&chProp)
+}
+
+func registerBusClaimTools(chProp *Property) {
 	Register(&Tool{
 		Name:        "tb_bus_claim",
-		Description: "Claims the thread/ticket as sole owner and returns its epoch, which complete needs (parity with tb bus claim)",
+		Description: "Claims the thread/ticket as sole owner (optionally reserving repo-relative paths) and returns its epoch, which complete needs (parity with tb bus claim)",
 		InputSchema: &InputSchema{
 			Type: "object",
 			Properties: map[string]Property{
-				"channel": chProp,
+				"channel": *chProp,
 				"thread":  {Type: "string", Description: "Thread (e.g. TKT-001)"},
+				"paths":   {Type: "array", Items: &Property{Type: "string"}, Description: "Optional repo-relative paths or globs to reserve with this claim (fails closed on overlap with another active claim unless force is true)"},
+				"force":   {Type: "boolean", Description: "Override active path-overlap conflicts with other claims", Default: false},
 			},
 			Required: []string{"thread"},
 		},
 		Handler: handleBusClaim,
+	})
+	Register(&Tool{
+		Name:        "tb_bus_release",
+		Description: "Releases this connection's own held claim so another agent can take it over and frees its path reservations (parity with tb bus release; cannot release another agent's claim)",
+		InputSchema: &InputSchema{
+			Type: "object",
+			Properties: map[string]Property{
+				"channel": *chProp,
+				"thread":  {Type: "string", Description: "Thread (e.g. TKT-001)"},
+				"epoch":   {Type: "integer", Description: "Optional epoch fence (fails with lease_lost if the claim epoch changed)"},
+				"reason":  {Type: "string", Description: "Optional release reason ([a-z_], default manual)"},
+			},
+			Required: []string{"thread"},
+		},
+		Handler: handleBusRelease,
 	})
 	Register(&Tool{
 		Name:        "tb_bus_complete",
@@ -199,7 +223,7 @@ func registerBusTools() {
 		InputSchema: &InputSchema{
 			Type: "object",
 			Properties: map[string]Property{
-				"channel": chProp,
+				"channel": *chProp,
 				"thread":  {Type: "string", Description: "Thread (e.g. TKT-001)"},
 				"epoch":   {Type: "integer", Description: "Epoch returned by tb_bus_claim"},
 				"result":  {Type: "object", Description: "Result (verdict, commit, refs)"},
@@ -208,11 +232,10 @@ func registerBusTools() {
 		},
 		Handler: handleBusComplete,
 	})
-	registerBusLeaseTools(&chProp)
 }
 
-// registerBusLeaseTools registers the B2 tools (docs/bus-lease.md R4, R8);
-// the watchdog is CLI only.
+// registerBusLeaseTools registers the B2/coordination read tools (docs/bus-lease.md R4, R8);
+// channel create/close/extend, invites and watchdog are CLI only.
 func registerBusLeaseTools(chProp *Property) {
 	Register(&Tool{
 		Name: "tb_bus_heartbeat",
@@ -223,9 +246,23 @@ func registerBusLeaseTools(chProp *Property) {
 	})
 	Register(&Tool{
 		Name:        "tb_bus_status",
-		Description: "Agents of this connection's channel (alive, last_seen; no Agent Cards) and open claims (owner, epoch, state held/expired/released/revoked, outcome null/expired/revoked/taken_over) (parity with tb bus channel show)",
+		Description: "Agents of this connection's channel (alive, last_seen; no Agent Cards) and open claims (owner, epoch, state held/expired/released/revoked, outcome null/expired/released/revoked/taken_over) (parity with tb bus channel show)",
 		InputSchema: &InputSchema{Type: "object", Properties: map[string]Property{"channel": *chProp}},
 		Handler:     handleBusStatus,
+	})
+	Register(&Tool{
+		Name:        "tb_bus_tasks",
+		Description: "Lists tasks and claims in this connection's channel with state, owner, lease expiry, deps, blocked_by, paths and parent; carries no payloads, results, tokens or Agent Card sessions (parity with tb bus tasks)",
+		InputSchema: &InputSchema{
+			Type: "object",
+			Properties: map[string]Property{
+				"channel": *chProp,
+				"state":   {Type: "string", Description: "Filter by state (open|blocked|assigned|claimed|expired|released|completed|revoked)"},
+				"owner":   {Type: "string", Description: "Filter by claim owner (agent name or agent:<name>)"},
+				"thread":  {Type: "string", Description: "Filter to one thread"},
+			},
+		},
+		Handler: handleBusTasks,
 	})
 }
 
@@ -245,6 +282,19 @@ func handleBusStatus(_ context.Context, args map[string]any) (any, error) {
 	}
 	defer s.Close()
 	return s.Status(m.Channel)
+}
+
+func handleBusTasks(_ context.Context, args map[string]any) (any, error) {
+	s, m, err := busMemberFromArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	return s.Tasks(m.Channel, bus.TasksFilter{
+		State:  StringArg(args, "state"),
+		Owner:  StringArg(args, "owner"),
+		Thread: StringArg(args, "thread"),
+	})
 }
 
 // RunBusHeartbeats heartbeats every bus session bound to this MCP
@@ -373,6 +423,8 @@ func handleBusSend(_ context.Context, args map[string]any) (any, error) {
 		Type:           bus.Type(StringArg(args, "type")),
 		Thread:         StringArg(args, "thread"),
 		Parent:         StringArg(args, "parent"),
+		Deps:           StringSliceArg(args, "deps", nil),
+		Paths:          StringSliceArg(args, "paths", nil),
 		CausationID:    StringArg(args, "causation_id"),
 		IdempotencyKey: StringArg(args, "idempotency_key"),
 		TTL:            StringArg(args, "ttl"),
@@ -381,7 +433,11 @@ func handleBusSend(_ context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return busText(map[string]any{"envelope": bus.Wrap(&res.Message), "duplicate": res.Duplicate})
+	out := map[string]any{"envelope": bus.Wrap(&res.Message), "duplicate": res.Duplicate}
+	if len(res.Overlaps) > 0 {
+		out["overlaps"] = res.Overlaps
+	}
+	return busText(out)
 }
 
 func handleBusRecv(ctx context.Context, args map[string]any) (any, error) {
@@ -416,7 +472,23 @@ func handleBusClaim(_ context.Context, args map[string]any) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	return s.ClaimThread(m, StringArg(args, "thread"))
+	return s.ClaimThreadWithOptions(m, StringArg(args, "thread"), bus.ClaimOptions{
+		Paths: StringSliceArg(args, "paths", nil),
+		Force: BoolArg(args, "force", false),
+	})
+}
+
+func handleBusRelease(_ context.Context, args map[string]any) (any, error) {
+	s, m, err := busMemberFromArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	return s.Release(m, StringArg(args, "thread"), bus.ReleaseOptions{
+		Epoch:  int64(IntArg(args, "epoch", 0)),
+		Reason: StringArg(args, "reason"),
+		Force:  false, // MCP never allows releasing another agent's claim
+	})
 }
 
 func handleBusComplete(_ context.Context, args map[string]any) (any, error) {
@@ -440,6 +512,9 @@ func handleBusComplete(_ context.Context, args map[string]any) (any, error) {
 	out := map[string]any{"claim": res.Claim, "envelope": bus.Wrap(&res.Message)}
 	if len(res.OpenChildren) > 0 {
 		out["open_children"] = res.OpenChildren
+	}
+	if len(res.Unblocked) > 0 {
+		out["unblocked"] = res.Unblocked
 	}
 	return busText(out)
 }
@@ -466,7 +541,7 @@ func BindBusSession(root, channel, name string) error {
 const heartbeatRetry = 5 * time.Second
 
 func heartbeatBackoff(err error) time.Duration {
-	if errors.Is(err, bus.ErrUnauthorized) || errors.Is(err, bus.ErrChannelExpired) {
+	if errors.Is(err, bus.ErrUnauthorized) || errors.Is(err, bus.ErrChannelExpired) || errors.Is(err, bus.ErrChannelClosed) {
 		return time.Minute
 	}
 	return heartbeatRetry

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 )
 
 // Node states, in the order they are decided (docs/specs/agent-hierarchy.md R12).
@@ -60,9 +61,10 @@ func (r connReader) Query(q string, a ...any) (*sql.Rows, error) {
 func (r connReader) QueryRow(q string, a ...any) *sql.Row { return r.c.QueryRowContext(r.ctx, q, a...) }
 
 type assignInfo struct {
-	seq    int64
-	by, id string
-	live   bool // some task.assign on the thread has not expired by ttl
+	seq       int64
+	by, id    string
+	live      bool // some task.assign on the thread has not expired by ttl
+	createdAt time.Time
 }
 
 // Tree builds the delegation trees of a channel. root limits the result to

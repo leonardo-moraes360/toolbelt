@@ -19,11 +19,11 @@ import (
 )
 
 // SchemaVersion is stored in PRAGMA user_version.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 // Literal so the query is static; TestSchemaVersionPragma keeps it in sync
 // with SchemaVersion.
-const setSchemaVersion = `PRAGMA user_version = 4`
+const setSchemaVersion = `PRAGMA user_version = 5`
 
 // ErrInvalidInvite is the generic answer for a missing, used, expired or
 // other-channel invite (deliberately does not reveal which).
@@ -38,7 +38,8 @@ CREATE TABLE channels (
 	owner      TEXT NOT NULL,
 	created_at INTEGER NOT NULL,
 	expires_at INTEGER,
-	lease_ns   INTEGER NOT NULL DEFAULT 120000000000
+	lease_ns   INTEGER NOT NULL DEFAULT 120000000000,
+	closed_at  INTEGER
 );
 CREATE TABLE invites (
 	code_hash  TEXT PRIMARY KEY,
@@ -75,24 +76,29 @@ CREATE TABLE messages (
 	expires_at      INTEGER,
 	payload         TEXT NOT NULL,
 	created_at      INTEGER NOT NULL,
-	parent          TEXT
+	parent          TEXT,
+	deps            TEXT,
+	paths           TEXT
 );
 CREATE UNIQUE INDEX messages_idem ON messages(channel, sender, idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX messages_channel_seq ON messages(channel, seq);
 CREATE TABLE claims (
-	channel      TEXT NOT NULL REFERENCES channels(name),
-	thread       TEXT NOT NULL,
-	owner        TEXT NOT NULL,
-	claimed_at   INTEGER NOT NULL,
-	completed_at INTEGER,
-	result_id    TEXT,
-	epoch        INTEGER NOT NULL DEFAULT 1,
-	released_at  INTEGER,
-	prev_owner   TEXT,
-	revoked_at   INTEGER,
-	revoked_by   TEXT,
-	revoke_reason TEXT,
-	confinement  TEXT,
+	channel        TEXT NOT NULL REFERENCES channels(name),
+	thread         TEXT NOT NULL,
+	owner          TEXT NOT NULL,
+	claimed_at     INTEGER NOT NULL,
+	completed_at   INTEGER,
+	result_id      TEXT,
+	epoch          INTEGER NOT NULL DEFAULT 1,
+	released_at    INTEGER,
+	prev_owner     TEXT,
+	revoked_at     INTEGER,
+	revoked_by     TEXT,
+	revoke_reason  TEXT,
+	confinement    TEXT,
+	released_by    TEXT,
+	release_reason TEXT,
+	paths          TEXT,
 	PRIMARY KEY (channel, thread)
 );
 `
@@ -184,38 +190,50 @@ func (s *Store) migrate() error {
 		case v == SchemaVersion:
 			return nil
 		case v == 0:
-			// Two static literals, not one concatenated string, so the
-			// statements stay plain constants (no formatted SQL).
-			if _, err := tx.Exec(schema); err != nil {
-				return fmt.Errorf("creating schema: %w", err)
-			}
-			if _, err := tx.Exec(linksSchema); err != nil {
-				return fmt.Errorf("creating schema: %w", err)
-			}
-			_, err := tx.Exec(setSchemaVersion)
-			return err
+			return initFreshSchema(tx)
 		case v > 0 && v < SchemaVersion:
-			// One-way chain in a single IMMEDIATE transaction: a failed step
-			// rolls back and leaves the old version untouched.
-			if v == 1 {
-				if err := migrateV1(tx, s.nowNS()); err != nil {
-					return err
-				}
-			}
-			if v <= 2 {
-				if err := migrateV2(tx); err != nil {
-					return err
-				}
-			}
-			if err := migrateV3(tx); err != nil {
-				return err
-			}
-			_, err := tx.Exec(setSchemaVersion)
-			return err
+			return s.migrateFrom(tx, v)
 		default:
 			return fmt.Errorf("unknown bus schema v%d (this tb supports v%d)", v, SchemaVersion)
 		}
 	})
+}
+
+func initFreshSchema(tx *sql.Tx) error {
+	// Static literals, not one concatenated string, so the statements stay
+	// plain constants (no formatted SQL).
+	for _, stmt := range []string{schema, linksSchema, coordSchema} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("creating schema: %w", err)
+		}
+	}
+	_, err := tx.Exec(setSchemaVersion)
+	return err
+}
+
+// migrateFrom runs the one-way chain in the caller's IMMEDIATE transaction:
+// a failed step rolls back and leaves the old version untouched.
+func (s *Store) migrateFrom(tx *sql.Tx, v int) error {
+	if v == 1 {
+		if err := migrateV1(tx, s.nowNS()); err != nil {
+			return err
+		}
+	}
+	if v <= 2 {
+		if err := migrateV2(tx); err != nil {
+			return err
+		}
+	}
+	if v <= 3 {
+		if err := migrateV3(tx); err != nil {
+			return err
+		}
+	}
+	if err := migrateV4(tx); err != nil {
+		return err
+	}
+	_, err := tx.Exec(setSchemaVersion)
+	return err
 }
 
 func (s *Store) tx(fn func(tx *sql.Tx) error) error {
@@ -239,6 +257,7 @@ type Channel struct {
 	Owner     string        `json:"owner"`
 	CreatedAt time.Time     `json:"created_at"`
 	ExpiresAt *time.Time    `json:"expires_at,omitempty"`
+	ClosedAt  *time.Time    `json:"closed_at,omitempty"`
 	Lease     time.Duration `json:"lease_ns"`
 }
 
@@ -361,25 +380,15 @@ const MaxChannelTTL = 10 * 365 * 24 * time.Hour
 var ErrChannelExpired = errors.New("channel expired")
 
 func activeChannel(q queryRower, name string, now int64) (Channel, error) {
-	var ch Channel
-	var created, lease int64
-	var exp sql.NullInt64
-	err := q.QueryRow(`SELECT name, owner, created_at, expires_at, lease_ns FROM channels WHERE name = ?`, name).
-		Scan(&ch.Name, &ch.Owner, &created, &exp, &lease)
-	ch.Lease = time.Duration(lease)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Channel{}, fmt.Errorf("channel %q does not exist", name)
-	}
+	ch, err := readChannel(q, name)
 	if err != nil {
 		return Channel{}, err
 	}
-	ch.CreatedAt = fromNS(created)
-	if exp.Valid {
-		t := fromNS(exp.Int64)
-		ch.ExpiresAt = &t
-		if now >= exp.Int64 {
-			return ch, fmt.Errorf("%w: %q", ErrChannelExpired, name)
-		}
+	if ch.ClosedAt != nil {
+		return ch, fmt.Errorf("%w: channel %q is closed", ErrChannelClosed, name)
+	}
+	if ch.ExpiresAt != nil && now >= ch.ExpiresAt.UnixNano() {
+		return ch, fmt.Errorf("%w: %q", ErrChannelExpired, name)
 	}
 	return ch, nil
 }
@@ -390,8 +399,8 @@ func (s *Store) ActiveChannel(name string) (Channel, error) {
 }
 
 // ExtendChannel sets expiry to now + ttl (0 = never). Also works on an
-// expired channel: sessions, bound invites and history survive. Human-only
-// (CLI), like create/invite.
+// expired channel: sessions, bound invites and history survive. Refuses a
+// closed channel. Human-only (CLI), like create/invite.
 func (s *Store) ExtendChannel(name string, ttl time.Duration) (Channel, error) {
 	if ttl < 0 || ttl > MaxChannelTTL {
 		return Channel{}, fmt.Errorf("ttl must be between 0 and %s", MaxChannelTTL)
@@ -399,18 +408,19 @@ func (s *Store) ExtendChannel(name string, ttl time.Duration) (Channel, error) {
 	var ch Channel
 	err := s.tx(func(tx *sql.Tx) error {
 		now := s.nowNS()
+		cur, err := readChannel(tx, name)
+		if err != nil {
+			return err
+		}
+		if cur.ClosedAt != nil {
+			return fmt.Errorf("%w: channel %q is closed", ErrChannelClosed, name)
+		}
 		var exp sql.NullInt64
 		if ttl > 0 {
 			exp = sql.NullInt64{Int64: now + int64(ttl), Valid: true}
 		}
-		r, err := tx.Exec(`UPDATE channels SET expires_at = ? WHERE name = ?`, exp, name)
-		if err != nil {
+		if _, err := tx.Exec(`UPDATE channels SET expires_at = ? WHERE name = ?`, exp, name); err != nil {
 			return err
-		}
-		if n, err := r.RowsAffected(); err != nil {
-			return err
-		} else if n == 0 {
-			return fmt.Errorf("channel %q does not exist", name)
 		}
 		ch, err = activeChannel(tx, name, now)
 		return err
@@ -419,28 +429,7 @@ func (s *Store) ExtendChannel(name string, ttl time.Duration) (Channel, error) {
 }
 
 func (s *Store) Channels() ([]Channel, error) {
-	rows, err := s.db.Query(`SELECT name, owner, created_at, expires_at, lease_ns FROM channels ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Channel{}
-	for rows.Next() {
-		var ch Channel
-		var created, lease int64
-		var exp sql.NullInt64
-		if err := rows.Scan(&ch.Name, &ch.Owner, &created, &exp, &lease); err != nil {
-			return nil, err
-		}
-		ch.Lease = time.Duration(lease)
-		ch.CreatedAt = fromNS(created)
-		if exp.Valid {
-			t := fromNS(exp.Int64)
-			ch.ExpiresAt = &t
-		}
-		out = append(out, ch)
-	}
-	return out, rows.Err()
+	return s.ChannelsFiltered(false)
 }
 
 type Member struct {
@@ -670,7 +659,9 @@ type AgentInfo struct {
 type SendInput struct {
 	To             string
 	Thread         string
-	Parent         string // task.assign only; see checkParent
+	Parent         string   // task.assign only; see checkParent
+	Deps           []string // task.assign only; enforced on claim (O8)
+	Paths          []string // task.assign only; normalized repo-relative paths/globs (O11/O12)
 	Type           Type
 	CausationID    string
 	IdempotencyKey string
@@ -679,8 +670,9 @@ type SendInput struct {
 }
 
 type SendResult struct {
-	Message   Message `json:"message"`
-	Duplicate bool    `json:"duplicate"`
+	Message   Message       `json:"message"`
+	Duplicate bool          `json:"duplicate"`
+	Overlaps  []PathOverlap `json:"overlaps,omitempty"`
 }
 
 func (s *Store) Send(m Member, in *SendInput) (SendResult, error) {
@@ -691,7 +683,8 @@ func (s *Store) Send(m Member, in *SendInput) (SendResult, error) {
 	var res SendResult
 	err = s.tx(func(tx *sql.Tx) error {
 		now := s.nowNS()
-		if _, err := activeChannel(tx, m.Channel, now); err != nil {
+		ch, err := activeChannel(tx, m.Channel, now)
+		if err != nil {
 			return err
 		}
 		if prev, ok, err := findIdempotent(tx, m, in.IdempotencyKey); err != nil || ok {
@@ -707,9 +700,16 @@ func (s *Store) Send(m Member, in *SendInput) (SendResult, error) {
 		if err != nil {
 			return err
 		}
+		if err := checkDepsNoCycle(tx, m.Channel, in.Thread, v.deps); err != nil {
+			return err
+		}
+		overlaps, err := findTaskPathOverlaps(tx, m.Channel, in.Thread, v.paths, ch.Lease, now)
+		if err != nil {
+			return err
+		}
 		msg, err := insertMessage(tx, m.Channel, m.ID(), strings.TrimSpace(in.To), in.Thread, in.Parent, in.Type,
-			in.CausationID, in.IdempotencyKey, in.TTL, v.ttl, v.payload, now)
-		res = SendResult{Message: msg}
+			in.CausationID, in.IdempotencyKey, in.TTL, v.ttl, v.payload, now, v.deps, v.paths)
+		res = SendResult{Message: msg, Overlaps: overlaps}
 		if err != nil {
 			return err
 		}
@@ -717,6 +717,12 @@ func (s *Store) Send(m Member, in *SendInput) (SendResult, error) {
 			if err := insertLink(tx, m.Channel, in.Thread, in.Parent, link.depth, msg.ID, now); err != nil {
 				return err
 			}
+		}
+		if err := insertTaskDeps(tx, m.Channel, in.Thread, v.deps); err != nil {
+			return err
+		}
+		if err := insertTaskPaths(tx, m.Channel, in.Thread, v.paths); err != nil {
+			return err
 		}
 		return touch(tx, m, now)
 	})
@@ -727,6 +733,8 @@ type validSend struct {
 	kind, target string
 	ttl          time.Duration
 	payload      []byte
+	deps         []string
+	paths        []string
 }
 
 func validateSend(m Member, in *SendInput) (validSend, error) {
@@ -745,6 +753,12 @@ func validateSend(m Member, in *SendInput) (validSend, error) {
 		return v, err
 	}
 	if err := validateParentShape(in); err != nil {
+		return v, err
+	}
+	if v.deps, err = normalizeDeps(in); err != nil {
+		return v, err
+	}
+	if v.paths, err = validatePathsForSend(in); err != nil {
 		return v, err
 	}
 	for _, r := range [][2]string{{"thread", in.Thread}, {"parent", in.Parent}, {"idempotency_key", in.IdempotencyKey}, {"causation_id", in.CausationID}} {
@@ -788,7 +802,7 @@ func requireAgent(tx *sql.Tx, channel, name string) error {
 	return nil
 }
 
-func insertMessage(tx *sql.Tx, channel, from, to, thread, parent string, typ Type, causation, idem, ttlText string, ttl time.Duration, payload []byte, now int64) (Message, error) {
+func insertMessage(tx *sql.Tx, channel, from, to, thread, parent string, typ Type, causation, idem, ttlText string, ttl time.Duration, payload []byte, now int64, deps, paths []string) (Message, error) {
 	id, err := NewULID(fromNS(now))
 	if err != nil {
 		return Message{}, err
@@ -797,9 +811,9 @@ func insertMessage(tx *sql.Tx, channel, from, to, thread, parent string, typ Typ
 	if ttl > 0 {
 		exp = sql.NullInt64{Int64: now + int64(ttl), Valid: true}
 	}
-	r, err := tx.Exec(`INSERT INTO messages(id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, expires_at, payload, created_at, parent)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, channel, from, to, nullStr(thread), string(typ), nullStr(causation), nullStr(idem), nullStr(ttlText), exp, string(payload), now, nullStr(parent))
+	r, err := tx.Exec(`INSERT INTO messages(id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, expires_at, payload, created_at, parent, deps, paths)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, channel, from, to, nullStr(thread), string(typ), nullStr(causation), nullStr(idem), nullStr(ttlText), exp, string(payload), now, nullStr(parent), encodeStringList(deps), encodeStringList(paths))
 	if err != nil {
 		return Message{}, err
 	}
@@ -808,34 +822,36 @@ func insertMessage(tx *sql.Tx, channel, from, to, thread, parent string, typ Typ
 		return Message{}, err
 	}
 	return Message{
-		ID: id, Seq: seq, V: Version, Channel: channel, From: from, To: to, Thread: thread, Parent: parent, Type: typ,
+		ID: id, Seq: seq, V: Version, Channel: channel, From: from, To: to, Thread: thread, Parent: parent, Deps: deps, Paths: paths, Type: typ,
 		CausationID: causation, IdempotencyKey: idem, TTL: ttlText, Payload: payload, CreatedAt: fromNS(now),
 	}, nil
 }
 
 func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
 
-const selectMessage = `SELECT seq, id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, payload, created_at, parent FROM messages`
+const selectMessage = `SELECT seq, id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, payload, created_at, parent, deps, paths FROM messages`
 
 // Full queries as constants: placeholders only, values go in args.
 const (
 	selectIdempotent = selectMessage + ` WHERE channel = ? AND sender = ? AND idempotency_key = ?`
-	selectInbox      = `SELECT seq, id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, payload, created_at, parent FROM messages WHERE channel = ? AND seq > ? AND sender <> ? AND (recipient = ? OR recipient = ? OR substr(recipient, 1, 6) = 'topic:') AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq LIMIT ?`
+	selectInbox      = `SELECT seq, id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, payload, created_at, parent, deps, paths FROM messages WHERE channel = ? AND seq > ? AND sender <> ? AND (recipient = ? OR recipient = ? OR substr(recipient, 1, 6) = 'topic:') AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq LIMIT ?`
 )
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanMessage(r rowScanner) (Message, error) {
 	var m Message
-	var thread, causation, idem, ttl, parent sql.NullString
+	var thread, causation, idem, ttl, parent, deps, paths sql.NullString
 	var payload string
 	var created int64
-	if err := r.Scan(&m.Seq, &m.ID, &m.Channel, &m.From, &m.To, &thread, &m.Type, &causation, &idem, &ttl, &payload, &created, &parent); err != nil {
+	if err := r.Scan(&m.Seq, &m.ID, &m.Channel, &m.From, &m.To, &thread, &m.Type, &causation, &idem, &ttl, &payload, &created, &parent, &deps, &paths); err != nil {
 		return Message{}, err
 	}
 	m.V = Version
 	m.Thread, m.CausationID, m.IdempotencyKey, m.TTL = thread.String, causation.String, idem.String, ttl.String
 	m.Parent = parent.String
+	m.Deps = decodeStringList(deps)
+	m.Paths = decodeStringList(paths)
 	m.Payload = json.RawMessage(payload)
 	m.CreatedAt = fromNS(created)
 	return m, nil
@@ -975,24 +991,28 @@ type Claim struct {
 	ResultID    string     `json:"result_id,omitempty"`
 	// Epoch fences complete (docs/bus-lease.md): it rises on every claim
 	// after a release or a takeover.
-	Epoch      int64      `json:"epoch"`
-	ReleasedAt *time.Time `json:"released_at,omitempty"`
-	PrevOwner  string     `json:"prev_owner,omitempty"`
+	Epoch         int64      `json:"epoch"`
+	ReleasedAt    *time.Time `json:"released_at,omitempty"`
+	ReleasedBy    string     `json:"released_by,omitempty"`
+	ReleaseReason string     `json:"release_reason,omitempty"`
+	PrevOwner     string     `json:"prev_owner,omitempty"`
 	// Revoked threads are closed for good (docs/bus-router.md, B4a).
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
 	RevokedBy    string     `json:"revoked_by,omitempty"`
 	RevokeReason string     `json:"revoke_reason,omitempty"`
 	// Confinement is the harness marker of ClaimConfined; empty otherwise.
 	Confinement string `json:"confinement,omitempty"`
+	// Paths are normalized repo-relative path/glob reservations held by this claim.
+	Paths []string `json:"paths,omitempty"`
 }
 
 func scanClaim(r rowScanner) (Claim, error) {
 	var c Claim
 	var claimed int64
 	var completed, released, revoked sql.NullInt64
-	var result, prev, revokedBy, reason, confinement sql.NullString
+	var result, prev, revokedBy, reason, confinement, releasedBy, releaseReason, paths sql.NullString
 	if err := r.Scan(&c.Channel, &c.Thread, &c.Owner, &claimed, &completed, &result, &c.Epoch, &released, &prev,
-		&revoked, &revokedBy, &reason, &confinement); err != nil {
+		&revoked, &revokedBy, &reason, &confinement, &releasedBy, &releaseReason, &paths); err != nil {
 		return Claim{}, err
 	}
 	c.ClaimedAt = fromNS(claimed)
@@ -1001,6 +1021,8 @@ func scanClaim(r rowScanner) (Claim, error) {
 	c.RevokedAt = optTime(revoked)
 	c.ResultID, c.PrevOwner = result.String, prev.String
 	c.RevokedBy, c.RevokeReason, c.Confinement = revokedBy.String, reason.String, confinement.String
+	c.ReleasedBy, c.ReleaseReason = releasedBy.String, releaseReason.String
+	c.Paths = decodeStringList(paths)
 	return c, nil
 }
 
@@ -1012,7 +1034,7 @@ func optTime(v sql.NullInt64) *time.Time {
 	return &t
 }
 
-const claimColumns = `channel, thread, owner, claimed_at, completed_at, result_id, epoch, released_at, prev_owner, revoked_at, revoked_by, revoke_reason, confinement`
+const claimColumns = `channel, thread, owner, claimed_at, completed_at, result_id, epoch, released_at, prev_owner, revoked_at, revoked_by, revoke_reason, confinement, released_by, release_reason, paths`
 
 const selectClaim = `SELECT ` + claimColumns + ` FROM claims WHERE channel = ? AND thread = ?`
 
@@ -1071,6 +1093,14 @@ func (s *Store) DataVersion() (int64, error) {
 const pendingWhere = ` WHERE channel = ? AND seq > ? AND sender <> ?
 	AND (recipient = ? OR recipient = ? OR substr(recipient, 1, 6) = 'topic:')
 	AND (expires_at IS NULL OR expires_at > ?)
+	AND NOT (type = 'task.assign' AND thread IS NOT NULL AND EXISTS (
+		SELECT 1 FROM task_deps d
+		WHERE d.channel = messages.channel AND d.thread = messages.thread
+		AND NOT EXISTS (
+			SELECT 1 FROM claims c
+			WHERE c.channel = d.channel AND c.thread = d.dep AND c.completed_at IS NOT NULL
+		)
+	))
 	AND type IN (?`
 
 // Pending lists, without advancing the cursor or a write transaction, the

@@ -345,18 +345,31 @@ func (h *Harness) step(ctx context.Context, once bool) (bool, error) {
 	}
 	if open, err := h.channelOpen(now); err != nil || !open {
 		if err == nil && once {
-			err = fmt.Errorf("channel %q expired: use tb bus channel extend", h.member.Channel)
+			if _, cerr := h.store.ActiveChannel(h.member.Channel); errors.Is(cerr, bus.ErrChannelClosed) {
+				err = fmt.Errorf("channel %q is closed", h.member.Channel)
+			} else {
+				err = fmt.Errorf("channel %q expired: use tb bus channel extend", h.member.Channel)
+			}
 		}
 		return false, err
 	}
 	return h.wake(ctx, "messages", msgs, now)
 }
 
-// An expired channel wakes no one (the agent could not reply). Audit once per
-// expiry and keep waiting: `tb bus channel extend` reopens the channel without
-// restarting the harness.
+// An expired or closed channel wakes no one (the agent could not reply). Audit
+// once per expiry/close and keep waiting: `tb bus channel extend` reopens an
+// expired channel without restarting the harness.
 func (h *Harness) channelOpen(now time.Time) (bool, error) {
 	_, err := h.store.ActiveChannel(h.member.Channel)
+	if errors.Is(err, bus.ErrChannelClosed) {
+		h.expiredAt = now
+		if !h.expiredLog {
+			h.expiredLog = true
+			h.audit(&Event{Event: "channel_closed", Detail: err.Error()})
+			log.Warn("bus harness: channel closed, wakes suspended", "channel", h.member.Channel)
+		}
+		return false, nil
+	}
 	if errors.Is(err, bus.ErrChannelExpired) {
 		h.expiredAt = now
 		if !h.expiredLog {

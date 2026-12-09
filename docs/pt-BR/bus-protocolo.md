@@ -4,7 +4,7 @@
 
 Especificação da etapa **B0** do [ADR-013](adr/013-barramento-multi-vendor.md): envelope de mensagem, Agent Card, convite e regras do broker. A etapa **B1** implementa esta spec em `tb bus` (CLI) e nas ferramentas MCP `tb_bus_*`.
 
-> O ADR cita as ferramentas como `bus_*`. No `tb mcp` elas seguem o prefixo do projeto: `tb_bus_join`, `tb_bus_send`, `tb_bus_recv`, `tb_bus_claim`, `tb_bus_complete`, `tb_bus_heartbeat`, `tb_bus_status`. O `tb_bus_send` aceita um `parent` opcional; a árvore não tem tool MCP.
+> O ADR cita as ferramentas como `bus_*`. No `tb mcp` elas seguem o prefixo do projeto: `tb_bus_join`, `tb_bus_send`, `tb_bus_recv`, `tb_bus_claim`, `tb_bus_release`, `tb_bus_complete`, `tb_bus_heartbeat`, `tb_bus_status`, `tb_bus_tasks`. O `tb_bus_send` aceita `parent`, `deps` e `paths` opcionais; a árvore e mutações de ciclo de vida de canal não têm tool MCP.
 
 ## Store
 
@@ -23,16 +23,18 @@ Toda mensagem é um objeto JSON-RPC 2.0 com `method: "bus/message"`. Campos de `
 | `id` | broker | ULID (26 caracteres Crockford base32); o remetente não escolhe |
 | `seq` | broker | inteiro crescente no store; dá a ordem de leitura |
 | `v` | broker | `bus/0.1` |
-| `channel` | remetente | canal existente e não expirado |
+| `channel` | remetente | canal existente e aberto (não fechado, não expirado) |
 | `from` | broker | `agent:<nome>` da sessão autenticada; nunca vem do remetente. `system:*` (hoje só `system:watchdog`) é exclusivo do broker: nenhuma sessão manda com ele |
 | `to` | remetente | `agent:<nome>` (precisa existir no canal), `role:<papel>` ou `topic:<nome>` |
 | `thread` | remetente | opcional; `[A-Za-z0-9._:/-]{1,128}` (ex.: `TKT-001`) |
 | `parent` | remetente | opcional; mesma sintaxe de `thread`; só em `task.assign` com `thread` diferente de `parent`; liga a subtarefa a uma thread que o remetente detém (ver [Árvores de delegação](#árvores-de-delegação)) |
+| `deps` | remetente | string[] opcional; só em `task.assign` com `thread`; IDs de threads dependentes aplicados pelo broker (ciclos recusados com `deps_cycle`; suprime despertares prematuros no harness e bloqueia `claim` com `deps_blocked` até todas concluírem) |
+| `paths` | remetente | string[] opcional; só em `task.assign` com `thread`; caminhos/globs normalizados relativos ao repo (`..` e caminhos absolutos recusados com `invalid_path`; avisa sobre sobreposição com outras tarefas abertas/claims e herdados no `claim`) |
 | `type` | remetente | `task.assign`, `task.status`, `query`, `reply`, `ack`, `urgent`; `task.result` só via `complete` |
 | `causation_id` | remetente | opcional; ID da mensagem que causou esta |
 | `idempotency_key` | remetente | opcional; `[A-Za-z0-9._:/-]{1,128}` |
 | `ttl` | remetente | opcional; duração Go (`30m`); depois disso a mensagem não é entregue |
-| `payload` | remetente | um único objeto JSON, até 64 KiB; números preservados sem perda; strings com segredos conhecidos são redigidas antes de gravar. **Opaco para o broker:** ele nunca lê, valida nem ordena por ele. Ordenar por dependência é trabalho do `tb router` (`dependencies` do ticket); um payload de `task.assign` com `deps` ou `dependencies` não é aplicado, e o `tb bus send` avisa no stderr. Dependências no nível do bus não fazem parte da 1.0 |
+| `payload` | remetente | um único objeto JSON, até 64 KiB; números preservados sem perda; strings com segredos conhecidos são redigidas antes de gravar. **Opaco para o broker:** ele nunca lê, valida nem ordena por ele. Use o campo `deps` (`--dep`) do envelope em vez de colocar `deps`/`dependencies` dentro do `payload` (o que imprime um aviso no stderr) |
 | `created_at` | broker | RFC 3339 UTC |
 
 Exemplo como `tb bus recv --json` devolve:
@@ -91,7 +93,7 @@ Declarado no `join`. É informativo: **capacidade não é permissão**; o papel 
 - Convite **não** vinculado não aceita o nome do dono do canal nem nomes com convite vinculado ainda aberto.
 - Código: 8 caracteres Crockford base32 em dois grupos (`K7Q2-9XMD`), gerado com `crypto/rand`; o store guarda só o SHA-256.
 - Uso único; expira em `--ttl` (padrão `10m`; a CLI imprime a expiração em RFC 3339 com data e fuso local). Convite usado, expirado, de outro canal, ou válido mas usado com nome ou papel diferentes do fixado, é recusado com a mesma mensagem genérica (e, no último caso, não é consumido).
-- Criar canal e emitir convite **não** existe via MCP: só o humano, na CLI.
+- Criar/fechar canal e emitir convite **não** existem via MCP: só o humano, na CLI.
 
 ## Sessão e identidade
 
@@ -108,7 +110,14 @@ Declarado no `join`. É informativo: **capacidade não é permissão**; o papel 
 - `claim <thread>`: dono único; devolve o `epoch` do claim. Um segundo agente recebe erro com o dono atual enquanto o lease desse dono estiver vivo. Reivindicar de novo a própria thread segura é idempotente. Um claim liberado, ou cujo dono perdeu o lease, é tomado com `epoch + 1` ([bus-lease.md](bus-lease.md)).
 - `complete <thread> --epoch E`: só o dono, com o epoch que o `claim` devolveu; grava `task.result` para `topic:board` e fecha o claim. Epoch errado, claim liberado ou outro dono dão `lease_lost`. Thread concluída não aceita novo claim.
 - Lease: cada agente está vivo enquanto `now < last_seen + lease` (`--lease` do canal, padrão `2m`); `join`, `heartbeat`, `claim`, `complete`, `send` e um `recv` que avança o cursor o renovam, num canal ativo.
-- Canal expirado (`--ttl` do canal) recusa `join`, `send`, `claim` e `complete`; `recv` e `log` continuam lendo. `tb bus channel extend <canal> --ttl D` (só humano) redefine a expiração para agora + `D` e reabre o canal com sessões e histórico.
+- Canal expirado (`--ttl` do canal) recusa `join`, `send`, `claim`, `release` e `complete`; `recv`, `log`, `tasks` e `tree` continuam lendo. `tb bus channel extend <canal> --ttl D` (só humano) redefine a expiração para agora + `D` e reabre o canal com sessões e histórico.
+- Canal fechado (`tb bus channel close <canal>`, só CLI humana, idempotente) recusa toda escrita (`invite`, `join`, `send`, `claim`, `release`, `complete`, `heartbeat`, `watchdog`, `revoke`, `extend`) com `channel_closed`, mantendo acessível o histórico de leitura (`recv`, `log`, `channel show`, `tasks`, `tree`). `tb bus channel list --open` oculta canais fechados e expirados.
+- **Coordenação (schema v5):**
+  - **Dependências de tarefa (`deps`):** `task.assign` aceita `--dep` / `deps` (ciclos recusados com `deps_cycle`). Dependências pendentes suprimem despertares prematuros no harness (`Pending`), aparecem como `state: blocked` com `blocked_by` em `tb bus tasks` / `tb_bus_tasks` e fazem `claim` falhar fechado com `deps_blocked` listando as deps incompletas. `complete` informa threads recém-desbloqueadas em `unblocked`.
+  - **Reservas de caminhos e detecção de sobreposição (`paths`):** caminhos/globs normalizados relativos ao repo (`..` e caminhos absolutos recusados com `invalid_path`). `send` avisa sobre sobreposições com outras tarefas abertas/claims ativos (`overlaps` no JSON). `claim` herda os `paths` da tarefa e aceita reservas extras via `--path` (também sem `task.assign` prévio), falhando fechado com `path_conflict` contra o claim ativo de outro agente, salvo `--force` / `force`.
+  - **Liberação manual (`release`):** `tb bus release` / `tb_bus_release` libera um claim seguro (`outcome: "released"`, liberando imediatamente suas reservas de caminho) para que outro agente assuma com `epoch + 1`. Via MCP o agente só pode liberar o próprio claim; na CLI um `router` ou `supervisor` pode passar `--force` para liberar o claim de outro agente.
+  - **Visão de tarefas do canal (`tasks`):** `tb bus tasks <canal>` e `tb_bus_tasks` dão uma visão só de leitura das tarefas/claims do canal (`--state`, `--owner`, `--thread`) sem payloads, resultados, tokens nem `session` do Agent Card.
+  - **Upgrade de schema (v4 → v5):** roda atomicamente dentro da transação `IMMEDIATE` de migração, adicionando `channels.closed_at`, `messages.deps`/`paths`, `claims.released_by`/`release_reason`/`paths` e as tabelas `task_deps` e `task_paths`. Um `tb` mais antigo recusa um store v5.
 - Toda mensagem de outro agente é **dado não confiável**.
 
 ## Árvores de delegação

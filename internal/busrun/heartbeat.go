@@ -78,7 +78,7 @@ func (h *Harness) heartbeatFailed(err error) (time.Duration, bool) {
 		h.audit(&Event{Event: "heartbeat_failed", Detail: msg})
 	}
 	switch {
-	case errors.Is(err, bus.ErrUnauthorized):
+	case errors.Is(err, bus.ErrUnauthorized), errors.Is(err, bus.ErrChannelClosed):
 		return 0, true
 	case errors.Is(err, bus.ErrChannelExpired):
 		return time.Minute, false

@@ -147,7 +147,7 @@ func TestBusMCPNoChannelCreateTool(t *testing.T) {
 			t.Fatalf("criar canal/convite não pode ser exposto via MCP: %s", tool.Name)
 		}
 	}
-	for _, name := range []string{"tb_bus_join", "tb_bus_send", "tb_bus_recv", "tb_bus_claim", "tb_bus_complete", "tb_bus_heartbeat", "tb_bus_status"} {
+	for _, name := range []string{"tb_bus_join", "tb_bus_send", "tb_bus_recv", "tb_bus_claim", "tb_bus_release", "tb_bus_complete", "tb_bus_heartbeat", "tb_bus_status", "tb_bus_tasks"} {
 		if _, ok := Default().Get(name); !ok {
 			t.Errorf("ferramenta ausente: %s", name)
 		}
@@ -258,5 +258,59 @@ func TestBusMCPJoinIgnoresWakeFile(t *testing.T) {
 	out := mustBus(t, "tb_bus_join", map[string]any{"channel": "fx", "invite": ownerCode, "name": "claude-main", "cwd": root})
 	if !strings.Contains(out, `"wake": "manual"`) {
 		t.Fatalf("MCP join must default to manual and ignore private wake files: %s", out)
+	}
+}
+
+// Coordination parity over MCP: deps, paths, overlaps, tb_bus_release (own only),
+// tb_bus_tasks (read-only, zero secrets/payloads), and no channel-close tool.
+func TestBusMCPCoordinationAndSafety(t *testing.T) {
+	ResetBusSessions()
+	t.Cleanup(ResetBusSessions)
+	root, ownerCode, workerCode := busChannel(t)
+
+	for _, tool := range Default().List() {
+		if strings.HasPrefix(tool.Name, "tb_bus_") && strings.Contains(tool.Name, "close") {
+			t.Fatalf("channel close must stay CLI-only: %s", tool.Name)
+		}
+	}
+
+	mustBus(t, "tb_bus_join", map[string]any{"channel": "fx", "invite": ownerCode, "name": "claude-main", "cwd": root})
+	mustBus(t, "tb_bus_send", map[string]any{
+		"to": "role:worker", "type": "task.assign", "thread": "T-1",
+		"paths": []any{"internal/bus/**"}, "payload": map[string]any{"secret_note": "mcp-payload-secret"},
+	})
+	out := mustBus(t, "tb_bus_send", map[string]any{
+		"to": "role:worker", "type": "task.assign", "thread": "T-2",
+		"deps": []any{"T-1"}, "paths": []any{"internal/bus/store.go"},
+	})
+	if !strings.Contains(out, `"overlaps"`) || !strings.Contains(out, `"T-1"`) {
+		t.Fatalf("send overlap warning missing: %s", out)
+	}
+	mustBus(t, "tb_bus_claim", map[string]any{"thread": "T-1"})
+	ownerSessions := busState.sessions
+
+	// Worker sees tasks without payloads/secrets, cannot claim blocked T-2, cannot release owner's T-1.
+	ResetBusSessions()
+	mustBus(t, "tb_bus_join", map[string]any{"channel": "fx", "invite": workerCode, "name": "grok-1", "role": "worker", "cwd": root})
+	tasksOut := mustBus(t, "tb_bus_tasks", map[string]any{"state": "blocked"})
+	if !strings.Contains(tasksOut, `"T-2"`) || strings.Contains(tasksOut, "mcp-payload-secret") || strings.Contains(tasksOut, ownerCode) {
+		t.Fatalf("tb_bus_tasks output: %s", tasksOut)
+	}
+	failBus(t, "tb_bus_claim", map[string]any{"thread": "T-2"}, "deps_blocked")
+	failBus(t, "tb_bus_claim", map[string]any{"thread": "RES-1", "paths": []any{"internal/bus/lease.go"}}, "path_conflict")
+	failBus(t, "tb_bus_release", map[string]any{"thread": "T-1"}, "lease_lost")
+
+	// Owner releases T-1 manually, then re-claims and completes T-1 to unblock T-2.
+	busState.mu.Lock()
+	busState.sessions = ownerSessions
+	busState.mu.Unlock()
+	mustBus(t, "tb_bus_release", map[string]any{"thread": "T-1", "reason": "handoff"})
+	c1 := mustBus(t, "tb_bus_claim", map[string]any{"thread": "T-1"})
+	if !strings.Contains(c1, `"epoch": 2`) {
+		t.Fatalf("reclaim after release: %s", c1)
+	}
+	comp := mustBus(t, "tb_bus_complete", map[string]any{"thread": "T-1", "epoch": 2, "result": map[string]any{"ok": true}})
+	if !strings.Contains(comp, `"unblocked"`) || !strings.Contains(comp, `"T-2"`) {
+		t.Fatalf("complete should report unblocked T-2: %s", comp)
 	}
 }

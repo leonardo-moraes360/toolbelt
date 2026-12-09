@@ -28,7 +28,7 @@ type RevokeResult struct {
 
 // selectMessageByID is a single literal (placeholders only, values go in
 // args); TestSelectMessageByID keeps its columns in sync with selectMessage.
-const selectMessageByID = `SELECT seq, id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, payload, created_at, parent FROM messages WHERE channel = ? AND id = ?`
+const selectMessageByID = `SELECT seq, id, channel, sender, recipient, thread, type, causation_id, idempotency_key, ttl, payload, created_at, parent, deps, paths FROM messages WHERE channel = ? AND id = ?`
 
 var reasonRe = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
 
@@ -51,7 +51,7 @@ func migrateV2(tx *sql.Tx) error {
 // an internal API for the harness's router_tasks mode: no CLI flag or MCP
 // tool reaches it.
 func (s *Store) ClaimConfined(m Member, thread string) (Claim, error) {
-	return s.claimThread(m, thread, ConfinementMarker)
+	return s.claimThreadWithOptions(m, thread, ConfinementMarker, ClaimOptions{})
 }
 
 // ErrNoClaim: the thread has no claim row.

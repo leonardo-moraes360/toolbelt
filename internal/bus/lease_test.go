@@ -240,12 +240,12 @@ func TestMigrateV1(t *testing.T) {
 
 	db, err = sql.Open("sqlite", filepath.Join(dir, ".toolbelt", "bus", "bus.db"))
 	must(t, err)
-	_, err = db.Exec(`PRAGMA user_version = 5`)
+	_, err = db.Exec(`PRAGMA user_version = 6`)
 	must(t, err)
 	must(t, db.Close())
 	if s3, err := Open(dir); err == nil {
 		s3.Close()
-		t.Fatal("a v5 store was accepted")
+		t.Fatal("a future schema store was accepted")
 	}
 }
 

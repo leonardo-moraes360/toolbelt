@@ -406,8 +406,8 @@ func TestMigrateV3ToV4(t *testing.T) {
 	s, err := Open(dir)
 	must(t, err)
 	defer s.Close()
-	if v := userVersion(t, s); v != 4 {
-		t.Fatalf("user_version %d", v)
+	if v := userVersion(t, s); v != SchemaVersion {
+		t.Fatalf("user_version %d, want %d", v, SchemaVersion)
 	}
 	var n int
 	must(t, s.db.QueryRow(`SELECT COUNT(*) FROM task_links`).Scan(&n))
@@ -477,7 +477,7 @@ func TestFreshAndMigratedSchemasMatch(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	for _, tb := range []string{"messages", "task_links", "claims"} {
+	for _, tb := range []string{"channels", "messages", "task_links", "claims", "task_deps", "task_paths"} {
 		if a, b := cols(fresh, tb), cols(mig, tb); a != b {
 			t.Errorf("%s: fresh %q, migrated %q", tb, a, b)
 		}

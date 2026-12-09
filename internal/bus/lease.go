@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -68,18 +69,22 @@ func leaseOf(q queryRower, channel, agentID string, lease time.Duration, now int
 // whose owner is not alive, by takeover with epoch+1 (publishing
 // lease_expired when it was not released yet). An alive owner keeps it.
 func (s *Store) ClaimThread(m Member, thread string) (Claim, error) {
-	return s.claimThread(m, thread, "")
+	return s.claimThreadWithOptions(m, thread, "", ClaimOptions{})
 }
 
-func (s *Store) claimThread(m Member, thread, marker string) (Claim, error) {
+func (s *Store) claimThreadWithOptions(m Member, thread, marker string, opt ClaimOptions) (Claim, error) {
 	if thread == "" {
 		return Claim{}, errors.New("thread is required")
 	}
 	if err := validRef("thread", thread); err != nil {
 		return Claim{}, err
 	}
+	optPaths, err := NormalizePaths(opt.Paths)
+	if err != nil {
+		return Claim{}, err
+	}
 	var c Claim
-	err := s.tx(func(tx *sql.Tx) error {
+	err = s.tx(func(tx *sql.Tx) error {
 		now := s.nowNS()
 		ch, err := activeChannel(tx, m.Channel, now)
 		if err != nil {
@@ -88,26 +93,51 @@ func (s *Store) claimThread(m Member, thread, marker string) (Claim, error) {
 		if err := touch(tx, m, now); err != nil {
 			return err
 		}
+		taskPaths, err := taskPathsOf(tx, m.Channel, thread)
+		if err != nil {
+			return err
+		}
 		cur, err := scanClaim(tx.QueryRow(selectClaim, m.Channel, thread))
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			if _, err := tx.Exec(`INSERT INTO claims(channel, thread, owner, claimed_at, epoch, confinement) VALUES (?, ?, ?, ?, 1, ?)`,
-				m.Channel, thread, m.ID(), now, nullStr(marker)); err != nil {
-				return err
-			}
-			c = Claim{Channel: m.Channel, Thread: thread, Owner: m.ID(), ClaimedAt: fromNS(now), Epoch: 1, Confinement: marker}
-			return nil
+			c, err = claimNew(tx, m, thread, marker, mergePaths(taskPaths, optPaths), opt.Force, ch.Lease, now)
+			return err
 		case err != nil:
 			return err
 		}
-		c, err = claimExisting(tx, &cur, m, ch.Lease, now, marker)
+		c, err = claimExisting(tx, &cur, m, ch.Lease, now, marker, taskPaths, optPaths, opt.Force)
 		return err
 	})
 	return c, err
 }
 
+func claimNew(tx *sql.Tx, m Member, thread, marker string, paths []string, force bool, lease time.Duration, now int64) (Claim, error) {
+	if err := requireDepsSatisfied(tx, m.Channel, thread); err != nil {
+		return Claim{}, err
+	}
+	if err := requireNoPathConflicts(tx, m, thread, paths, force, lease, now); err != nil {
+		return Claim{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO claims(channel, thread, owner, claimed_at, epoch, confinement, paths) VALUES (?, ?, ?, ?, 1, ?, ?)`,
+		m.Channel, thread, m.ID(), now, nullStr(marker), encodeStringList(paths)); err != nil {
+		return Claim{}, err
+	}
+	return Claim{Channel: m.Channel, Thread: thread, Owner: m.ID(), ClaimedAt: fromNS(now), Epoch: 1, Confinement: marker, Paths: paths}, nil
+}
+
+func requireDepsSatisfied(tx *sql.Tx, channel, thread string) error {
+	blocking, err := unsatisfiedDeps(tx, channel, thread)
+	if err != nil {
+		return err
+	}
+	if len(blocking) > 0 {
+		return fmt.Errorf("%w: thread %q is blocked by incomplete dependencies: %s", ErrDepsBlocked, thread, strings.Join(blocking, ", "))
+	}
+	return nil
+}
+
 // claimExisting decides a claim on a thread that already has a row.
-func claimExisting(tx *sql.Tx, cur *Claim, m Member, lease time.Duration, now int64, marker string) (Claim, error) {
+func claimExisting(tx *sql.Tx, cur *Claim, m Member, lease time.Duration, now int64, marker string, taskPaths, optPaths []string, force bool) (Claim, error) {
 	thread := cur.Thread
 	switch {
 	case cur.RevokedAt != nil:
@@ -115,14 +145,9 @@ func claimExisting(tx *sql.Tx, cur *Claim, m Member, lease time.Duration, now in
 	case cur.CompletedAt != nil:
 		return Claim{}, fmt.Errorf("thread %q already completed by %s", thread, cur.Owner)
 	case cur.ReleasedAt != nil:
-		return takeover(tx, cur, m, now, marker)
+		return checkedTakeover(tx, cur, m, lease, now, marker, mergePaths(taskPaths, mergePaths(cur.Paths, optPaths)), force)
 	case cur.Owner == m.ID():
-		// A thread the member already holds unconfined never gains the
-		// marker: an unconfined process held that epoch.
-		if marker != "" && cur.Confinement != marker {
-			return Claim{}, fmt.Errorf("thread %q is already held unconfined by %s", thread, cur.Owner)
-		}
-		return *cur, nil
+		return reclaimOwned(tx, cur, m, lease, now, marker, taskPaths, optPaths, force)
 	}
 	lastSeen, alive, err := leaseOf(tx, m.Channel, cur.Owner, lease, now)
 	if err != nil {
@@ -132,27 +157,65 @@ func claimExisting(tx *sql.Tx, cur *Claim, m Member, lease time.Duration, now in
 		return Claim{}, fmt.Errorf("thread %q already claimed by %s (lease ends %s)", thread, cur.Owner,
 			fromNS(lastSeen+int64(lease)).Format(time.RFC3339))
 	}
+	paths := mergePaths(taskPaths, mergePaths(cur.Paths, optPaths))
+	if err := requireDepsSatisfied(tx, m.Channel, thread); err != nil {
+		return Claim{}, err
+	}
+	if err := requireNoPathConflicts(tx, m, thread, paths, force, lease, now); err != nil {
+		return Claim{}, err
+	}
 	if err := publishExpired(tx, cur, lastSeen, now); err != nil {
 		return Claim{}, err
 	}
-	return takeover(tx, cur, m, now, marker)
+	return takeover(tx, cur, m, now, marker, paths)
+}
+
+func reclaimOwned(tx *sql.Tx, cur *Claim, m Member, lease time.Duration, now int64, marker string, taskPaths, optPaths []string, force bool) (Claim, error) {
+	// A thread the member already holds unconfined never gains the marker:
+	// an unconfined process held that epoch.
+	if marker != "" && cur.Confinement != marker {
+		return Claim{}, fmt.Errorf("thread %q is already held unconfined by %s", cur.Thread, cur.Owner)
+	}
+	if len(optPaths) == 0 {
+		return *cur, nil
+	}
+	merged := mergePaths(cur.Paths, mergePaths(taskPaths, optPaths))
+	if err := requireNoPathConflicts(tx, m, cur.Thread, merged, force, lease, now); err != nil {
+		return Claim{}, err
+	}
+	if _, err := tx.Exec(`UPDATE claims SET paths = ? WHERE channel = ? AND thread = ?`, encodeStringList(merged), cur.Channel, cur.Thread); err != nil {
+		return Claim{}, err
+	}
+	out := *cur
+	out.Paths = merged
+	return out, nil
+}
+
+func checkedTakeover(tx *sql.Tx, cur *Claim, m Member, lease time.Duration, now int64, marker string, paths []string, force bool) (Claim, error) {
+	if err := requireDepsSatisfied(tx, m.Channel, cur.Thread); err != nil {
+		return Claim{}, err
+	}
+	if err := requireNoPathConflicts(tx, m, cur.Thread, paths, force, lease, now); err != nil {
+		return Claim{}, err
+	}
+	return takeover(tx, cur, m, now, marker, paths)
 }
 
 // takeover gives cur to m with epoch+1; prev_owner records another owner.
 // A takeover replaces the confinement marker: a claim by an unconfined
 // member must never inherit the previous owner's.
-func takeover(tx *sql.Tx, cur *Claim, m Member, now int64, marker string) (Claim, error) {
+func takeover(tx *sql.Tx, cur *Claim, m Member, now int64, marker string, paths []string) (Claim, error) {
 	prev := sql.NullString{}
 	if cur.Owner != m.ID() {
 		prev = sql.NullString{String: cur.Owner, Valid: true}
 	}
 	epoch := cur.Epoch + 1
-	if _, err := tx.Exec(`UPDATE claims SET owner = ?, claimed_at = ?, epoch = ?, released_at = NULL, prev_owner = ?, confinement = ? WHERE channel = ? AND thread = ?`,
-		m.ID(), now, epoch, prev, nullStr(marker), cur.Channel, cur.Thread); err != nil {
+	if _, err := tx.Exec(`UPDATE claims SET owner = ?, claimed_at = ?, epoch = ?, released_at = NULL, released_by = NULL, release_reason = NULL, prev_owner = ?, confinement = ?, paths = ? WHERE channel = ? AND thread = ?`,
+		m.ID(), now, epoch, prev, nullStr(marker), encodeStringList(paths), cur.Channel, cur.Thread); err != nil {
 		return Claim{}, err
 	}
 	return Claim{Channel: cur.Channel, Thread: cur.Thread, Owner: m.ID(), ClaimedAt: fromNS(now), Epoch: epoch,
-		PrevOwner: prev.String, Confinement: marker}, nil
+		PrevOwner: prev.String, Confinement: marker, Paths: paths}, nil
 }
 
 // expiredEvent is the lease_expired payload (R5).
@@ -167,7 +230,8 @@ type expiredEvent struct {
 // publishExpired releases cur and publishes lease_expired to topic:board
 // from system:watchdog.
 func publishExpired(tx *sql.Tx, cur *Claim, lastSeen, now int64) error {
-	if _, err := tx.Exec(`UPDATE claims SET released_at = ? WHERE channel = ? AND thread = ?`, now, cur.Channel, cur.Thread); err != nil {
+	if _, err := tx.Exec(`UPDATE claims SET released_at = ?, released_by = ?, release_reason = ? WHERE channel = ? AND thread = ?`,
+		now, WatchdogSender, "expired", cur.Channel, cur.Thread); err != nil {
 		return err
 	}
 	ev := expiredEvent{State: "lease_expired", Thread: cur.Thread, PreviousOwner: cur.Owner, Epoch: cur.Epoch}
@@ -178,7 +242,7 @@ func publishExpired(tx *sql.Tx, cur *Claim, lastSeen, now int64) error {
 	if err != nil {
 		return err
 	}
-	_, err = insertMessage(tx, cur.Channel, WatchdogSender, "topic:board", cur.Thread, "", TypeTaskStatus, "", "", "", 0, payload, now)
+	_, err = insertMessage(tx, cur.Channel, WatchdogSender, "topic:board", cur.Thread, "", TypeTaskStatus, "", "", "", 0, payload, now, nil, nil)
 	return err
 }
 
@@ -188,6 +252,8 @@ type CompleteResult struct {
 	// OpenChildren lists delegated sub-threads still open when the parent
 	// completed. It is a warning only: completing is never refused for it.
 	OpenChildren []string `json:"open_children,omitempty"`
+	// Unblocked lists dependent threads whose dependencies are all satisfied now.
+	Unblocked []string `json:"unblocked,omitempty"`
 }
 
 // Complete closes a thread with a result (R3): only the current owner, at
@@ -224,7 +290,7 @@ func (s *Store) Complete(m Member, thread string, epoch int64, result json.RawMe
 			return err
 		}
 		msg, err := insertMessage(tx, m.Channel, m.ID(), "topic:board", thread, "", TypeTaskResult, "",
-			"", "", 0, payload, now)
+			"", "", 0, payload, now, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -239,7 +305,11 @@ func (s *Store) Complete(m Member, thread string, epoch int64, result json.RawMe
 		if err != nil {
 			return err
 		}
-		res = CompleteResult{Claim: cur, Message: msg, OpenChildren: open}
+		unblocked, err := unblockedByComplete(tx, m.Channel, thread)
+		if err != nil {
+			return err
+		}
+		res = CompleteResult{Claim: cur, Message: msg, OpenChildren: open, Unblocked: unblocked}
 		return nil
 	})
 	return res, err
@@ -300,11 +370,11 @@ func (s *Store) Heartbeat(m Member) (HeartbeatResult, error) {
 		}
 		res = HeartbeatResult{LeaseEndsAt: fromNS(now + int64(ch.Lease)), HeartbeatInterval: (ch.Lease / 3).String(),
 			Held: []HeldThread{}, Lost: []LostThread{}}
-		// A row revoked by its own owner (an unclaimed thread the router
-		// closed) is not a loss.
-		rows, err := tx.Query(`SELECT thread, owner, epoch, released_at, prev_owner, revoke_reason FROM claims
+		// A row revoked or voluntarily released by its own owner is not a loss.
+		rows, err := tx.Query(`SELECT thread, owner, epoch, released_at, prev_owner, revoke_reason, release_reason FROM claims
 			WHERE channel = ? AND completed_at IS NULL AND (owner = ? OR prev_owner = ?)
-			AND (revoked_by IS NULL OR revoked_by != owner) ORDER BY thread`,
+			AND (revoked_by IS NULL OR revoked_by != owner)
+			AND (released_by IS NULL OR released_by != owner) ORDER BY thread`,
 			m.Channel, m.ID(), m.ID())
 		if err != nil {
 			return err
@@ -314,15 +384,19 @@ func (s *Store) Heartbeat(m Member) (HeartbeatResult, error) {
 			var thread, owner string
 			var epoch int64
 			var released sql.NullInt64
-			var prev, reason sql.NullString
-			if err := rows.Scan(&thread, &owner, &epoch, &released, &prev, &reason); err != nil {
+			var prev, revokeReason, releaseReason sql.NullString
+			if err := rows.Scan(&thread, &owner, &epoch, &released, &prev, &revokeReason, &releaseReason); err != nil {
 				return err
 			}
 			switch {
 			case owner != m.ID():
 				res.Lost = append(res.Lost, LostThread{Thread: thread, NewOwner: owner})
 			case released.Valid:
-				res.Lost = append(res.Lost, LostThread{Thread: thread, Reason: reason.String})
+				reason := revokeReason.String
+				if reason == "" && releaseReason.String != "expired" {
+					reason = releaseReason.String
+				}
+				res.Lost = append(res.Lost, LostThread{Thread: thread, Reason: reason})
 			default:
 				res.Held = append(res.Held, HeldThread{Thread: thread, Epoch: epoch})
 			}
@@ -417,19 +491,25 @@ type ClaimLease struct {
 	State  string `json:"state"` // held, expired, released or revoked
 	// Outcome is how the claim ended: null while held or merely expired (an
 	// expired claim reverts to held on the owner's next heartbeat), "expired"
-	// once the watchdog released it, "revoked" when a supervisor closed it,
-	// "taken_over" when another agent took it over. Completed claims leave
-	// the open list, so "completed" never appears here.
-	Outcome *string `json:"outcome"`
+	// once the watchdog released it, "released" when released manually,
+	// "revoked" when a supervisor closed it, "taken_over" when another agent
+	// took it over. Completed claims leave the open list, so "completed" never
+	// appears here.
+	Outcome *string  `json:"outcome"`
+	Paths   []string `json:"paths,omitempty"`
 }
 
-func claimOutcome(state, prevOwner string) *string {
+func claimOutcome(state, prevOwner, releasedBy string) *string {
 	var o string
 	switch {
 	case state == "revoked":
 		o = "revoked"
 	case state == "released":
-		o = "expired"
+		if releasedBy != "" && releasedBy != WatchdogSender {
+			o = "released"
+		} else {
+			o = "expired"
+		}
 	case state == "expired":
 		return nil
 	case prevOwner != "":
@@ -442,10 +522,11 @@ func claimOutcome(state, prevOwner string) *string {
 
 // LeaseStatus is R8's status.
 type LeaseStatus struct {
-	Channel string       `json:"channel"`
-	Lease   string       `json:"lease"`
-	Agents  []AgentLease `json:"agents"`
-	Claims  []ClaimLease `json:"claims"`
+	Channel  string       `json:"channel"`
+	Lease    string       `json:"lease"`
+	ClosedAt *time.Time   `json:"closed_at,omitempty"`
+	Agents   []AgentLease `json:"agents"`
+	Claims   []ClaimLease `json:"claims"`
 }
 
 // Status lists agents' liveness and open claims (R8), reading only. Both
@@ -458,10 +539,10 @@ func (s *Store) Status(channel string) (LeaseStatus, error) {
 	defer tx.Rollback() //nolint:errcheck // read-only
 	now := s.nowNS()
 	ch, err := activeChannel(tx, channel, now)
-	if err != nil && !errors.Is(err, ErrChannelExpired) {
+	if err != nil && !errors.Is(err, ErrChannelExpired) && !errors.Is(err, ErrChannelClosed) {
 		return LeaseStatus{}, err
 	}
-	st := LeaseStatus{Channel: channel, Lease: ch.Lease.String(), Agents: []AgentLease{}, Claims: []ClaimLease{}}
+	st := LeaseStatus{Channel: channel, Lease: ch.Lease.String(), ClosedAt: ch.ClosedAt, Agents: []AgentLease{}, Claims: []ClaimLease{}}
 	alive, err := agentLeases(tx, &st, ch.Lease, now)
 	if err != nil {
 		return LeaseStatus{}, err
@@ -481,7 +562,10 @@ func (s *Store) Status(channel string) (LeaseStatus, error) {
 		case !alive[c.Owner]:
 			state = "expired"
 		}
-		st.Claims = append(st.Claims, ClaimLease{Thread: c.Thread, Owner: c.Owner, Epoch: c.Epoch, State: state, Outcome: claimOutcome(state, c.PrevOwner)})
+		st.Claims = append(st.Claims, ClaimLease{
+			Thread: c.Thread, Owner: c.Owner, Epoch: c.Epoch, State: state,
+			Outcome: claimOutcome(state, c.PrevOwner, c.ReleasedBy), Paths: c.Paths,
+		})
 	}
 	return st, nil
 }

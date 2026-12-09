@@ -57,10 +57,12 @@ var toolAnnotations = map[string]ToolAnnotations{
 	"tb_bus_send":     annBus,
 	"tb_bus_recv":     annBus, // advances the cursor: a repeat returns another batch
 	"tb_bus_claim":    annBus,
+	"tb_bus_release":  annBus,
 	"tb_bus_complete": annBus,
-	// heartbeat renews the caller's own lease; status only reads.
+	// heartbeat renews the caller's own lease; status and tasks only read.
 	"tb_bus_heartbeat": annBus,
 	"tb_bus_status":    annReadOnly,
+	"tb_bus_tasks":     annReadOnly,
 
 	"tb_mem_add":    annAppend,
 	"tb_mem_edit":   annOverwrite,
