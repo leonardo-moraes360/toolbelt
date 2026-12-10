@@ -1290,6 +1290,11 @@
           "default": "false"
         },
         {
+          "name": "import-agents",
+          "type": "bool",
+          "default": "false"
+        },
+        {
           "name": "register-mcp",
           "type": "bool",
           "default": "false"

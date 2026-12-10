@@ -180,6 +180,15 @@ other special file is skipped instead of blocking `tb graph index`. Files are
 read through the same reader as the vector index (no symlink on any path
 component, regular file, size cap).
 
+**Human skills and agent policy indexing (ADR-011 §5):** when `markdown` or
+`skills` is enabled in `graph.docs`, opt-in `tb graph index` also discovers
+`.agents/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md`, and root
+`AGENTS.md` / `CLAUDE.md` / `AI_POLICY.md` (respecting `.gitignore`, symlink
+containment inside the repository root, and secret redaction). Each file is
+emitted as a `skill:<path>` (`type: "skill"`) node whose YAML frontmatter
+`name` and `description` are indexed by deterministic pure-Go `tb graph search`
+(no LLM).
+
 Go node IDs: a package is `pkg:<import path>` (the module path from the
 nearest `go.mod` plus the directory; the root-relative directory when there is
 no `go.mod`), so every `cmd/*` `package main` is its own node. A function is
@@ -1828,6 +1837,7 @@ tb watchdog kill w1 --reason "stuck in a loop"
 | `agent_escaped` | error | an agent descendant escaped the process group (`setsid`/`setpgid`); it was killed and the owning ticket (by `TB_TICKET_ID`; unattributable ⇒ all running ones) fails without retry or git (Linux) | `escalate` |
 | `orphan_killed` | warn | a non-agent orphan was killed without failing any ticket (daemon born during worktree creation without `TB_TICKET_ID`, or an orphan with no agent running) | `none` |
 | `board_unreadable` | warn | a ticket YAML is invalid; workers kept, retried every tick | `none` |
+| `waste_loop` | warn | worker repeated the same normalized tool/command/search ≥ `router.waste_threshold` (default 3) times without intervening progress (ADR-011 §4; secret-redacted, advisory only — never blocks or kills the worker) | `none` |
 | `bus_unclaimed` / `bus_claim_rejected` / `bus_lease_lost` / `bus_verdict_fail` | warn | bus slots: no valid claim in time; a claim without the marker, by a non-worker or a non-addressee, or before the assign; the claim changed hands, was released or its owner is not alive; the agent reported FAIL ([bus-router.md](bus-router.md)) | `none` |
 | `bus_channel_expired` / `bus_write_failed` | warn | the bus channel expired (bus slots idle); a bus write failed (expired channel: the attempt is requeued) | `none` |
 
@@ -2199,12 +2209,14 @@ Flags:
   --write-agents   Seeds a minimal AGENTS.md if missing (never overwrites)
   --write-checks   Writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml
   --register-mcp   Creates or updates .mcp.json at the repository root to register toolbelt MCP
+  --import-agents  Imports explicit imperative rules from AGENTS.md, CLAUDE.md and AI_POLICY.md into .toolbelt/invariants.yaml
   --json           JSON output (global flag)
 ```
 
 With `--json`, emits a payload with `path`, detected `test_cmd` / `build_cmd` / `lint_cmd`
 (when present), optional `warning`, `agents` (`seeded`, `sources`, …), optional `mcp`
-(`path`, `server`, `status`: `created` | `updated` | `kept` when `--register-mcp` is passed)
+(`path`, `server`, `status`: `created` | `updated` | `kept` when `--register-mcp` is passed),
+optional `imported_rules` (`path`, `sources`, `added`, `skipped`, `rules` when `--import-agents` is passed)
 and, when checks were suggested but not written, `suggested_checks`.
 
 `--register-mcp` safely creates or updates `.mcp.json` at the repository root to add
@@ -2212,6 +2224,11 @@ and, when checks were suggested but not written, `suggested_checks`.
 since the graph is opt-in per ADR-011). Existing top-level keys, other `mcpServers` entries,
 and any existing `toolbelt` entry are preserved unchanged, so repeated runs are idempotent.
 Cannot be combined with `--global`.
+
+`--import-agents` parses explicit imperative rules (bullets containing `NEVER`/`MUST`/`DO NOT`/`NUNCA`/`NÃO`
+or under `## Rules` / `## Invariants` / `## Constraints` headings in `AGENTS.md`, `CLAUDE.md`, and
+`AI_POLICY.md`), redacts secrets, deduplicates against existing `.toolbelt/invariants.yaml`, and
+imports new entries idempotently. Refuses symlinks and cannot be combined with `--global`.
 
 Toolchain detection details and `verify.*` population are in the `tb verify` section.
 

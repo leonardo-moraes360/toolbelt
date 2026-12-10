@@ -137,6 +137,9 @@ func (r *Router) execute(ctx context.Context, s *slot, worker string, t *ticket.
 		ev.canceled = res.Canceled
 		ev.timedOut = res.TimedOut
 		ev.metrics = ParseWorkerMetrics(res.Output)
+		if r.waste != nil {
+			r.waste.ObserveOutput(worker, t.ID, res.Output)
+		}
 	}
 	// Descendants that escaped the group (setsid/setpgid) were already killed by
 	// Sweep. Fail THIS ticket only if an escape was attributed to it (via

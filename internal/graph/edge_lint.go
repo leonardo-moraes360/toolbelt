@@ -26,10 +26,10 @@ var (
 	mentionTargetTypes = []NodeType{
 		NodeFile, NodeFunction, NodeClass, NodeSection,
 		NodeComponent, NodeHook, NodeRoute, NodePackage,
-		NodeNote, NodeConcept, NodePlaybook,
+		NodeNote, NodeConcept, NodePlaybook, NodeSkill,
 	}
 	linkTargetTypes = []NodeType{
-		NodeFile, NodeSection, NodeNote, NodeConcept,
+		NodeFile, NodeSection, NodeNote, NodeConcept, NodeSkill,
 	}
 )
 
@@ -62,11 +62,13 @@ var EdgeSchema = map[EdgeType][]EdgeLintPair{
 		{From: NodeFile, To: NodeComponent},
 		{From: NodeFile, To: NodeHook},
 		{From: NodeFile, To: NodeRoute},
+		{From: NodeFile, To: NodeSkill},
 		{From: NodeNote, To: NodeSection},
 		{From: NodeConcept, To: NodeSection},
+		{From: NodeSkill, To: NodeSection},
 	},
-	EdgeLinks:    pairsFromTo([]NodeType{NodeFile, NodeNote}, linkTargetTypes),
-	EdgeMentions: pairsFromTo([]NodeType{NodeFile, NodeNote}, mentionTargetTypes),
+	EdgeLinks:    pairsFromTo([]NodeType{NodeFile, NodeNote, NodeSkill}, linkTargetTypes),
+	EdgeMentions: pairsFromTo([]NodeType{NodeFile, NodeNote, NodeSkill}, mentionTargetTypes),
 	EdgeRenders: {
 		{From: NodeComponent, To: NodeComponent},
 		{From: NodeFile, To: NodeComponent},

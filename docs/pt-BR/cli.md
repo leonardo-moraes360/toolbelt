@@ -180,6 +180,15 @@ arquivo especial é ignorado em vez de travar o `tb graph index`. Os arquivos
 passam pelo mesmo leitor do índice vetorial (sem symlink em nenhum componente
 do caminho, arquivo regular, teto de tamanho).
 
+**Indexação de skills humanas e políticas de agentes (ADR-011 §5):** quando
+`markdown` ou `skills` está habilitado em `graph.docs`, o `tb graph index`
+opt-in também descobre `.agents/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md`
+e os arquivos na raiz `AGENTS.md` / `CLAUDE.md` / `AI_POLICY.md` (respeitando
+`.gitignore`, contenção de symlinks dentro da raiz do repositório e redação de
+segredos). Cada arquivo é emitido como nó `skill:<path>` (`type: "skill"`) com
+`name` e `description` do frontmatter YAML indexados por `tb graph search` em
+Go puro determinístico (sem LLM).
+
 IDs de nó em Go: um pacote é `pkg:<import path>` (o path do módulo no `go.mod`
 mais próximo mais o diretório; o diretório relativo à raiz quando não há
 `go.mod`), então cada `package main` de `cmd/*` é um nó próprio. Uma função é
@@ -1851,6 +1860,7 @@ tb watchdog kill w1 --reason "travado em loop"
 | `agent_escaped` | error | descendente do agente escapou do grupo de processos (`setsid`/`setpgid`); foi morto e o ticket dono (por `TB_TICKET_ID`; não atribuível ⇒ todos os rodando) falha sem retry nem git (Linux) | `escalate` |
 | `orphan_killed` | warn | órfão não-agente encerrado sem falhar ticket (daemon nascido na criação do worktree sem `TB_TICKET_ID`, ou órfão sem nenhum agente rodando) | `none` |
 | `board_unreadable` | warn | um ticket YAML está inválido; workers mantidos, nova tentativa a cada tick | `none` |
+| `waste_loop` | warn | worker repetiu a mesma invocação normalizada de ferramenta/comando/busca ≥ `router.waste_threshold` (padrão 3) vezes sem progresso intermediário (ADR-011 §4; segredos redigidos, apenas consultivo — nunca bloqueia ou encerra o worker) | `none` |
 | `bus_unclaimed` / `bus_claim_rejected` / `bus_lease_lost` / `bus_verdict_fail` | warn | slots do barramento: nenhum claim válido no prazo; um claim sem o marker, de quem não é worker ou não é o destinatário, ou anterior ao assign; o claim trocou de mãos, foi liberado ou o dono não está vivo; o agente informou FAIL ([bus-router.md](bus-router.md)) | `none` |
 | `bus_channel_expired` / `bus_write_failed` | warn | o canal do barramento expirou (slots do barramento parados); uma escrita no barramento falhou (canal expirado: a tentativa volta para a fila) | `none` |
 
@@ -2225,12 +2235,14 @@ Flags:
   --write-agents   Seeds a minimal AGENTS.md if missing (never overwrites)
   --write-checks   Writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml
   --register-mcp   Creates or updates .mcp.json at the repository root to register toolbelt MCP
+  --import-agents  Imports explicit imperative rules from AGENTS.md, CLAUDE.md and AI_POLICY.md into .toolbelt/invariants.yaml
   --json           JSON output (global flag)
 ```
 
 Com `--json`, emite payload com `path`, `test_cmd` / `build_cmd` / `lint_cmd` detectados
 (quando presentes), `warning` opcional, `agents` (`seeded`, `sources`, …), `mcp` opcional
-(`path`, `server`, `status`: `created` | `updated` | `kept` quando `--register-mcp` é passado)
+(`path`, `server`, `status`: `created` | `updated` | `kept` quando `--register-mcp` é passado),
+`imported_rules` opcional (`path`, `sources`, `added`, `skipped`, `rules` quando `--import-agents` é passado)
 e, quando houve checks sugeridos mas não gravados, `suggested_checks`.
 
 `--register-mcp` cria ou atualiza `.mcp.json` na raiz do repositório com segurança para
@@ -2238,6 +2250,11 @@ adicionar `mcpServers.toolbelt` (`{"command": "tb", "args": ["mcp"]}` — sem fo
 `TB_GRAPH=on`, pois o grafo é opt-in conforme ADR-011). Chaves de topo existentes, outras
 entradas de `mcpServers` e qualquer entrada `toolbelt` já presente são preservadas sem
 alteração, tornando execuções repetidas idempotentes. Não pode ser combinado com `--global`.
+
+`--import-agents` analisa regras imperativas explícitas (itens com `NEVER`/`MUST`/`DO NOT`/`NUNCA`/`NÃO`
+ou sob títulos `## Rules` / `## Invariants` / `## Constraints` em `AGENTS.md`, `CLAUDE.md` e
+`AI_POLICY.md`), redige segredos, deduplica contra `.toolbelt/invariants.yaml` e importa novas
+entradas de forma idempotente. Recusa symlinks e não pode ser combinado com `--global`.
 
 Detalhes de detecção de toolchain e preenchimento de `verify.*` estão na seção `tb verify`.
 

@@ -72,6 +72,7 @@ var watchdogStatusCmd = &cobra.Command{
 		}
 		parts := make([]string, 0, len(counts))
 		for _, k := range []string{router.AlertWorkerSlow, router.AlertWorkerStuck, router.AlertWorkerCrash, router.AlertWorkerKilled, router.AlertQueueGrowing, router.AlertGlobalTimeout,
+			router.AlertWasteLoop,
 			router.AlertBusUnclaimed, router.AlertBusClaimRejected, router.AlertBusLeaseLost, router.AlertBusVerdictFail, router.AlertBusChannelExpired, router.AlertBusWriteFailed} {
 			if n := counts[k]; n > 0 {
 				parts = append(parts, fmt.Sprintf("%s=%d", k, n))
@@ -174,7 +175,7 @@ var watchdogKillCmd = &cobra.Command{
 func init() {
 	watchdogStatusCmd.Flags().String("worker", "", "filters by worker (w1, w2, ... or bus slots b1, b2, ...)")
 	watchdogAlertsCmd.Flags().String("since", "", "only recent alerts: duration (10m, 2h) or RFC3339")
-	watchdogAlertsCmd.Flags().String("kind", "", "worker_slow|worker_stuck|worker_crash|worker_killed|queue_growing|global_timeout|ticket_canceled|multi_dep_base|agent_escaped|orphan_killed|board_unreadable|bus_unclaimed|bus_claim_rejected|bus_lease_lost|bus_verdict_fail|bus_channel_expired|bus_write_failed")
+	watchdogAlertsCmd.Flags().String("kind", "", "worker_slow|worker_stuck|worker_crash|worker_killed|queue_growing|global_timeout|ticket_canceled|multi_dep_base|agent_escaped|orphan_killed|board_unreadable|waste_loop|bus_unclaimed|bus_claim_rejected|bus_lease_lost|bus_verdict_fail|bus_channel_expired|bus_write_failed")
 	watchdogAlertsCmd.Flags().Int("limit", 0, "only the N most recent (0 = all)")
 	watchdogKillCmd.Flags().String("reason", "", "reason (recorded in the alert and the ticket)")
 	_ = watchdogKillCmd.MarkFlagRequired("reason")
