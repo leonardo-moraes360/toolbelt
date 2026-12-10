@@ -13,6 +13,7 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/config"
 	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
 	"github.com/leonardo-moraes360/toolbelt/internal/log"
+	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	_ "github.com/leonardo-moraes360/toolbelt/internal/registry"
 	"github.com/leonardo-moraes360/toolbelt/internal/vault"
 	"github.com/leonardo-moraes360/toolbelt/internal/version"
@@ -98,6 +99,7 @@ func init() {
 	rootCmd.AddCommand(routerCmd)
 	rootCmd.AddCommand(watchdogCmd)
 	rootCmd.AddCommand(mcpCmd)
+	rootCmd.AddCommand(toolsCmd)
 }
 
 func rejectUnknownSubcommands(cmd *cobra.Command) {
@@ -162,20 +164,29 @@ Use --register-mcp to create or update .mcp.json at the repository root with
 the toolbelt stdio MCP server (preserving existing keys and other servers,
 without enabling TB_GRAPH=on by default).
 
+Use --import-agents to parse explicit imperative rules from AGENTS.md,
+CLAUDE.md and AI_POLICY.md (secret-redacted and deduplicated) and import them
+into .toolbelt/invariants.yaml (idempotent; cannot be combined with --global).
+
 Example:
-  tb init                 Creates a basic configuration
-  tb init --write-agents  Also seeds AGENTS.md if missing
-  tb init --write-checks  Also writes the suggested verify.checks
-  tb init --register-mcp  Also registers toolbelt in .mcp.json
-  tb init --global        Creates global configuration in ~/.config/toolbelt`,
+  tb init                  Creates a basic configuration
+  tb init --write-agents   Also seeds AGENTS.md if missing
+  tb init --write-checks   Also writes the suggested verify.checks
+  tb init --register-mcp   Also registers toolbelt in .mcp.json
+  tb init --import-agents  Also imports explicit rules into invariants.yaml
+  tb init --global         Creates global configuration in ~/.config/toolbelt`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		global, _ := cmd.Flags().GetBool("global")
 		writeAgents, _ := cmd.Flags().GetBool("write-agents")
 		writeChecks, _ := cmd.Flags().GetBool("write-checks")
 		registerMCP, _ := cmd.Flags().GetBool("register-mcp")
+		importAgents, _ := cmd.Flags().GetBool("import-agents")
 
 		if global && registerMCP {
 			return fmt.Errorf("--register-mcp cannot be used with --global (writes %s at the repository root)", config.MCPConfigFile)
+		}
+		if err := validateInitImportAgents(global, importAgents); err != nil {
+			return err
 		}
 
 		var dir string
@@ -205,6 +216,7 @@ Example:
 		var excludePath string
 		var vaultInit initVault
 		var mcpRes *config.MCPRegisterResult
+		var importRes *mem.ImportAgentsResult
 		if !global && repoRoot != "" {
 			vaultInit, err = ensureInitVault(repoRoot, dir)
 			if err != nil {
@@ -225,6 +237,12 @@ Example:
 					return fmt.Errorf("registering MCP in %s: %w", config.MCPConfigFile, err)
 				}
 			}
+			if importAgents {
+				importRes, err = runInitImportAgents(repoRoot, dir)
+				if err != nil {
+					return err
+				}
+			}
 		}
 
 		if jsonOutput {
@@ -237,6 +255,9 @@ Example:
 			}
 			if mcpRes != nil {
 				payload["mcp"] = mcpRes
+			}
+			if importRes != nil {
+				payload["imported_rules"] = importRes
 			}
 			return emitJSONIndent(envelope.Init, payload)
 		}
@@ -262,6 +283,7 @@ Example:
 		if mcpRes != nil {
 			log.Info("MCP server config processed", "path", mcpRes.Path, "server", mcpRes.Server, "status", mcpRes.Status)
 		}
+		logInitImportAgents(importRes)
 
 		if docs != nil {
 			if docs.Seeded {

@@ -662,7 +662,13 @@ graph LR
 
 ### 10.2 MCP (Model Context Protocol)
 
-O `tb` funciona como **servidor MCP**, expondo ferramentas. O JSON abaixo é abreviado e ilustrativo (`tb_run` existe, um `sh -c` em sandbox, mas com outros parâmetros); os schemas reais vêm de `tools/list` e a lista (52 tools com `TB_GRAPH=on`) está em [cli.md](cli.md).
+O `tb` funciona como **servidor MCP**, expondo ferramentas. O JSON abaixo é abreviado e ilustrativo (`tb_run` existe, um `sh -c` em sandbox, mas com outros parâmetros); os schemas reais vêm de `tools/list` e a lista (58 tools com `TB_GRAPH=on`) está em [cli.md](cli.md).
+
+**Superfície MCP enxuta (1.1):**
+
+- **Ordem determinística e prefixo cacheável**: `tools/list` sempre retorna ferramentas ordenadas alfabeticamente por nome para manter o cache de prompt do cliente estável.
+- **`response_format` opcional (`concise` | `detailed`, padrão `detailed`)**: ferramentas de leitura intensiva (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`) preservam o payload completo existente quando omitido ou `"detailed"`, e removem logs/metadados verbosos mantendo IDs, caminhos, intervalos de linhas, scores, vereditos, contagens, achados principais e o envelope `v` quando `"concise"`.
+- **Descoberta adiada de ferramentas (`--defer` / `TB_MCP_DEFER=1`)**: modo opt-in em que `tools/list` retorna apenas o conjunto inicial de 6 ferramentas (`tb_guard_check`, `tb_mem_list`, `tb_stack`, `tb_tools_search`, `tb_verify_run`, `tb_version`). Os agentes descobrem qualquer outra ferramenta e seu `input_schema` sob demanda via busca BM25 em Go puro (`tb_tools_search` / `tb tools search`) e a invocam diretamente via `tools/call`.
 
 ```json
 {

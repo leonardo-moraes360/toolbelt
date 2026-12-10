@@ -21,7 +21,7 @@ var (
 	}
 	experimentalToolPrefixes = []string{
 		"tb_bus_", "tb_router_status", "tb_board", "tb_watchdog_alerts", "tb_egm_",
-		"tb_vault_", "tb_red_", "tb_blue_", "tb_sec_pair",
+		"tb_vault_", "tb_red_", "tb_blue_", "tb_sec_pair", "tb_tools_",
 		"tb_mem_snapshot", "tb_mem_retention",
 	}
 )

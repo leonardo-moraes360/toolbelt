@@ -4,7 +4,7 @@
 
 ## Status
 
-accepted (implementação Fase 2: `tb graph` + MCP + A/B `bench/ab/graph-*.yaml`)
+accepted (Fase 2: `tb graph` + MCP + A/B `bench/ab/graph-*.yaml`; 1.1: watchdog consultivo `waste_loop` em `internal/router/waste.go`, indexação `NodeSkill` em `internal/graph/index_skills.go` e `tb init --import-agents`)
 
 ## Contexto
 
@@ -81,7 +81,14 @@ inefficiency_patterns:
   - excessive_graph_calls: ">10 chamadas de grafo sem leitura de arquivo"
 ```
 
-O watchdog reporta métricas de desperdício como KPI.
+O watchdog reporta métricas de desperdício como KPI. Na 1.1
+(`internal/router/waste.go`), o `WasteWatchdog` (thread-safe) acompanha
+invocações normalizadas de ferramentas, comandos e buscas por worker/ticket,
+zera os contadores quando há progresso intermediário (`DiffHash` /
+`RecordProgress` / eventos de edição) e emite alertas consultivos `waste_loop`
+com segredos redigidos (`severity: warn`, `action: none`) em `alerts.jsonl`
+(`tb watchdog alerts` / `tb_watchdog_alerts`) sem bloquear ou encerrar workers.
+O limiar padrão é `3` e pode ser configurado via `router.waste_threshold`.
 
 ### 5. Skills Humanas Priorizadas
 
@@ -98,6 +105,14 @@ skills:
       - "filtrar por padrão http.HandleFunc ou chi.Route"
     # Skill humana evita N chamadas de grafo
 ```
+
+Na 1.1 (`internal/graph/index_skills.go`), o `tb graph index` opt-in descobre
+`.agents/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md` e os arquivos na raiz
+`AGENTS.md` / `CLAUDE.md` / `AI_POLICY.md` (respeitando `.gitignore`, contenção
+de symlinks e redação de segredos) como nós `NodeSkill` (`skill:<path>`) com
+`name` e `description` do frontmatter YAML buscáveis em Go puro determinístico.
+Regras imperativas explícitas nesses arquivos raiz também podem ser importadas
+de forma idempotente para `.toolbelt/invariants.yaml` via `tb init --import-agents`.
 
 ## Consequências
 

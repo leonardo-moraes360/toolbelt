@@ -28,7 +28,7 @@ var commandTiers = map[string]string{
 	"board": tierExperimental, "router": tierExperimental, "watchdog": tierExperimental,
 	"bus": tierExperimental, "egm": tierExperimental, "vault": tierExperimental,
 	"red": tierExperimental, "blue": tierExperimental, "lab": tierExperimental,
-	"bench": tierExperimental,
+	"bench": tierExperimental, "tools": tierExperimental,
 }
 
 // subcommandTiers overrides the inherited top-level tier for specific

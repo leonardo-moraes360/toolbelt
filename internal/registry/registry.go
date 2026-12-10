@@ -73,6 +73,7 @@ func (r *Registry) Register(tool *Tool) {
 	if tool.Tier == TierExperimental && !strings.HasPrefix(tool.Description, strings.TrimSpace(experimentalMarker)) {
 		tool.Description = experimentalMarker + tool.Description
 	}
+	attachResponseFormatProperty(tool)
 	r.tools[tool.Name] = tool
 }
 
@@ -98,9 +99,28 @@ func (r *Registry) Call(ctx context.Context, name string, args map[string]any) (
 		return errorResult(fmt.Sprintf("tool not found: %s", name), "tool_not_found", 2), nil
 	}
 
+	respFormat := ResponseFormatDetailed
+	if SupportsResponseFormat(name) {
+		var err error
+		respFormat, err = ParseResponseFormat(args)
+		if err != nil {
+			return errorResult(err.Error(), envelope.ReasonOf(err), 2), nil
+		}
+	}
+
 	result, err := tool.Handler(ctx, args)
 	if err != nil {
-		return errorResult(err.Error(), envelope.ReasonOf(err), 1), nil
+		reason := envelope.ReasonOf(err)
+		exitCode := 1
+		if reason == "usage" {
+			exitCode = 2
+		}
+		return errorResult(err.Error(), reason, exitCode), nil
+	}
+
+	concise := respFormat == ResponseFormatConcise
+	if concise {
+		result = compactToolResult(name, result)
 	}
 
 	if kind, ok := envelope.ToolKinds[name]; ok {
@@ -111,7 +131,7 @@ func (r *Registry) Call(ctx context.Context, name string, args map[string]any) (
 		result = stamped
 	}
 
-	text, err := formatResult(result)
+	text, err := formatResult(result, concise)
 	if err != nil {
 		return nil, err
 	}
@@ -134,14 +154,22 @@ func errorResult(msg, reason string, exitCode int) *ToolResult {
 	return &ToolResult{Content: []ContentBlock{{Type: "text", Text: string(b)}}, IsError: true}
 }
 
-func formatResult(result any) (string, error) {
+func formatResult(result any, compact bool) (string, error) {
 	switch v := result.(type) {
 	case string:
 		return v, nil
 	case []byte:
 		return string(v), nil
 	default:
-		b, err := json.MarshalIndent(v, "", "  ")
+		var (
+			b   []byte
+			err error
+		)
+		if compact {
+			b, err = json.Marshal(v)
+		} else {
+			b, err = json.MarshalIndent(v, "", "  ")
+		}
 		if err != nil {
 			return "", err
 		}

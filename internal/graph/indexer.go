@@ -31,7 +31,8 @@ type BuildOptions struct {
 	SkipDirs     []string
 
 	// vault is the vault resolved for one build (R20); nil without one.
-	vault *vaultState
+	vault     *vaultState
+	gitignore *skillIgnore
 }
 
 func DefaultBuildOptions() BuildOptions {
@@ -178,6 +179,7 @@ func BuildFromRootOpts(root string, opts *BuildOptions) (*Index, error) {
 		skip[d] = true
 	}
 	opts.vault = resolveVault(abs, opts)
+	opts.gitignore = loadSkillIgnore(abs)
 
 	err = filepath.Walk(abs, func(path string, info os.FileInfo, err error) error {
 		return walkSourceFile(abs, path, info, err, nodes, &edges, opts, skip)
@@ -187,6 +189,9 @@ func BuildFromRootOpts(root string, opts *BuildOptions) (*Index, error) {
 	}
 	if vs := opts.vault; vs != nil && vs.index {
 		indexVault(vs.v, nodes, &edges)
+	}
+	if skillsEnabled(opts) {
+		indexSkills(abs, opts, nodes, &edges)
 	}
 
 	for _, src := range nodeSources {
@@ -250,6 +255,9 @@ func walkSourceFile(
 		return nil
 	}
 	rel, _ := filepath.Rel(root, path)
+	if slash := filepath.ToSlash(rel); isSkillSourcePath(slash) && opts.gitignore.ignored(slash) {
+		return nil
+	}
 	idxs := indexersFor(path, opts)
 	if len(idxs) == 0 {
 		return nil
@@ -292,7 +300,7 @@ func indexNodesByTitle(nodes map[string]Node) map[string][]string {
 	for id := range nodes {
 		n := nodes[id]
 		switch n.Type {
-		case NodeFunction, NodeClass, NodeFile, NodeSection, NodeComponent, NodeHook, NodeRoute, NodeNote, NodeConcept:
+		case NodeFunction, NodeClass, NodeFile, NodeSection, NodeComponent, NodeHook, NodeRoute, NodeNote, NodeConcept, NodeSkill:
 			key := strings.ToLower(n.Title)
 			byTitle[key] = append(byTitle[key], id)
 		}

@@ -16,9 +16,10 @@ const (
 
 	// Field weights (BM25F-lite): a term in the title counts more than the
 	// same term in the path or package.
-	weightTitle   = 3.0
-	weightPath    = 1.0
-	weightPackage = 1.0
+	weightTitle       = 3.0
+	weightDescription = 2.0
+	weightPath        = 1.0
+	weightPackage     = 1.0
 
 	// Doc-noise dampening (dogfood #8, #20): keep code symbols ahead of
 	// duplicated translation docs and doc sections on non-doc queries while
@@ -152,7 +153,11 @@ func statsFor(idx *Index) *searchStats {
 		nd := &idx.Nodes[i]
 		tf, l := weightedTermFreqs(nd)
 		st.docs[i], st.lengths[i] = tf, l
-		st.haystack[i] = strings.ToLower(nd.Title + " " + nd.Path + " " + nd.Package + " " + nd.ID)
+		hay := nd.Title + " " + nd.Path + " " + nd.Package + " " + nd.ID
+		if desc := nd.NodeDescription(); desc != "" {
+			hay += " " + desc
+		}
+		st.haystack[i] = strings.ToLower(hay)
 		total += l
 		for t := range tf {
 			st.df[t]++
@@ -175,6 +180,9 @@ func weightedTermFreqs(n *Node) (tf map[string]float64, length float64) {
 		}
 	}
 	add(n.Title, weightTitle)
+	if desc := n.NodeDescription(); desc != "" {
+		add(desc, weightDescription)
+	}
 	add(n.Path, weightPath)
 	add(n.Package, weightPackage)
 	return tf, length

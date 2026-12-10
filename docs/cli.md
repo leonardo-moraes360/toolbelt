@@ -97,12 +97,13 @@ tb  (every top-level command; tier = stability under the 1.0 freeze)
 ├── red          Offensive AppSec playbooks (list|search|load|explain|pair)                    [experimental]
 ├── blue         Defensive AppSec playbooks and checks (list|search|load|pair|apply|check)     [experimental]
 ├── lab          Isolated red+blue exercise environments (new|list|status|up|run|logs|down|verify)  [experimental]
-└── bench        Benchmark harness (run|list|report|compare)                                   [experimental]
+├── bench        Benchmark harness (run|list|report|compare)                                   [experimental]
+└── tools        MCP tool catalog discovery (search)                                           [experimental]
 
 Dropped (ADR-020, ADR-016): tb agent, tb md. Planned, not implemented: tb run, tb proc, tb serve.
 ```
 
-**Stability tiers.** Every command and MCP tool is `stable` or `experimental`. Under the 1.0 freeze a stable command keeps its path, flags, defaults and exit codes, and a stable tool keeps its name, parameters and result shape; both only grow within 1.x. Experimental surface may change in any minor release: its help line starts with `(experimental)` and its MCP description with `[experimental]`. The `[stable]`/`[experimental]` column above is checked against the CLI by a test. Experimental: `bus`, `router`, `board`, `watchdog`, `egm`, `vault`, `red`, `blue`, `lab`, `bench`, `merge --strategy prompt`, and the `egm`, `vault` and `seccheck` ops of `stack`; tools `tb_bus_*`, `tb_router_status`, `tb_board`, `tb_watchdog_alerts`, `tb_egm_*`, `tb_vault_*`, `tb_red_*`, `tb_blue_*`, `tb_sec_pair`. A deprecated flag keeps working, hidden from help and with a stderr warning, until 2.0 (`--no-check`, see `tb verify run`).
+**Stability tiers.** Every command and MCP tool is `stable` or `experimental`. Under the 1.0 freeze a stable command keeps its path, flags, defaults and exit codes, and a stable tool keeps its name, parameters and result shape; both only grow within 1.x. Experimental surface may change in any minor release: its help line starts with `(experimental)` and its MCP description with `[experimental]`. The `[stable]`/`[experimental]` column above is checked against the CLI by a test. Experimental: `bus`, `router`, `board`, `watchdog`, `egm`, `vault`, `red`, `blue`, `lab`, `bench`, `tools`, `merge --strategy prompt`, and the `egm`, `vault` and `seccheck` ops of `stack`; tools `tb_bus_*`, `tb_router_status`, `tb_board`, `tb_watchdog_alerts`, `tb_egm_*`, `tb_vault_*`, `tb_red_*`, `tb_blue_*`, `tb_sec_pair`, `tb_tools_*`. A deprecated flag keeps working, hidden from help and with a stderr warning, until 2.0 (`--no-check`, see `tb verify run`).
 
 MCP naming rule: a parameter is the CLI flag with `-` turned into `_`, plural when the flag is repeatable (`--skip-check` is `skip_checks`, `--egm-doc` is `egm_docs`); a positional argument becomes a named parameter. One documented exception: `tb_merge` takes `apply` (default `false`, a dry-run) where the CLI takes `--dry-run`, because an agent must opt in to moving refs. `cwd` is optional on every tool that takes one and defaults to the server's working directory.
 
@@ -178,6 +179,15 @@ the repository (`docs/notes.md` → `../.env`) is not indexed, and a FIFO or
 other special file is skipped instead of blocking `tb graph index`. Files are
 read through the same reader as the vector index (no symlink on any path
 component, regular file, size cap).
+
+**Human skills and agent policy indexing (ADR-011 §5):** when `markdown` or
+`skills` is enabled in `graph.docs`, opt-in `tb graph index` also discovers
+`.agents/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md`, and root
+`AGENTS.md` / `CLAUDE.md` / `AI_POLICY.md` (respecting `.gitignore`, symlink
+containment inside the repository root, and secret redaction). Each file is
+emitted as a `skill:<path>` (`type: "skill"`) node whose YAML frontmatter
+`name` and `description` are indexed by deterministic pure-Go `tb graph search`
+(no LLM).
 
 Go node IDs: a package is `pkg:<import path>` (the module path from the
 nearest `go.mod` plus the directory; the root-relative directory when there is
@@ -1861,6 +1871,7 @@ tb watchdog kill w1 --reason "stuck in a loop"
 | `agent_escaped` | error | an agent descendant escaped the process group (`setsid`/`setpgid`); it was killed and the owning ticket (by `TB_TICKET_ID`; unattributable ⇒ all running ones) fails without retry or git (Linux) | `escalate` |
 | `orphan_killed` | warn | a non-agent orphan was killed without failing any ticket (daemon born during worktree creation without `TB_TICKET_ID`, or an orphan with no agent running) | `none` |
 | `board_unreadable` | warn | a ticket YAML is invalid; workers kept, retried every tick | `none` |
+| `waste_loop` | warn | worker repeated the same normalized tool/command/search ≥ `router.waste_threshold` (default 3) times without intervening progress (ADR-011 §4; secret-redacted, advisory only — never blocks or kills the worker) | `none` |
 | `bus_unclaimed` / `bus_claim_rejected` / `bus_lease_lost` / `bus_verdict_fail` | warn | bus slots: no valid claim in time; a claim without the marker, by a non-worker or a non-addressee, or before the assign; the claim changed hands, was released or its owner is not alive; the agent reported FAIL ([bus-router.md](bus-router.md)) | `none` |
 | `bus_channel_expired` / `bus_write_failed` | warn | the bus channel expired (bus slots idle); a bus write failed (expired channel: the attempt is requeued) | `none` |
 
@@ -2166,11 +2177,16 @@ Flags:
   --bus-as <channel>/<name>  Binds the connection to the bus session <channel>/<name> (used by tb bus run); one live client per identity: exits 2 with session_in_use naming the holder pid when held
   --bus-root <path>          Bus repository root (default: searches for .toolbelt from the cwd)
   --bus-state <dir>          Base of the bus private directory (default $XDG_STATE_HOME/toolbelt/bus)
+  --defer                    Only list core bootstrap tools in tools/list; discover all other tools on demand via tb_tools_search (or set TB_MCP_DEFER=1)
 ```
 
 Unix/tcp transport and `--socket`/`--port`/`--tls-*` flags are planned; today only stdio.
 
-**Tools exposed in `tools/list` / `tools/call`** (54; graph tools are listed, but calling them requires `TB_GRAPH=on`):
+**Deferred tool loading (`--defer` / `TB_MCP_DEFER=1`).** Disabled by default so `tools/list` returns the complete catalog in deterministic alphabetical order. When `--defer` is passed (or `TB_MCP_DEFER=1` is set without `--defer=false`), `tools/list` exposes only the compact 6-tool bootstrap set (`tb_guard_check`, `tb_mem_list`, `tb_stack`, `tb_tools_search`, `tb_verify_run`, `tb_version`). All other registered tools remain callable through `tools/call` after discovering their names and schemas on demand via `tb_tools_search`.
+
+**Lean responses (`response_format`).** Read-heavy MCP tools (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`) accept an optional `response_format` string parameter (`"concise"` or `"detailed"`, default `"detailed"`). When omitted or `"detailed"`, the existing full JSON payload is preserved byte-for-byte. When `"concise"`, verbose metadata, raw logs, and redundant fields are stripped deterministically while preserving IDs, paths, line ranges, scores, verdicts, counts, top actionable findings, and the `v` envelope. Invalid values are rejected with a structured `error/1.0` usage error (`reason: "usage"`, `exit_code: 2`).
+
+**Tools exposed in `tools/list` / `tools/call`** (58; graph tools are listed, but calling them requires `TB_GRAPH=on`):
 
 | Tool | CLI parity | Notes |
 |------|------------|-------|
@@ -2192,9 +2208,29 @@ Unix/tcp transport and `--socket`/`--port`/`--tls-*` flags are planned; today on
 | `tb_watchdog_alerts` | `tb watchdog alerts` | `since`, `kind`, `limit` (integer) |
 | `tb_merge` | `tb merge` | `ids` (array), `strategy` (`fail`, `last_wins`, `semantic`; `prompt` is refused with `prompt_cli_only`), `into`, `force`, `allow_sensitive` (default `false`); **dry-run by default**; only changes refs with `apply=true` (the CLI takes `--dry-run` instead: the one documented naming exception, because an agent must opt in to moving refs) |
 | `tb_bus_join` / `tb_bus_send` / `tb_bus_recv` / `tb_bus_claim` / `tb_bus_release` / `tb_bus_complete` / `tb_bus_heartbeat` / `tb_bus_status` / `tb_bus_tasks` | `tb bus …` | identity bound to the connection after `tb_bus_join` (`channel`, `invite`, `name` + Agent Card); `payload`/`result` as objects; `tb_bus_send` takes optional `parent`, `deps`, `paths` (`task.assign` only; broker checks them and reports `overlaps`); `tb_bus_claim` accepts optional `paths`/`force`; `tb_bus_release` releases only the connection's own claim (never another agent's); `tb_bus_complete` requires integer `epoch` and reports `open_children` and `unblocked`; `tb_bus_tasks` is a read-only view of channel tasks/claims (no payloads/secrets); no tree or watchdog tool; `tb mcp` heartbeats bound sessions in the background; `wait` string (max 25s); creating/closing channels and issuing invites do **not** exist through MCP; `tb mcp --bus-as <channel>/<name>` binds the connection to a CLI session (used by `tb bus run`) |
-| `tb_graph_search` / `tb_graph_callers` / `tb_graph_deps` / `tb_graph_impact` / `tb_graph_explain` / `tb_graph_path` / `tb_graph_index` | `tb graph …` | call requires `TB_GRAPH=on`; `depth`/`limit`/`max_depth` integer; `transitive` boolean; `explain` takes `node`, `path` takes `from`/`to`; `tb_graph_search` `mode` and `tb_graph_index` `vectors` (see [vector index](#vector-index)) |
+| `tb_graph_search` / `tb_graph_callers` / `tb_graph_deps` / `tb_graph_impact` / `tb_graph_explain` / `tb_graph_path` / `tb_graph_index` | `tb graph …` | call requires `TB_GRAPH=on`; `depth`/`limit`/`max_depth` integer; `transitive` boolean; `explain` takes `node`, `path` takes `from`/`to`; `tb_graph_search` `mode` and `tb_graph_index` `vectors` (see [vector index](#vector-index)); read queries accept optional `response_format` (`concise`\|`detailed`) |
+| `tb_tools_search` | `tb tools search` | `[experimental]` read-only BM25 catalog search over registered MCP tools (`query`, optional `limit`, `tier`: `all`\|`stable`\|`experimental`); returns matching tool names, one-line descriptions, category, tier, score, and `input_schema` (`tools-search/1.0`) |
 
 Schemas type `depth`/`limit`/`reviewers`/`max_iter` as integer, `strict`/`warn_only`/`transitive`/`skip_unavailable`/`all` (mem) as boolean, `threshold` as number, and `standards` as a string array; legacy string values are still accepted. verify/review/drift/guard reports come back as JSON in `content` (without a process exit code). Empty lists use `[]`; `hidden_passed` is `null` if the hidden suite does not apply.
+
+---
+
+### `tb tools` — MCP Tool Catalog Discovery (experimental)
+
+Deterministic pure-Go BM25 search over the registered MCP tool catalog (name, description, category, stability tier, and parameter names), for discovering deferred tools on demand.
+
+```bash
+tb tools search <query> [flags]
+
+Flags:
+  --limit <n>     Maximum number of matching tools to return (default 10)
+  --tier <tier>   Filter by stability tier: all, stable, or experimental (default all)
+  --json          Emits a tools-search/1.0 JSON envelope including input_schema per match
+
+# Examples:
+tb tools search graph
+tb tools search "approved_sha" --tier stable --limit 5 --json
+```
 
 ---
 
@@ -2208,12 +2244,14 @@ Flags:
   --write-agents   Seeds a minimal AGENTS.md if missing (never overwrites)
   --write-checks   Writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml
   --register-mcp   Creates or updates .mcp.json at the repository root to register toolbelt MCP
+  --import-agents  Imports explicit imperative rules from AGENTS.md, CLAUDE.md and AI_POLICY.md into .toolbelt/invariants.yaml
   --json           JSON output (global flag)
 ```
 
 With `--json`, emits a payload with `path`, detected `test_cmd` / `build_cmd` / `lint_cmd`
 (when present), optional `warning`, `agents` (`seeded`, `sources`, …), optional `mcp`
-(`path`, `server`, `status`: `created` | `updated` | `kept` when `--register-mcp` is passed)
+(`path`, `server`, `status`: `created` | `updated` | `kept` when `--register-mcp` is passed),
+optional `imported_rules` (`path`, `sources`, `added`, `skipped`, `rules` when `--import-agents` is passed)
 and, when checks were suggested but not written, `suggested_checks`.
 
 `--register-mcp` safely creates or updates `.mcp.json` at the repository root to add
@@ -2221,6 +2259,11 @@ and, when checks were suggested but not written, `suggested_checks`.
 since the graph is opt-in per ADR-011). Existing top-level keys, other `mcpServers` entries,
 and any existing `toolbelt` entry are preserved unchanged, so repeated runs are idempotent.
 Cannot be combined with `--global`.
+
+`--import-agents` parses explicit imperative rules (bullets containing `NEVER`/`MUST`/`DO NOT`/`NUNCA`/`NÃO`
+or under `## Rules` / `## Invariants` / `## Constraints` headings in `AGENTS.md`, `CLAUDE.md`, and
+`AI_POLICY.md`), redacts secrets, deduplicates against existing `.toolbelt/invariants.yaml`, and
+imports new entries idempotently. Refuses symlinks and cannot be combined with `--global`.
 
 Toolchain detection details and `verify.*` population are in the `tb verify` section.
 
@@ -2493,7 +2536,7 @@ Every JSON document `tb` prints on stdout with `--json`, and every MCP tool resu
 | `workspace/1.0` | `tb workspace *` (a list is `{"v", "workspaces": [...]}`) |
 | `merge/1.0` | `tb merge`, `tb_merge` |
 
-Experimental commands stamp `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `mem-snapshot/1.0`, and `mem-retention/1.0` by the same rule (not frozen; `tb watchdog alerts` and `tb_watchdog_alerts` are `{"v", "alerts": [...]}`; `tb_router_status` is `router-status/1.0`); the bus, egm, vault, red, blue, lab and bench outputs are not stamped yet. Envelopes that already carried a `v` keep it at their own version (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
+Experimental commands stamp `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `bench-report/1.0`, `bench-compare/1.0`, `mem-snapshot/1.0`, `mem-retention/1.0`, and `tools-search/1.0` by the same rule (not frozen; `tb watchdog alerts` and `tb_watchdog_alerts` are `{"v", "alerts": [...]}`; `tb_router_status` is `router-status/1.0`; `tb tools search` and `tb_tools_search` are `tools-search/1.0`); the bus, egm, vault, red, blue and lab outputs are not stamped yet. Envelopes that already carried a `v` keep it at their own version (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
 
 On-disk files use an integer `version` instead: `.toolbelt/graph.json` (derived cache: a file without `version` or with another one is discarded and rebuilt by the next `tb graph index`, or reported `stale: true` over MCP) and `.toolbelt/tickets/TKT-*.yaml` (optional `version: 1`, absent means 1; a newer version is refused, never rewritten: because tickets are loaded together, one ticket with a newer version makes every ticket command that scans the directory fail, with an error naming the file and its version, until `tb` is upgraded).
 

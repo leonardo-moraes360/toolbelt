@@ -4,7 +4,7 @@
 
 ## Status
 
-accepted (Phase 2 implementation: `tb graph` + MCP + A/B `bench/ab/graph-*.yaml`)
+accepted (Phase 2: `tb graph` + MCP + A/B `bench/ab/graph-*.yaml`; 1.1: advisory `waste_loop` watchdog in `internal/router/waste.go`, `NodeSkill` indexing in `internal/graph/index_skills.go`, and `tb init --import-agents`)
 
 ## Context
 
@@ -81,7 +81,13 @@ inefficiency_patterns:
   - excessive_graph_calls: ">10 graph calls with no file read"
 ```
 
-The watchdog reports waste metrics as KPIs.
+The watchdog reports waste metrics as KPIs. In 1.1 (`internal/router/waste.go`),
+the thread-safe `WasteWatchdog` tracks normalized per-worker/per-ticket tool,
+command, and search invocations, resets counters on intervening workspace
+progress (`DiffHash` / `RecordProgress` / edit events), and emits secret-redacted
+advisory `waste_loop` alerts (`severity: warn`, `action: none`) to `alerts.jsonl`
+(`tb watchdog alerts` / `tb_watchdog_alerts`) without blocking or killing workers.
+The threshold defaults to `3` and is configurable via `router.waste_threshold`.
 
 ### 5. Human Skills Prioritized
 
@@ -98,6 +104,14 @@ skills:
       - "filter by http.HandleFunc or chi.Route pattern"
     # A human skill avoids N graph calls
 ```
+
+In 1.1 (`internal/graph/index_skills.go`), opt-in `tb graph index` discovers
+`.agents/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md`, and root
+`AGENTS.md` / `CLAUDE.md` / `AI_POLICY.md` (respecting `.gitignore`, symlink
+containment, and secret redaction) as `NodeSkill` (`skill:<path>`) nodes with
+YAML frontmatter `name` and `description` searchable in deterministic pure Go.
+Explicit imperative rules in those root agent docs can also be imported
+idempotently into `.toolbelt/invariants.yaml` via `tb init --import-agents`.
 
 ## Consequences
 

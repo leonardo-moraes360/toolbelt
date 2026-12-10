@@ -55,6 +55,7 @@ const (
 	BenchCompare   = "bench-compare/1.0"
 	MemSnapshot    = "mem-snapshot/1.0"
 	MemRetention   = "mem-retention/1.0"
+	ToolsSearch    = "tools-search/1.0"
 )
 
 // ToolKinds maps an MCP tool to the kind of its result body. The registry
@@ -91,6 +92,7 @@ var ToolKinds = map[string]string{
 	"tb_board":           Board,
 	"tb_router_status":   RouterStatus,
 	"tb_watchdog_alerts": WatchdogAlerts,
+	"tb_tools_search":    ToolsSearch,
 }
 
 // listKeys names the field that holds a payload that is a JSON array, since

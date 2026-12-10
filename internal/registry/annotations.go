@@ -109,6 +109,8 @@ var toolAnnotations = map[string]ToolAnnotations{
 	"tb_blue_load":   annReadOnly,
 	"tb_sec_pair":    annReadOnly,
 	"tb_blue_apply":  annOverwrite,
+
+	"tb_tools_search": annReadOnly,
 }
 
 // annotationsFor returns the built-in hints for name, if any.
