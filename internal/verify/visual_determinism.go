@@ -368,41 +368,52 @@ func isBlockedDeterminismEnvKey(k string) bool {
 // LoadVisualDeterminism loads determinism.yaml anchored to baseSHA when baseSHA
 // is non-empty. Uncommitted or unapproved changes in the working tree (or head
 // relative to base) are rejected fail-closed via explicit anti-cheat findings.
+// When baseSHA is set, explicitPath outside the repository or missing in both
+// baseSHA and disk fails closed with an error, and canonical paths committed at
+// baseSHA are always audited.
 func LoadVisualDeterminism(repoDir, baseSHA, headSHA, explicitPath string, worktree bool) (*VisualDeterminism, []VisualFinding, error) {
 	if baseSHA == "" {
 		return loadVisualDeterminismDisk(repoDir, explicitPath)
 	}
 	repoRoot := repoToplevel(repoDir)
-	candidates, err := resolveDeterminismCandidates(repoDir, repoRoot, explicitPath)
+	explicitRel, candidates, err := resolveDeterminismCandidates(repoDir, repoRoot, baseSHA, explicitPath)
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(candidates) == 0 {
-		// Explicit path outside the repository: read directly from disk.
-		return loadVisualDeterminismDisk(repoDir, explicitPath)
-	}
 
 	var chosen *VisualDeterminism
+	var explicitFound bool
 	var findings []VisualFinding
 	for _, rel := range candidates {
-		det, relFindings, err := loadAndAuditDeterminismPath(repoRoot, repoDir, baseSHA, headSHA, rel, worktree)
+		det, foundAny, relFindings, err := loadAndAuditDeterminismPath(repoRoot, baseSHA, headSHA, rel, worktree)
 		if err != nil {
 			return nil, nil, err
 		}
 		findings = append(findings, relFindings...)
-		if chosen == nil && det != nil {
+		if explicitRel != "" && rel == explicitRel {
+			explicitFound = foundAny
+			if det != nil {
+				chosen = det
+			}
+			continue
+		}
+		if explicitRel == "" && chosen == nil && det != nil {
 			chosen = det
 		}
+	}
+	if explicitRel != "" && !explicitFound && len(findings) == 0 {
+		return nil, nil, fmt.Errorf("determinism config %s: %w", explicitPath, os.ErrNotExist)
 	}
 	if chosen == nil {
 		chosen = defaultVisualDeterminism()
 	}
-	return chosen, findings, nil
+	return chosen, deduplicateFindings(findings), nil
 }
 
-func resolveDeterminismCandidates(repoDir, repoRoot, explicitPath string) ([]string, error) {
+func resolveDeterminismCandidates(repoDir, repoRoot, baseSHA, explicitPath string) (explicitRel string, candidates []string, err error) {
+	canonical := []string{DefaultDeterminismPath, AltDeterminismPath}
 	if strings.TrimSpace(explicitPath) == "" {
-		return []string{DefaultDeterminismPath, AltDeterminismPath}, nil
+		return "", canonical, nil
 	}
 	abs := explicitPath
 	if !filepath.IsAbs(abs) {
@@ -410,17 +421,22 @@ func resolveDeterminismCandidates(repoDir, repoRoot, explicitPath string) ([]str
 	}
 	rel, ok := relInsideRepo(repoRoot, abs)
 	if !ok {
-		return nil, nil
+		return "", nil, fmt.Errorf("determinism path %q must stay inside the repository when anchored to base ref %s", explicitPath, shortSHA(baseSHA))
 	}
-	return []string{rel}, nil
+	out := []string{rel}
+	for _, c := range canonical {
+		if c != rel {
+			out = append(out, c)
+		}
+	}
+	return rel, out, nil
 }
 
-func loadAndAuditDeterminismPath(repoRoot, workDir, baseSHA, headSHA, rel string, worktree bool) (*VisualDeterminism, []VisualFinding, error) {
+func loadAndAuditDeterminismPath(repoRoot, baseSHA, headSHA, rel string, worktree bool) (det *VisualDeterminism, foundAny bool, findings []VisualFinding, err error) {
 	baseData, baseFound, baseSymlink, err := readBaseFile(repoRoot, baseSHA, rel)
 	if err != nil {
-		return nil, nil, err
+		return nil, false, nil, err
 	}
-	var findings []VisualFinding
 	if baseSymlink {
 		findings = append(findings, VisualFinding{
 			Type:     VisualFindingDeterminismSymlink,
@@ -428,34 +444,37 @@ func loadAndAuditDeterminismPath(repoRoot, workDir, baseSHA, headSHA, rel string
 			Path:     rel,
 			Message:  fmt.Sprintf("symlinked %s at base ref %s is not followed (fail-closed)", rel, shortSHA(baseSHA)),
 		})
-		return nil, findings, nil
+		return nil, true, findings, nil
 	}
 
-	var det *VisualDeterminism
 	if baseFound {
 		det, err = ParseVisualDeterminism(baseData)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s malformed at base %s: %w", rel, shortSHA(baseSHA), err)
+			return nil, true, nil, fmt.Errorf("%s malformed at base %s: %w", rel, shortSHA(baseSHA), err)
 		}
 		det.Source = "base"
 		det.SourcePath = rel
 	}
 
-	if f := auditDeterminismTamper(repoRoot, workDir, baseSHA, headSHA, rel, baseData, baseFound, worktree); f != nil {
-		findings = append(findings, *f)
+	tamperFinding, wtFound, err := auditDeterminismTamper(repoRoot, baseSHA, headSHA, rel, baseData, baseFound, worktree)
+	if err != nil {
+		return nil, baseFound || wtFound, nil, err
 	}
-	return det, findings, nil
+	if tamperFinding != nil {
+		findings = append(findings, *tamperFinding)
+	}
+	return det, baseFound || wtFound, findings, nil
 }
 
-func auditDeterminismTamper(repoRoot, workDir, baseSHA, headSHA, rel string, baseData []byte, baseFound, worktree bool) *VisualFinding {
-	wtPath := filepath.Join(workDir, filepath.FromSlash(rel))
+func auditDeterminismTamper(repoRoot, baseSHA, headSHA, rel string, baseData []byte, baseFound, worktree bool) (*VisualFinding, bool, error) {
+	wtPath := filepath.Join(repoRoot, filepath.FromSlash(rel))
 	if fi, err := os.Lstat(wtPath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return &VisualFinding{
 			Type:     VisualFindingDeterminismSymlink,
 			Severity: "error",
 			Path:     rel,
 			Message:  fmt.Sprintf("working tree %s is a symlink (fail-closed)", rel),
-		}
+		}, true, nil
 	}
 	wtData, wtErr := os.ReadFile(wtPath)
 	wtFound := wtErr == nil
@@ -465,22 +484,23 @@ func auditDeterminismTamper(repoRoot, workDir, baseSHA, headSHA, rel string, bas
 			Severity: "error",
 			Path:     rel,
 			Message:  fmt.Sprintf("working tree %s unreadable: %v", rel, wtErr),
-		}
+		}, true, nil
 	}
 
 	if f := compareDeterminismSnapshot(rel, baseSHA, "working tree", baseData, baseFound, wtData, wtFound); f != nil {
-		return f
+		return f, wtFound, nil
 	}
 	if worktree || headSHA == "" || headSHA == baseSHA {
-		return nil
+		return nil, wtFound, nil
 	}
-	return auditDeterminismHead(repoRoot, baseSHA, headSHA, rel, baseData, baseFound)
+	headFinding, err := auditDeterminismHead(repoRoot, baseSHA, headSHA, rel, baseData, baseFound)
+	return headFinding, wtFound, err
 }
 
-func auditDeterminismHead(repoRoot, baseSHA, headSHA, rel string, baseData []byte, baseFound bool) *VisualFinding {
+func auditDeterminismHead(repoRoot, baseSHA, headSHA, rel string, baseData []byte, baseFound bool) (*VisualFinding, error) {
 	headData, headFound, headSymlink, err := readBaseFile(repoRoot, headSHA, rel)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if headSymlink {
 		return &VisualFinding{
@@ -488,9 +508,9 @@ func auditDeterminismHead(repoRoot, baseSHA, headSHA, rel string, baseData []byt
 			Severity: "error",
 			Path:     rel,
 			Message:  fmt.Sprintf("head ref %s commits %s as a symlink (fail-closed)", shortSHA(headSHA), rel),
-		}
+		}, nil
 	}
-	return compareDeterminismSnapshot(rel, baseSHA, "head ref "+shortSHA(headSHA), baseData, baseFound, headData, headFound)
+	return compareDeterminismSnapshot(rel, baseSHA, "head ref "+shortSHA(headSHA), baseData, baseFound, headData, headFound), nil
 }
 
 func compareDeterminismSnapshot(rel, baseSHA, sourceLabel string, baseData []byte, baseFound bool, curData []byte, curFound bool) *VisualFinding {

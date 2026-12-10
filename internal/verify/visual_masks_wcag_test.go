@@ -120,6 +120,64 @@ screens:
 	assertHasFinding(t, rep2.Findings, VisualFindingMaskTampered)
 }
 
+func TestManifestAnchoringScreensTargetsOutsideAndDetachedWorktree(t *testing.T) {
+	fx := newVisualFixture(t, "")
+	baseManifest := "version: 1\nbase_url: http://127.0.0.1:3000\nscreens:\n  - name: login\n    route: /login\n    modes: [light, dark]\n    references:\n      light: references/login-light.png\n      dark: references/login-dark.png\n"
+	baseSHA := fx.commitFile(t, ".toolbelt/screens.yaml", baseManifest, "base screens")
+
+	// 1. Removing screens (screens: []) triggers manifest_tampered and fails closed.
+	writeFile(t, filepath.Join(fx.dir, ".toolbelt", "screens.yaml"), "version: 1\nbase_url: http://127.0.0.1:3000\nscreens: []\n")
+	setNoBrowserEnv(t)
+	rep, err := RunVisual(context.Background(), fx.dir, VisualConfig{BaseRef: baseSHA, SkipOK: true})
+	if err != nil || rep.Verdict != VerdictFail {
+		t.Fatalf("removed screen must fail closed: rep=%+v err=%v", rep, err)
+	}
+	assertHasFinding(t, rep.Findings, VisualFindingManifestTampered)
+
+	// 2. Altering base_url, route, modes, or references triggers manifest_tampered.
+	altered := "version: 1\nbase_url: http://127.0.0.1:9999\nscreens:\n  - name: login\n    route: /other\n    modes: [light]\n    references:\n      light: references/fake.png\n"
+	writeFile(t, filepath.Join(fx.dir, ".toolbelt", "screens.yaml"), altered)
+	rep2, err := RunVisual(context.Background(), fx.dir, VisualConfig{BaseRef: baseSHA, SkipOK: true})
+	if err != nil || rep2.Verdict != VerdictFail {
+		t.Fatalf("altered manifest targets must fail closed: rep=%+v err=%v", rep2, err)
+	}
+	assertHasFinding(t, rep2.Findings, VisualFindingManifestTampered)
+
+	// 3. Manifest path outside repo must fail closed when anchored.
+	outside := filepath.Join(t.TempDir(), "outside-screens.yaml")
+	writeFile(t, outside, "version: 1\nscreens: []\n")
+	if _, err := RunVisual(context.Background(), fx.dir, VisualConfig{BaseRef: baseSHA, Manifest: outside, SkipOK: true}); err == nil {
+		t.Fatal("outside-repo manifest path must fail closed")
+	}
+
+	// 4. Detached head worktree (--ruler tests,visual with base != head) remaps
+	//    an absolute in-repo manifest path and still catches committed tamper on head.
+	headSHA := fx.commitFile(t, ".toolbelt/screens.yaml", "version: 1\nbase_url: http://127.0.0.1:3000\nscreens: []\n", "drop screens on head")
+	runGit(t, fx.dir, "checkout", "-q", baseSHA)
+	cfg := rulerCfg(fx.dir)
+	cfg.BaseRef = baseSHA
+	cfg.HeadRef = headSHA
+	cfg.Visual = &VisualConfig{Manifest: filepath.Join(fx.dir, ".toolbelt", "screens.yaml"), SkipOK: true}
+	multi, err := RunRulers(context.Background(), &cfg, []string{RulerTests, RulerVisual})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if multi.Verdict != VerdictFail {
+		t.Fatalf("detached head tamper must fail composed verdict: %+v", multi)
+	}
+	assertHasFinding(t, multi.Rulers[RulerVisual].(*VisualReport).Findings, VisualFindingManifestTampered)
+}
+
+func TestAuditImageContrastNilImageError(t *testing.T) {
+	cfg := &WCAGScreenConfig{
+		Level:   WCAGLevelAA,
+		Regions: []WCAGRegion{{Name: "btn", Region: []int{0, 0, 10, 10}, Type: WCAGTypeTextNormal}},
+	}
+	if _, _, err := AuditImageContrast(nil, "home", "light", cfg); err == nil || !strings.Contains(err.Error(), "nil image") {
+		t.Fatalf("expected nil image error, got %v", err)
+	}
+}
+
 func TestWCAG22ContrastMathAndThresholds(t *testing.T) {
 	black := color.RGBA{R: 0, G: 0, B: 0, A: 255}
 	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}

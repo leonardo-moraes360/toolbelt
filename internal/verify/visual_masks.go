@@ -19,12 +19,15 @@ const (
 	VisualFindingDeterminismTampered  = "determinism_tampered"
 	VisualFindingDeterminismSymlink   = "determinism_symlink"
 	VisualFindingManifestSymlink      = "manifest_symlink"
+	VisualFindingManifestTampered     = "manifest_tampered"
 	VisualFindingMaskTampered         = "mask_tampered"
 	VisualFindingMaskInvalid          = "mask_invalid"
 	VisualFindingMaskCoverageExceeded = "mask_coverage_exceeded"
 	VisualFindingThresholdTampered    = "threshold_tampered"
 	VisualFindingWCAGConfigTampered   = "wcag_config_tampered"
 	VisualFindingWCAGContrast         = "wcag_contrast"
+
+	defaultScreensManifestPath = ".toolbelt/screens.yaml"
 )
 
 // Allowed mask types per docs/verificacao-visual.md.
@@ -250,10 +253,9 @@ func compareImagesWithMasks(screen string, ref, capImg image.Image, masks []Mask
 	return res, findings
 }
 
-// CheckBaseManifestIntegrity anchors screen masks, similarity thresholds, and
-// WCAG config to baseSHA. Any uncommitted or unapproved modification of masks,
-// lowering of min_similarity, or weakening of WCAG rules produces explicit
-// anti-cheat findings and preserves the base-committed definitions.
+// CheckBaseManifestIntegrity anchors screen masks, similarity thresholds,
+// screen definitions (base_url, route, url, modes, references) and WCAG config
+// to baseSHA. Paths outside the repository fail closed when baseSHA is set.
 func CheckBaseManifestIntegrity(repoDir, baseSHA, headSHA, manifestPath string, worktree bool, wtManifest *ScreensManifest) (*ScreensManifest, []VisualFinding, error) {
 	if baseSHA == "" || manifestPath == "" {
 		return wtManifest, nil, nil
@@ -265,9 +267,45 @@ func CheckBaseManifestIntegrity(repoDir, baseSHA, headSHA, manifestPath string, 
 	}
 	rel, inside := relInsideRepo(repoRoot, absManifest)
 	if !inside {
-		return wtManifest, nil, nil
+		return nil, nil, fmt.Errorf("manifest path %q must stay inside the repository when anchored to base ref %s", manifestPath, shortSHA(baseSHA))
 	}
 
+	effective, findings, err := auditManifestPath(repoRoot, baseSHA, headSHA, rel, absManifest, worktree, wtManifest)
+	if err != nil {
+		return nil, nil, err
+	}
+	// If a custom manifest path was passed, still audit the canonical manifest
+	// when committed at baseSHA so tampering it cannot be bypassed.
+	if rel != defaultScreensManifestPath {
+		canonFindings, canonErr := auditCanonicalManifestIfAtBase(repoRoot, baseSHA, headSHA, worktree)
+		if canonErr != nil {
+			return nil, nil, canonErr
+		}
+		findings = append(findings, canonFindings...)
+	}
+	return effective, deduplicateFindings(findings), nil
+}
+
+func auditCanonicalManifestIfAtBase(repoRoot, baseSHA, headSHA string, worktree bool) ([]VisualFinding, error) {
+	_, baseFound, baseSymlink, err := readBaseFile(repoRoot, baseSHA, defaultScreensManifestPath)
+	if err != nil {
+		return nil, err
+	}
+	if !baseFound && !baseSymlink {
+		return nil, nil
+	}
+	canonAbs := filepath.Join(repoRoot, filepath.FromSlash(defaultScreensManifestPath))
+	var wtCanon *ScreensManifest
+	if m, lerr := LoadScreensManifest(canonAbs); lerr == nil {
+		wtCanon = m
+	} else if !os.IsNotExist(lerr) {
+		return nil, lerr
+	}
+	_, findings, err := auditManifestPath(repoRoot, baseSHA, headSHA, defaultScreensManifestPath, canonAbs, worktree, wtCanon)
+	return findings, err
+}
+
+func auditManifestPath(repoRoot, baseSHA, headSHA, rel, absManifest string, worktree bool, wtManifest *ScreensManifest) (*ScreensManifest, []VisualFinding, error) {
 	if fi, err := os.Lstat(absManifest); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return wtManifest, []VisualFinding{{
 			Type:     VisualFindingManifestSymlink,
@@ -377,6 +415,14 @@ func auditManifestAgainstBase(rel, baseSHA, sourceLabel string, baseManifest, cu
 				sourceLabel, curManifest.Thresholds.MinSimilarity, baseManifest.Thresholds.MinSimilarity, shortSHA(baseSHA)),
 		})
 	}
+	if strings.TrimSpace(baseManifest.BaseURL) != strings.TrimSpace(curManifest.BaseURL) {
+		findings = append(findings, VisualFinding{
+			Type:     VisualFindingManifestTampered,
+			Severity: "error",
+			Path:     rel,
+			Message:  fmt.Sprintf("base_url modified in %s relative to committed base ref %s", sourceLabel, shortSHA(baseSHA)),
+		})
+	}
 
 	baseByName := indexScreensByName(baseManifest)
 	curByName := indexScreensByName(curManifest)
@@ -403,6 +449,18 @@ func auditManifestAgainstBase(rel, baseSHA, sourceLabel string, baseManifest, cu
 
 func auditScreenMasksAndWCAG(rel, baseSHA, sourceLabel, name string, bs, cs *ScreenSpec) []VisualFinding {
 	var findings []VisualFinding
+	if bs != nil && cs == nil {
+		findings = append(findings, VisualFinding{
+			Type:     VisualFindingManifestTampered,
+			Severity: "error",
+			Screen:   name,
+			Path:     rel,
+			Message:  fmt.Sprintf("screen %q removed in %s relative to committed base ref %s", name, sourceLabel, shortSHA(baseSHA)),
+		})
+	}
+	if bs != nil && cs != nil {
+		findings = append(findings, auditScreenTargetFields(rel, baseSHA, sourceLabel, name, bs, cs)...)
+	}
 	var baseMasks, curMasks []MaskSpec
 	if bs != nil {
 		baseMasks = normalizeMasks(bs.Masks)
@@ -431,6 +489,44 @@ func auditScreenMasksAndWCAG(rel, baseSHA, sourceLabel, name string, bs, cs *Scr
 		}
 	}
 	return findings
+}
+
+func auditScreenTargetFields(rel, baseSHA, sourceLabel, name string, bs, cs *ScreenSpec) []VisualFinding {
+	var changed []string
+	if strings.TrimSpace(bs.Route) != strings.TrimSpace(cs.Route) {
+		changed = append(changed, "route")
+	}
+	if strings.TrimSpace(bs.URL) != strings.TrimSpace(cs.URL) {
+		changed = append(changed, "url")
+	}
+	if !equalStringMap(bs.References, cs.References) {
+		changed = append(changed, "references")
+	}
+	if !slices.Equal(bs.Modes, cs.Modes) {
+		changed = append(changed, "modes")
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	return []VisualFinding{{
+		Type:     VisualFindingManifestTampered,
+		Severity: "error",
+		Screen:   name,
+		Path:     rel,
+		Message:  fmt.Sprintf("screen %q modified %s in %s relative to committed base ref %s", name, strings.Join(changed, ", "), sourceLabel, shortSHA(baseSHA)),
+	}}
+}
+
+func equalStringMap(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || strings.TrimSpace(v) != strings.TrimSpace(bv) {
+			return false
+		}
+	}
+	return true
 }
 
 func wcagWeakened(base, cur *WCAGScreenConfig) bool {
@@ -476,14 +572,23 @@ func applyBaseManifestAnchors(baseManifest, wtManifest *ScreensManifest) *Screen
 		return &out
 	}
 	out := *wtManifest
+	if baseManifest.BaseURL != "" {
+		out.BaseURL = baseManifest.BaseURL
+	}
 	if baseManifest.Thresholds.MinSimilarity > out.Thresholds.MinSimilarity {
 		out.Thresholds.MinSimilarity = baseManifest.Thresholds.MinSimilarity
 	}
 	baseByName := indexScreensByName(baseManifest)
-	out.Screens = make([]ScreenSpec, len(wtManifest.Screens))
+	seen := make(map[string]struct{}, len(wtManifest.Screens))
+	out.Screens = make([]ScreenSpec, 0, len(wtManifest.Screens)+len(baseManifest.Screens))
 	for i := range wtManifest.Screens {
 		s := wtManifest.Screens[i]
+		seen[s.Name] = struct{}{}
 		if bs, ok := baseByName[s.Name]; ok {
+			s.Route = bs.Route
+			s.URL = bs.URL
+			s.Modes = append([]string(nil), bs.Modes...)
+			s.References = cloneStringMap(bs.References)
 			s.Masks = append([]MaskSpec(nil), bs.Masks...)
 			if bs.WCAG != nil {
 				s.WCAG = bs.WCAG
@@ -491,9 +596,26 @@ func applyBaseManifestAnchors(baseManifest, wtManifest *ScreensManifest) *Screen
 		} else {
 			s.Masks = nil
 		}
-		out.Screens[i] = s
+		out.Screens = append(out.Screens, s)
+	}
+	for i := range baseManifest.Screens {
+		bs := baseManifest.Screens[i]
+		if _, ok := seen[bs.Name]; !ok {
+			out.Screens = append(out.Screens, bs)
+		}
 	}
 	return &out
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 func indexScreensByName(m *ScreensManifest) map[string]*ScreenSpec {

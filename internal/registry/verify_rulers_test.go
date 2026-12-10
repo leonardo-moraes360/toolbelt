@@ -148,6 +148,28 @@ func TestStackToolVerifyRulerAndChecks(t *testing.T) {
 	}
 }
 
+func TestVerifyAndStackToolRefuseOutsideVisualPaths(t *testing.T) {
+	dir := gitRepo(t)
+	outside := filepath.Join(t.TempDir(), "relaxed.yaml")
+	for _, tc := range []struct {
+		tool string
+		key  string
+	}{
+		{"tb_verify_run", "determinism"},
+		{"tb_verify_run", "manifest"},
+		{"tb_stack", "determinism"},
+		{"tb_stack", "manifest"},
+	} {
+		a := map[string]any{"cwd": dir, "ruler": "visual", tc.key: outside}
+		if tc.tool == "tb_stack" {
+			a["ops"] = []any{"verify"}
+		}
+		if _, text, isErr := callJSON(t, tc.tool, a); !isErr || !strings.Contains(text, "must stay inside the repository") {
+			t.Fatalf("%s outside %s must be refused: %s", tc.tool, tc.key, text)
+		}
+	}
+}
+
 // MCP arguments that change the trusted config are listed in overrides.
 func TestVerifyRunToolReportsOverrides(t *testing.T) {
 	dir := gitRepo(t)

@@ -325,3 +325,44 @@ func TestLoadVisualDeterminismSymlinkRejected(t *testing.T) {
 	}
 	assertHasFinding(t, findings, VisualFindingDeterminismSymlink)
 }
+
+func TestLoadVisualDeterminismAntiCheatHardening(t *testing.T) {
+	fx := newVisualFixture(t, "")
+	baseSHA := fx.commitFile(t, DefaultDeterminismPath, "version: 1\ndpr: 2\ntimezone: UTC\n", "base det")
+
+	// 1. Subdirectory execution must NOT trigger false positive determinism_tampered.
+	sub := filepath.Join(fx.dir, "apps", "web")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	det, findings, err := LoadVisualDeterminism(sub, baseSHA, baseSHA, "", false)
+	if err != nil || len(findings) != 0 || det.DPR != 2 || det.Source != "base" {
+		t.Fatalf("subdir load: det=%+v findings=%+v err=%v", det, findings, err)
+	}
+
+	// 2. Explicit path outside repo must fail closed when anchored.
+	outside := filepath.Join(t.TempDir(), "relaxed.yaml")
+	writeFile(t, outside, "version: 1\ndpr: 1\n")
+	if _, _, err := LoadVisualDeterminism(fx.dir, baseSHA, baseSHA, outside, false); err == nil {
+		t.Fatal("outside-repo determinism path must fail closed")
+	}
+
+	// 3. Explicit nonexistent path inside repo must fail with os.ErrNotExist.
+	if _, _, err := LoadVisualDeterminism(fx.dir, baseSHA, baseSHA, ".toolbelt/nope.yaml", false); err == nil || !strings.Contains(err.Error(), "nope.yaml") {
+		t.Fatalf("missing explicit determinism must return error, got %v", err)
+	}
+
+	// 4. Even with a nonexistent explicit path, tampered canonical determinism.yaml is still caught.
+	writeFile(t, filepath.Join(fx.dir, DefaultDeterminismPath), "version: 1\ndpr: 1\n")
+	_, findings, err = LoadVisualDeterminism(fx.dir, baseSHA, baseSHA, ".toolbelt/nope.yaml", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHasFinding(t, findings, VisualFindingDeterminismTampered)
+	runGit(t, fx.dir, "checkout", "--", DefaultDeterminismPath)
+
+	// 5. Git error when reading headSHA must fail closed (never silently ignored).
+	if _, _, err := LoadVisualDeterminism(fx.dir, baseSHA, "0123456789abcdef0123456789abcdef01234567", "", false); err == nil {
+		t.Fatal("invalid headSHA must propagate git error")
+	}
+}

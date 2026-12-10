@@ -341,11 +341,12 @@ func normalizeVisualConfig(repo string, cfg *VisualConfig) {
 	if cfg.Threshold <= 0 {
 		cfg.Threshold = DefaultSimilarityThreshold
 	}
+	baseDir := repoToplevel(repo)
 	if cfg.Manifest == "" {
-		cfg.Manifest = filepath.Join(repo, ".toolbelt", "screens.yaml")
+		cfg.Manifest = filepath.Join(baseDir, ".toolbelt", "screens.yaml")
 	}
 	if cfg.CaptureDir == "" {
-		cfg.CaptureDir = filepath.Join(repo, ".toolbelt", "captures")
+		cfg.CaptureDir = filepath.Join(baseDir, ".toolbelt", "captures")
 	}
 }
 
@@ -460,7 +461,7 @@ func resolveScreenReference(repo string, screen *ScreenSpec, mode string) string
 		refPath = filepath.Join("references", screen.Name+"-"+mode+".png")
 	}
 	if !filepath.IsAbs(refPath) {
-		refPath = filepath.Join(repo, refPath)
+		refPath = filepath.Join(repoToplevel(repo), refPath)
 	}
 	return refPath
 }

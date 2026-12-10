@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/config"
+	tbgit "github.com/leonardo-moraes360/toolbelt/internal/git"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
@@ -623,13 +624,61 @@ func verifyConfigFromArgs(cwd string, args map[string]any) (verify.Config, error
 		return cfg, err
 	}
 	cfg.EnvPass = append(cfg.EnvPass, pass...)
+	manifest, determinism, err := visualPathsFromArgs(cwd, args)
+	if err != nil {
+		return cfg, err
+	}
 	cfg.Visual = &verify.VisualConfig{
-		Manifest:    StringArg(args, "manifest"),
-		Determinism: StringArg(args, "determinism"),
+		Manifest:    manifest,
+		Determinism: determinism,
 		Threshold:   FloatArg(args, "threshold", 0.95),
 		SkipOK:      BoolArg(args, "skip_unavailable", true),
 	}
 	return cfg, nil
+}
+
+func visualPathsFromArgs(cwd string, args map[string]any) (manifest, determinism string, err error) {
+	manifest = StringArg(args, "manifest")
+	determinism = StringArg(args, "determinism")
+	if err := validateVisualRepoPath(cwd, "manifest", manifest); err != nil {
+		return "", "", err
+	}
+	if err := validateVisualRepoPath(cwd, "determinism", determinism); err != nil {
+		return "", "", err
+	}
+	return manifest, determinism, nil
+}
+
+// validateVisualRepoPath ensures MCP visual config arguments cannot point
+// outside the repository root to bypass base-ref anchoring.
+func validateVisualRepoPath(cwd, argName, raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	root := tbgit.Toplevel(cwd)
+	top, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(top); err == nil {
+		top = resolved
+	}
+	target := raw
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(cwd, target)
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(absTarget)); err == nil {
+		absTarget = filepath.Join(parent, filepath.Base(absTarget))
+	}
+	rel, err := filepath.Rel(top, absTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("%s path %q must stay inside the repository", argName, raw)
+	}
+	return nil
 }
 
 // verifyOverridesFromArgs reads the command arguments shared by
@@ -926,18 +975,16 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ticket := StringArg(args, "ticket")
-	if ticket == "" {
-		ticket = "rd.md"
-	}
-	if !filepath.IsAbs(ticket) {
-		ticket = filepath.Join(cwd, ticket)
-	}
+	ticket := resolveStackTicketArg(cwd, args)
 	vo, err := verifyOverridesFromArgs(args)
 	if err != nil {
 		return nil, err
 	}
 	verifySandbox, err := stackVerifySandbox(ops)
+	if err != nil {
+		return nil, err
+	}
+	visualManifest, visualDeterminism, err := visualPathsFromArgs(cwd, args)
 	if err != nil {
 		return nil, err
 	}
@@ -974,8 +1021,8 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 		CoveragePattern:          vo.CoveragePattern.Cmd,
 		CoveragePatternSet:       vo.CoveragePattern.Set,
 		MinCoverage:              vo.MinCoverage,
-		VisualManifest:           StringArg(args, "manifest"),
-		VisualDeterminism:        StringArg(args, "determinism"),
+		VisualManifest:           visualManifest,
+		VisualDeterminism:        visualDeterminism,
 		VisualThreshold:          FloatArg(args, "threshold", 0.95),
 		VisualSkipUnavailable:    BoolArg(args, "skip_unavailable", true),
 		VisualSkipUnavailableSet: HasArg(args, "skip_unavailable"),
@@ -995,6 +1042,17 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 		TrustedEnvPassOnly:       true,
 	}
 	return stack.Run(ctx, opts)
+}
+
+func resolveStackTicketArg(cwd string, args map[string]any) string {
+	ticket := StringArg(args, "ticket")
+	if ticket == "" {
+		ticket = "rd.md"
+	}
+	if !filepath.IsAbs(ticket) {
+		return filepath.Join(cwd, ticket)
+	}
+	return ticket
 }
 
 func resolveStackRefsArg(args map[string]any) (base, head string, worktree bool, err error) {

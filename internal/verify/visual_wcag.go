@@ -165,6 +165,9 @@ func AuditImageContrast(img image.Image, screen, mode string, cfg *WCAGScreenCon
 	if cfg == nil || len(cfg.Regions) == 0 {
 		return nil, nil, nil
 	}
+	if img == nil {
+		return nil, nil, fmt.Errorf("wcag contrast audit: nil image")
+	}
 	defaultLevel := strings.ToUpper(strings.TrimSpace(cfg.Level))
 	if defaultLevel == "" {
 		defaultLevel = WCAGLevelAA

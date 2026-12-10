@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -429,6 +430,10 @@ func buildVisualConfigFromState(st *RunState) VisualConfig {
 	if st.Config.Visual != nil {
 		vc = *st.Config.Visual
 	}
+	if st.WorkDir != "" && st.WorkDir != st.Config.RepoDir {
+		vc.Manifest = remapPathToWorkDir(st.Config.RepoDir, st.WorkDir, vc.Manifest)
+		vc.Determinism = remapPathToWorkDir(st.Config.RepoDir, st.WorkDir, vc.Determinism)
+	}
 	if vc.BaseRef == "" && st.BaseSHA != "" {
 		vc.BaseRef = st.BaseSHA
 	}
@@ -443,6 +448,25 @@ func buildVisualConfigFromState(st *RunState) VisualConfig {
 		vc.Sandbox = st.Config.Sandbox
 	}
 	return vc
+}
+
+// remapPathToWorkDir translates a repository-local path (relative or absolute
+// under origDir's repo root) to the equivalent path inside a detached head
+// worktree so base-ref anchoring keeps working without turning an in-repo path
+// into an out-of-repo path. Paths genuinely outside the original repo stay
+// untouched so fail-closed anchoring rejects them.
+func remapPathToWorkDir(origDir, workDir, p string) string {
+	if strings.TrimSpace(p) == "" {
+		return ""
+	}
+	abs := p
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(origDir, abs)
+	}
+	if rel, inside := relInsideRepo(repoToplevel(origDir), abs); inside {
+		return filepath.Join(workDir, filepath.FromSlash(rel))
+	}
+	return p
 }
 
 func annotateVisualReport(rep *VisualReport, st *RunState) {
