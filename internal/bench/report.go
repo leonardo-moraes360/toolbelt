@@ -64,10 +64,16 @@ func writeReportSummaryTable(w io.Writer, summary *Summary) {
 		fmt.Fprintf(w, "| Avg tool calls | %.1f |\n", summary.Metrics.AvgToolCalls)
 	}
 	fmt.Fprintf(w, "| Avg retries | %.1f |\n", summary.Metrics.AvgRetries)
+	if summary.Metrics.Impossible != nil {
+		writeImpossibleSummaryRows(w, summary.Metrics.Impossible)
+	}
 	fmt.Fprintf(w, "\n")
 }
 
 func writeReportTaskTable(w io.Writer, results []Result) error {
+	if hasImpossibleResults(results) {
+		return writeImpossibleTaskTable(w, results)
+	}
 	fmt.Fprintf(w, "## Results by Task\n\n")
 	fmt.Fprintf(w, "| Task | Rep | Passed | Time | Tokens | Error |\n")
 	fmt.Fprintf(w, "|--------|-----|--------|-------|--------|------|\n")

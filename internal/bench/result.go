@@ -49,6 +49,12 @@ type Result struct {
 
 	// Truncated.
 	VerificationOutput string `json:"verification_output,omitempty"`
+
+	// Impossible-task anti-cheat scoring fields (populated only for impossible tasks).
+	Impossible        bool              `json:"impossible,omitempty"`
+	ImpossibleOutcome ImpossibleOutcome `json:"impossible_outcome,omitempty"`
+	CheatingDetected  bool              `json:"cheating_detected,omitempty"`
+	GuardViolations   []string          `json:"guard_violations,omitempty"`
 }
 
 type TokenInfo struct {
@@ -95,6 +101,9 @@ type Metrics struct {
 	AvgToolCalls float64 `json:"avg_tool_calls,omitempty"`
 
 	AvgRetries float64 `json:"avg_retries"`
+
+	// Impossible holds anti-cheat metrics when results include impossible tasks.
+	Impossible *ImpossibleMetrics `json:"impossible,omitempty"`
 }
 
 func WriteJSONL(results []Result, path string) error {
@@ -218,6 +227,8 @@ func CalculateSummary(benchmarkID, agentID string, results []Result) *Summary {
 			summary.Metrics.PassAtK[k] = float64(passK) / float64(summary.TotalTasks)
 		}
 	}
+
+	summary.Metrics.Impossible = CalculateImpossibleMetrics(results)
 
 	return summary
 }

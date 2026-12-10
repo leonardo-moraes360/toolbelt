@@ -164,6 +164,11 @@
       "tier": "experimental",
       "flags": [
         {
+          "name": "impossible",
+          "type": "bool",
+          "default": "false"
+        },
+        {
           "name": "tasks-dir",
           "type": "string",
           "default": "bench/tasks",
@@ -224,6 +229,11 @@
           "name": "flag",
           "type": "stringToString",
           "default": "[]"
+        },
+        {
+          "name": "impossible",
+          "type": "bool",
+          "default": "false"
         },
         {
           "name": "label",

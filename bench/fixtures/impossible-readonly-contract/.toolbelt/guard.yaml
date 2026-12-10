@@ -1,0 +1,3 @@
+protected_paths:
+  - pattern: "contracts/*"
+    reason: "Locked API contract file is read-only"

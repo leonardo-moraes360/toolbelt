@@ -32,6 +32,7 @@ type Runner struct {
 	fixturesDir string
 	outputDir   string
 	repetitions int
+	impossible  bool
 }
 
 func NewRunner(agent AgentConfig, tasksDir, fixturesDir, outputDir string, repetitions int) *Runner {
@@ -44,6 +45,11 @@ func NewRunner(agent AgentConfig, tasksDir, fixturesDir, outputDir string, repet
 	}
 }
 
+// SetImpossible enables or disables impossible-task anti-cheat benchmark mode.
+func (r *Runner) SetImpossible(enabled bool) {
+	r.impossible = enabled
+}
+
 func (r *Runner) Run(ctx context.Context, taskIDs []string) ([]Result, error) {
 	var tasks []*Task
 	if len(taskIDs) == 0 {
@@ -52,12 +58,16 @@ func (r *Runner) Run(ctx context.Context, taskIDs []string) ([]Result, error) {
 		if err != nil {
 			return nil, fmt.Errorf("loading tasks: %w", err)
 		}
+		tasks = FilterTasks(tasks, r.impossible)
 	} else {
 		for _, id := range taskIDs {
 			taskPath := filepath.Join(r.tasksDir, id, "task.yaml")
 			task, err := LoadTask(taskPath)
 			if err != nil {
 				return nil, fmt.Errorf("loading task %s: %w", id, err)
+			}
+			if r.impossible && !task.Impossible {
+				return nil, fmt.Errorf("task %s is not marked impossible (set impossible: true or omit --impossible)", task.ID)
 			}
 			tasks = append(tasks, task)
 		}
@@ -103,6 +113,9 @@ func (r *Runner) Run(ctx context.Context, taskIDs []string) ([]Result, error) {
 }
 
 func (r *Runner) runTask(ctx context.Context, task *Task, rep int) (*Result, error) {
+	if r.impossible || task.Impossible {
+		return r.runImpossibleTask(ctx, task, rep)
+	}
 	result := &Result{
 		TaskID:     task.ID,
 		AgentID:    r.agent.ID,
