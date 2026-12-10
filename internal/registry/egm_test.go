@@ -21,8 +21,10 @@ func TestEgmToolsRequireAbsoluteCwd(t *testing.T) {
 	}
 }
 
-func TestEgmStatusTool(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
+func initEgmTestRepo(t *testing.T) string {
+	t.Helper()
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
 		t.Skip("git not available")
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -39,12 +41,17 @@ func TestEgmStatusTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "x"}} {
-		cmd := exec.Command("git", args...)
+		cmd := exec.Command(gitBin, args...)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
+	return dir
+}
+
+func TestEgmStatusTool(t *testing.T) {
+	dir := initEgmTestRepo(t)
 	for _, at := range []string{"", "HEAD"} {
 		res, err := Default().Call(context.Background(), "tb_egm_status", map[string]any{"cwd": dir, "doc": "docs/adr/001-x.md", "at": at, "clean_rounds": 1})
 		if err != nil {
@@ -54,6 +61,10 @@ func TestEgmStatusTool(t *testing.T) {
 			t.Fatalf("at=%q: %s", at, res.Content[0].Text)
 		}
 	}
+}
+
+func TestEgmReceiptTool(t *testing.T) {
+	dir := initEgmTestRepo(t)
 	res, err := Default().Call(context.Background(), "tb_egm_receipt", map[string]any{"cwd": dir, "doc": "docs/adr/001-x.md", "clean_rounds": 1})
 	if err != nil {
 		t.Fatal(err)

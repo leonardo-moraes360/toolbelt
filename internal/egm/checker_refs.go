@@ -105,44 +105,59 @@ func isInternalRefPath(rel string) bool {
 	return false
 }
 
+type refCollector struct {
+	set    *Settings
+	idx    indexView
+	exempt *planExempt
+	res    *CheckResult
+	seen   map[string]bool
+	out    []refCandidate
+}
+
+func (rc *refCollector) scanLine(ctx context.Context, line string, lineNum int, ms markerState) error {
+	for _, s := range SpanCandidates(line) {
+		if !strings.Contains(s, "/") {
+			continue
+		}
+		rel, why := cleanRel("", s)
+		if why != "" || rc.seen[rel] {
+			continue
+		}
+		if reason := refExemption(line, rel, rc.set, rc.exempt, ms); reason != "" {
+			if reason != "internal" {
+				rc.res.Exemptions = append(rc.res.Exemptions, Exemption{Path: rel, Line: lineNum, Reason: reason})
+			}
+			continue
+		}
+		link, err := rc.idx.symlinked(ctx, rel)
+		if err != nil {
+			return err
+		}
+		if link {
+			continue
+		}
+		rc.seen[rel] = true
+		rc.out = append(rc.out, refCandidate{rel: rel, line: lineNum})
+	}
+	return nil
+}
+
 // refCandidates returns the R7 (b) spans with a "/" that survive steps 1–5 of
 // resolveSource. Those that leave the root or cross a symlink are dropped
 // without saying whether they exist (R13).
 func refCandidates(ctx context.Context, d *Doc, set *Settings, idx indexView, exempt *planExempt, res *CheckResult) ([]refCandidate, error) {
-	var out []refCandidate
-	seen := map[string]bool{}
+	rc := &refCollector{set: set, idx: idx, exempt: exempt, res: res, seen: map[string]bool{}}
 	var ms markerState
 	for i, l := range d.Lines {
 		n := i + 1
 		if !d.InFence(n) {
 			ms.update(l)
 		}
-		for _, s := range SpanCandidates(l) {
-			if !strings.Contains(s, "/") {
-				continue
-			}
-			rel, why := cleanRel("", s)
-			if why != "" || seen[rel] {
-				continue
-			}
-			if reason := refExemption(l, rel, set, exempt, ms); reason != "" {
-				if reason != "internal" {
-					res.Exemptions = append(res.Exemptions, Exemption{Path: rel, Line: n, Reason: reason})
-				}
-				continue
-			}
-			link, err := idx.symlinked(ctx, rel)
-			if err != nil {
-				return nil, err
-			}
-			if link {
-				continue
-			}
-			seen[rel] = true
-			out = append(out, refCandidate{rel: rel, line: n})
+		if err := rc.scanLine(ctx, l, n, ms); err != nil {
+			return nil, err
 		}
 	}
-	return out, nil
+	return rc.out, nil
 }
 
 func refExemption(line, rel string, set *Settings, exempt *planExempt, ms markerState) string {

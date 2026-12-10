@@ -574,24 +574,43 @@ func TestLivingLargeMarkdownParity(t *testing.T) {
 	}
 }
 
+func assertSetContains(t *testing.T, label string, got map[string]bool, want []string) {
+	t.Helper()
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("%s missing %q: %v", label, w, got)
+		}
+	}
+}
+
+func assertSimPairs(t *testing.T, pairs [][2]string, wantMatch bool) {
+	t.Helper()
+	for i, pair := range pairs {
+		s1, s2 := Sim(pair[0], pair[1], 4), Sim(pair[1], pair[0], 4)
+		if s1 != s2 {
+			t.Errorf("pair %d not symmetric: %v vs %v", i, s1, s2)
+		}
+		if wantMatch && s1 < 0.23 {
+			t.Errorf("paraphrase pair %d scored %.3f (< 0.23)", i, s1)
+		}
+		if !wantMatch && s1 >= 0.23 {
+			t.Errorf("distinct pair %d wrongly scored %.3f (>= 0.23)", i, s1)
+		}
+	}
+}
+
 // TestLineageMatchingParaphrasesAndEntities verifies pure-Go normalization,
 // CamelCase splitting, entity extraction, symmetry, determinism and paraphrase
 // vs distinct-finding discrimination.
 func TestLineageMatchingParaphrasesAndEntities(t *testing.T) {
-	toks := Normalize("Implicar `vault` impede desligar o VaultIndexer mantendo o MarkdownIndexer.", 4)
-	for _, want := range []string{"vaul", "inde", "mark"} {
-		if !toks[want] {
-			t.Errorf("Normalize missing %q: %v", want, toks)
-		}
-	}
-	ents := ExtractEntities("R10 does not define `mdparse.Slugify(title)` or T-G1 and orphan_note.")
-	for _, want := range []string{"r10", "mdparse.slugify", "slugify", "t-g1", "orphan_note"} {
-		if !ents[want] {
-			t.Errorf("ExtractEntities missing %q: %v", want, ents)
-		}
-	}
+	assertSetContains(t, "Normalize",
+		Normalize("Implicar `vault` impede desligar o VaultIndexer mantendo o MarkdownIndexer.", 4),
+		[]string{"vaul", "inde", "mark"})
+	assertSetContains(t, "ExtractEntities",
+		ExtractEntities("R10 does not define `mdparse.Slugify(title)` or T-G1 and orphan_note."),
+		[]string{"r10", "mdparse.slugify", "slugify", "t-g1", "orphan_note"})
 
-	paraphrases := [][2]string{
+	assertSimPairs(t, [][2]string{
 		{
 			"R10 does not specify what `mdparse.Slugify(title)` returns for an empty slug or emoji title.",
 			"Missing specification in R10 for `Slugify` when a title with only emoji produces an empty slug.",
@@ -604,19 +623,8 @@ func TestLineageMatchingParaphrasesAndEntities(t *testing.T) {
 			"T-G1 accepts TTY confirmation via `os.ModeCharDevice`, which the same user can forge with a pty.",
 			"Human confirmation by TTY (`os.ModeCharDevice`) used for T-G1 is forgeable by the same user using a pty.",
 		},
-	}
-	for i, pair := range paraphrases {
-		s1 := Sim(pair[0], pair[1], 4)
-		s2 := Sim(pair[1], pair[0], 4)
-		if s1 != s2 {
-			t.Errorf("pair %d not symmetric: %v vs %v", i, s1, s2)
-		}
-		if s1 < 0.23 {
-			t.Errorf("paraphrase pair %d scored %.3f (< 0.23)", i, s1)
-		}
-	}
-
-	distinct := [][2]string{
+	}, true)
+	assertSimPairs(t, [][2]string{
 		{
 			"Commands `show`, `links` and `backlinks` do not specify exit codes for broken targets.",
 			"The `orphan_note` rule does not state whether `refs` or self-links `[[#h]]` count.",
@@ -625,12 +633,7 @@ func TestLineageMatchingParaphrasesAndEntities(t *testing.T) {
 			"Missing timeout limit in `egm.timeout_per_reviewer` validation.",
 			"The `vault.max_note_bytes` cap rejects valid UTF-8 notes with BOM.",
 		},
-	}
-	for i, pair := range distinct {
-		if sc := Sim(pair[0], pair[1], 4); sc >= 0.23 {
-			t.Errorf("distinct pair %d wrongly scored %.3f (>= 0.23)", i, sc)
-		}
-	}
+	}, false)
 	if Sim("", "", 4) != 0 || Sim("R10 `Slugify`", "R10 `Slugify`", 4) != 1 {
 		t.Fatal("edge cases failed")
 	}

@@ -374,21 +374,24 @@ func addedSources(ctx context.Context, repo *Repo, set *Settings, oid, rel, text
 		return nil, err
 	}
 	for _, e := range entries {
-		if regularMode(e.Mode) && containsStr(look, e.Path) {
-			if isMarkdownPath(e.Path) {
-				b, berr := repo.CatFileBlobPrefix(ctx, oid, e.Path, livingHeaderBytes)
-				if berr == nil && isLivingMarkdown(e.Path, rel, set.DocGlobs, b) {
-					continue
-				}
-			}
-			added = appendNew(added, []string{e.Path})
+		if !regularMode(e.Mode) || !containsStr(look, e.Path) || isLivingBlobAt(ctx, repo, oid, e.Path, rel, set) {
+			continue
 		}
+		added = appendNew(added, []string{e.Path})
 	}
 	sort.Strings(added)
 	return added, nil
 }
 
-func hashBaseline(ctx context.Context, repo *Repo, set *Settings, oid, rel string, paths []string, base map[string]string, sc symScopes, dd *DriftDoc) error {
+func isLivingBlobAt(ctx context.Context, repo *Repo, oid, p, docRel string, set *Settings) bool {
+	if !isMarkdownPath(p) {
+		return false
+	}
+	b, err := repo.CatFileBlobPrefix(ctx, oid, p, livingHeaderBytes)
+	return err == nil && isLivingMarkdown(p, docRel, set.DocGlobs, b)
+}
+
+func filterBaselinePaths(paths []string, rel string, set *Settings, dd *DriftDoc) []string {
 	var lookup []string
 	for _, p := range paths {
 		if isLivingPath(p, rel, set) {
@@ -400,6 +403,11 @@ func hashBaseline(ctx context.Context, repo *Repo, set *Settings, oid, rel strin
 		}
 		lookup = append(lookup, p)
 	}
+	return lookup
+}
+
+func hashBaseline(ctx context.Context, repo *Repo, set *Settings, oid, rel string, paths []string, base map[string]string, sc symScopes, dd *DriftDoc) error {
+	lookup := filterBaselinePaths(paths, rel, set, dd)
 	if len(lookup) == 0 {
 		return nil
 	}
@@ -412,22 +420,27 @@ func hashBaseline(ctx context.Context, repo *Repo, set *Settings, oid, rel strin
 		modes[e.Path] = e.Mode
 	}
 	for _, p := range lookup {
-		switch m := modes[p]; {
-		case m == "":
-			reason, err := goneReason(ctx, repo, oid, p)
-			if err != nil {
-				return err
-			}
-			dd.Missing = append(dd.Missing, MissingSource{Path: p, Reason: reason})
-		case m == modeSymlink:
-			dd.Missing = append(dd.Missing, MissingSource{Path: p, Reason: "symlink"})
-		case !regularMode(m):
-			dd.Missing = append(dd.Missing, MissingSource{Path: p, Reason: "not_regular"})
-		default:
-			if err := hashOne(ctx, repo, set, oid, p, base[p], sc, dd); err != nil {
-				return err
-			}
+		if err := hashBaselineEntry(ctx, repo, set, oid, p, modes[p], base[p], sc, dd); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func hashBaselineEntry(ctx context.Context, repo *Repo, set *Settings, oid, p, mode, want string, sc symScopes, dd *DriftDoc) error {
+	switch {
+	case mode == "":
+		reason, err := goneReason(ctx, repo, oid, p)
+		if err != nil {
+			return err
+		}
+		dd.Missing = append(dd.Missing, MissingSource{Path: p, Reason: reason})
+	case mode == modeSymlink:
+		dd.Missing = append(dd.Missing, MissingSource{Path: p, Reason: "symlink"})
+	case !regularMode(mode):
+		dd.Missing = append(dd.Missing, MissingSource{Path: p, Reason: "not_regular"})
+	default:
+		return hashOne(ctx, repo, set, oid, p, want, sc, dd)
 	}
 	return nil
 }
