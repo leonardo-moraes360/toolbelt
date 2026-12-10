@@ -1379,6 +1379,11 @@
           "name": "bus-state",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "defer",
+          "type": "bool",
+          "default": "false"
         }
       ]
     },
@@ -2019,6 +2024,26 @@
     {
       "path": "tb ticket show",
       "tier": "stable"
+    },
+    {
+      "path": "tb tools",
+      "tier": "experimental"
+    },
+    {
+      "path": "tb tools search",
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "limit",
+          "type": "int",
+          "default": "10"
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "default": "all"
+        }
+      ]
     },
     {
       "path": "tb vault",

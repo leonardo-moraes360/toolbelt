@@ -663,7 +663,13 @@ graph LR
 
 ### 10.2 MCP (Model Context Protocol)
 
-`tb` acts as an **MCP server**, exposing tools. The JSON below is abbreviated and illustrative (`tb_run` exists, a sandboxed `sh -c`, but with other parameters); the real schemas come from `tools/list` and the list (52 tools with `TB_GRAPH=on`) is in [cli.md](cli.md).
+`tb` acts as an **MCP server**, exposing tools. The JSON below is abbreviated and illustrative (`tb_run` exists, a sandboxed `sh -c`, but with other parameters); the real schemas come from `tools/list` and the list (56 tools with `TB_GRAPH=on`) is in [cli.md](cli.md).
+
+**Lean MCP surface (1.1):**
+
+- **Deterministic ordering & cacheable prefix**: `tools/list` always returns tools sorted alphabetically by name so client prompt caches stay stable.
+- **Optional `response_format` (`concise` | `detailed`, default `detailed`)**: read-heavy tools (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`) preserve existing full payloads when omitted or `"detailed"`, and strip verbose logs/metadata while keeping IDs, paths, line ranges, scores, verdicts, counts, top findings, and the `v` envelope when `"concise"`.
+- **Deferred tool discovery (`--defer` / `TB_MCP_DEFER=1`)**: opt-in mode where `tools/list` returns only the 6-tool bootstrap set (`tb_guard_check`, `tb_mem_list`, `tb_stack`, `tb_tools_search`, `tb_verify_run`, `tb_version`). Agents discover any other tool and its `input_schema` on demand via pure-Go BM25 search (`tb_tools_search` / `tb tools search`) and invoke it directly via `tools/call`.
 
 ```json
 {

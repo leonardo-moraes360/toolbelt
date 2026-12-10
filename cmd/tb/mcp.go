@@ -33,20 +33,25 @@ aligned with stateless MCP. The same tools as the CLI are available via tools/li
 			return err
 		}
 		defer releaseBus()
-		log.Info("MCP server started", "transport", "stdio")
-		srv := mcp.NewServer(registry.Default())
+		deferMode, _ := cmd.Flags().GetBool("defer")
+		if !cmd.Flags().Changed("defer") && mcp.DeferEnabledFromEnv() {
+			deferMode = true
+		}
+		log.Info("MCP server started", "transport", "stdio", "defer", deferMode)
+		srv := mcp.NewServerWithOptions(registry.Default(), mcp.ServerOptions{Defer: deferMode})
 		// Bus sessions bound to this connection keep their leases while it
 		// is open (docs/bus-lease.md R7).
 		ctx, cancel := context.WithCancel(cmd.Context())
-		defer cancel()
 		// The warm embedding child must not outlive the server (EOF or
 		// cancellation both end Run).
 		defer registry.Shutdown()
 		// Run blocks in a stdin read that a signal does not interrupt, so
 		// a signal shuts the pool down here (the child's private tmp would
-		// leak otherwise) and exits.
+		// leak otherwise) and exits. Register cancel after stop so normal EOF
+		// cancels ctx before stop unblocks sigCtx.
 		sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		defer cancel()
 		go func() {
 			<-sigCtx.Done()
 			if ctx.Err() == nil {
@@ -98,4 +103,5 @@ func init() {
 	mcpCmd.Flags().String("bus-as", "", "binds the connection to the bus session <channel>/<name> (used by tb bus run)")
 	mcpCmd.Flags().String("bus-root", "", "bus repository root (default: searches for .toolbelt from the cwd)")
 	mcpCmd.Flags().String("bus-state", "", "base of the bus private directory (default $XDG_STATE_HOME/toolbelt/bus)")
+	mcpCmd.Flags().Bool("defer", false, "only list core bootstrap tools in tools/list; discover all other tools on demand via tb_tools_search (or set TB_MCP_DEFER=1)")
 }
