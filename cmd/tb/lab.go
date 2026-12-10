@@ -23,10 +23,10 @@ var labCmd = &cobra.Command{
 	Short: "Isolated red+blue exercise environments (authorized testing only)",
 	Long: `tb lab provisions ephemeral, isolated environments to prove a red
 playbook's technique works and its paired blue playbook detects it, against a
-lab-local target — never the host, never a third party. Phase 1 implements the
-single-step sandbox tier (in-process, pure-Go targets); the multi-service
-Podman tier fails closed when Podman is unavailable rather than degrading
-isolation.`,
+lab-local target — never the host, never a third party. Single-step labs run on
+the sandbox tier (in-process, pure-Go targets); multi-node topologies run on
+rootless Podman (cgroups v2, internal egress-deny network, guaranteed teardown)
+and fail closed when Podman is unavailable rather than degrading isolation.`,
 	// This overrides the root PersistentPreRunE, so it re-applies SilenceUsage
 	// (fail-closed errors must not dump usage) and the authorized-use notice,
 	// once per repo, shared with tb red.
@@ -116,11 +116,19 @@ func newLabStatusCmd() *cobra.Command {
 			st, _ := lab.ReadState(root, l.Name)
 			sandboxAvail := lab.ProbeSandbox()
 			podmanAvail := lab.ProbePodman()
+			var podmanStatus *lab.PodmanStatus
+			if st != nil && st.Tier == lab.TierPodman && podmanAvail.Available {
+				podmanStatus, _ = lab.StatusPodman(cmd.Context(), l.Name, st)
+			}
 			if jsonOutput {
-				return json.NewEncoder(os.Stdout).Encode(map[string]any{
+				payload := map[string]any{
 					"lab": l, "resolved_tier": tier, "provisioned": st != nil,
 					"sandbox": sandboxAvail, "podman": podmanAvail,
-				})
+				}
+				if podmanStatus != nil {
+					payload["podman_status"] = podmanStatus
+				}
+				return json.NewEncoder(os.Stdout).Encode(payload)
 			}
 			fmt.Printf("lab:           %s\n", l.Name)
 			fmt.Printf("class:         %s\n", l.Class)
@@ -128,8 +136,24 @@ func newLabStatusCmd() *cobra.Command {
 			fmt.Printf("provisioned:   %v\n", st != nil)
 			fmt.Printf("sandbox tier:  %s\n", availLine(sandboxAvail))
 			fmt.Printf("podman tier:   %s\n", availLine(podmanAvail))
+			printPodmanStatus(podmanStatus)
 			return nil
 		},
+	}
+}
+
+func printPodmanStatus(ps *lab.PodmanStatus) {
+	if ps == nil {
+		return
+	}
+	fmt.Printf("network:       %s\n", ps.Network)
+	fmt.Printf("healthy:       %v\n", ps.Healthy)
+	if ps.Limits != nil {
+		fmt.Printf("limits:        cpus=%s memory=%s pids=%d timeout=%s\n",
+			ps.Limits.CPUs, ps.Limits.Memory, ps.Limits.PIDs, ps.Limits.Timeout)
+	}
+	for _, n := range ps.Nodes {
+		fmt.Printf("node %-8s  %s (%s)\n", n.Role+":", n.Container, n.State)
 	}
 }
 
@@ -156,19 +180,21 @@ func newLabUpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var avail lab.Availability
-			switch tier {
-			case lab.TierSandbox:
-				avail = lab.ProbeSandbox()
-			case lab.TierPodman:
-				avail = lab.ProbePodman()
+			if tier == lab.TierPodman {
+				st, err := lab.UpPodman(cmd.Context(), root, l)
+				if err != nil {
+					return err
+				}
+				if jsonOutput {
+					return json.NewEncoder(os.Stdout).Encode(st)
+				}
+				fmt.Printf("lab %s up (podman tier, network %s, %d node(s))\n", l.Name, st.Network, len(st.Nodes))
+				return nil
 			}
+			avail := lab.ProbeSandbox()
 			if !avail.Available {
 				// Fail closed: never silently downgrade isolation.
 				return fmt.Errorf("%s tier unavailable: %s", tier, avail.Remediation)
-			}
-			if tier == lab.TierPodman {
-				return fmt.Errorf("podman topology tier is not implemented yet (Phase 2); use --tier sandbox")
 			}
 			st := &lab.State{Name: l.Name, Tier: tier, ProvisionedAt: time.Now().UTC()}
 			if err := lab.WriteState(root, st); err != nil {
@@ -203,10 +229,15 @@ func newLabRunCmd() *cobra.Command {
 			if st == nil {
 				return fmt.Errorf("lab %q is not up; run `tb lab up %s` first", l.Name, l.Name)
 			}
-			if st.Tier != lab.TierSandbox {
-				return fmt.Errorf("lab %q is on the %s tier; only the sandbox tier runs in Phase 1", l.Name, st.Tier)
+			var v *lab.Verdict
+			switch st.Tier {
+			case lab.TierSandbox:
+				v, err = lab.RunSandbox(l)
+			case lab.TierPodman:
+				v, err = lab.RunPodman(cmd.Context(), root, l, st)
+			default:
+				return fmt.Errorf("lab %q has unknown tier %q", l.Name, st.Tier)
 			}
-			v, err := lab.RunSandbox(l)
 			if err != nil {
 				return err
 			}
@@ -226,15 +257,22 @@ func newLabRunCmd() *cobra.Command {
 }
 
 func newLabLogsCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "logs <name>",
-		Short: "Shows the last run's result",
+		Short: "Shows the last run's result or Podman node logs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root := labRoot()
+			node, _ := cmd.Flags().GetString("node")
 			st, err := lab.ReadState(root, args[0])
 			if err != nil {
 				return err
+			}
+			if st != nil && st.Tier == lab.TierPodman {
+				return runLabPodmanLogs(cmd, args[0], node, st)
+			}
+			if node != "" {
+				return fmt.Errorf("--node is only supported on the podman tier")
 			}
 			if st == nil || st.LastVerdict == nil {
 				return fmt.Errorf("lab %q has no run yet", args[0])
@@ -249,6 +287,30 @@ func newLabLogsCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().String("node", "", "podman node role to inspect: target|red|blue (default: all)")
+	return cmd
+}
+
+func runLabPodmanLogs(cmd *cobra.Command, name, node string, st *lab.State) error {
+	logs, err := lab.LogsPodman(cmd.Context(), name, node)
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"lab":          name,
+			"tier":         lab.TierPodman,
+			"logs":         logs,
+			"last_verdict": st.LastVerdict,
+		})
+	}
+	for _, entry := range logs {
+		fmt.Printf("[%s] %s\n%s\n", entry.Role, entry.Container, entry.Output)
+	}
+	if len(logs) == 0 {
+		fmt.Printf("no logs for lab %s\n", name)
+	}
+	return nil
 }
 
 func newLabDownCmd() *cobra.Command {
@@ -258,7 +320,14 @@ func newLabDownCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root := labRoot()
-			if err := lab.RemoveState(root, args[0]); err != nil {
+			st, _ := lab.ReadState(root, args[0])
+			var err error
+			if (st != nil && st.Tier == lab.TierPodman) || (st == nil && lab.ProbePodman().Available) {
+				err = lab.DownPodman(cmd.Context(), root, args[0])
+			} else {
+				err = lab.RemoveState(root, args[0])
+			}
+			if err != nil {
 				return err
 			}
 			if jsonOutput {
@@ -273,7 +342,7 @@ func newLabDownCmd() *cobra.Command {
 func newLabVerifyCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "verify",
-		Short: "Detects orphaned lab state (provisioned but no manifest)",
+		Short: "Detects orphaned lab state and Podman resources",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root := labRoot()
@@ -281,39 +350,56 @@ func newLabVerifyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var orphans, invalid []string
-			for _, n := range provisioned {
-				switch {
-				case !lab.ManifestExists(root, n):
-					// Live state, no manifest: a true orphan to tear down.
-					orphans = append(orphans, n)
-				default:
-					if _, err := lab.Load(root, n); err != nil {
-						// Manifest present but broken: not an orphan — do not
-						// suggest tearing down a lab that still has a manifest.
-						invalid = append(invalid, n)
-					}
-				}
+			orphans, invalid := checkStateOrphans(root, provisioned)
+			podmanRep, err := lab.VerifyPodman(cmd.Context(), root)
+			if err != nil {
+				return err
 			}
-			clean := len(orphans) == 0 && len(invalid) == 0
+			clean := len(orphans) == 0 && len(invalid) == 0 && len(podmanRep.Orphans) == 0
 			if jsonOutput {
-				return json.NewEncoder(os.Stdout).Encode(map[string]any{
+				payload := map[string]any{
 					"provisioned": provisioned, "orphans": orphans, "invalid": invalid, "clean": clean,
-				})
+				}
+				if podmanRep.Checked {
+					payload["podman_checked"] = true
+					payload["podman_orphans"] = podmanRep.Orphans
+				}
+				return json.NewEncoder(os.Stdout).Encode(payload)
 			}
-			if clean {
-				fmt.Printf("clean (%d provisioned, 0 orphans)\n", len(provisioned))
-				return nil
-			}
-			for _, n := range orphans {
-				fmt.Printf("orphan: %s (state without manifest; run `tb lab down %s`)\n", n, n)
-			}
-			for _, n := range invalid {
-				fmt.Printf("invalid: %s (manifest present but fails to load; fix labs/%s/lab.yaml)\n", n, n)
-			}
-			return fmt.Errorf("%d orphan(s), %d invalid manifest(s)", len(orphans), len(invalid))
+			return printVerifyReport(provisioned, orphans, invalid, podmanRep.Orphans, clean)
 		},
 	}
+}
+
+func checkStateOrphans(root string, provisioned []string) (orphans, invalid []string) {
+	for _, n := range provisioned {
+		if !lab.ManifestExists(root, n) {
+			orphans = append(orphans, n)
+			continue
+		}
+		if _, err := lab.Load(root, n); err != nil {
+			invalid = append(invalid, n)
+		}
+	}
+	return orphans, invalid
+}
+
+func printVerifyReport(provisioned, orphans, invalid []string, podmanOrphans []lab.PodmanOrphan, clean bool) error {
+	if clean {
+		fmt.Printf("clean (%d provisioned, 0 orphans)\n", len(provisioned))
+		return nil
+	}
+	for _, n := range orphans {
+		fmt.Printf("orphan: %s (state without manifest; run `tb lab down %s`)\n", n, n)
+	}
+	for _, n := range invalid {
+		fmt.Printf("invalid: %s (manifest present but fails to load; fix labs/%s/lab.yaml)\n", n, n)
+	}
+	for _, po := range podmanOrphans {
+		fmt.Printf("podman orphan: %s %s (lab %s; run `tb lab down %s`)\n", po.Kind, po.Name, po.Lab, po.Lab)
+	}
+	return fmt.Errorf("%d orphan(s), %d invalid manifest(s), %d podman orphan(s)",
+		len(orphans), len(invalid), len(podmanOrphans))
 }
 
 func init() {

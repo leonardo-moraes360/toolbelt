@@ -1,0 +1,14 @@
+# Phase 2 seed image for labs/sqli-podman: minimal, auditable, non-root,
+# digest-pinned base layer with zero external runtime dependencies.
+FROM docker.io/library/alpine@sha256:de4fe7064d8f98419ea6b49190df1abbf43450c1702eeb864fe9ced453c1cc5f
+
+COPY target.sh /usr/local/bin/target.sh
+COPY lab-red.sh /usr/local/bin/lab-red.sh
+COPY lab-blue.sh /usr/local/bin/lab-blue.sh
+
+RUN chmod 0555 /usr/local/bin/target.sh /usr/local/bin/lab-red.sh /usr/local/bin/lab-blue.sh
+
+USER 65532:65532
+EXPOSE 8080
+
+ENTRYPOINT ["/usr/local/bin/target.sh"]

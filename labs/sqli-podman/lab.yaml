@@ -1,0 +1,27 @@
+name: sqli-podman
+class: sql-injection
+# Phase 2 seed: multi-node rootless Podman topology on an internal,
+# egress-denied network with explicit cgroups v2 resource limits.
+tier: podman
+network:
+  egress: deny
+  internal: true
+nodes:
+  target:
+    build: .
+    expose: [8080]
+  red:
+    build: .
+    playbook: red-sqli
+    command: ["sh", "-c", "sleep infinity"]
+    exec: ["/usr/local/bin/lab-red.sh"]
+  blue:
+    build: .
+    playbook: blue-sqli
+    command: ["sh", "-c", "sleep infinity"]
+    exec: ["/usr/local/bin/lab-blue.sh"]
+limits:
+  cpus: "1.0"
+  memory: "256m"
+  pids: 128
+  timeout: "5m"

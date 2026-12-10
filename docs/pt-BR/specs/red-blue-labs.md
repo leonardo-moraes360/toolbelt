@@ -2,9 +2,9 @@
 
 # Spec: labs red/blue isolados (`tb lab`)
 
-Autor: toolbelt · Status: Fase 1 implementada (tier sandbox) · Data: 2026-11-20 · Decisão: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companheiro: [AppSec playbooks](appsec-playbooks.md)
+Autor: toolbelt · Status: Fase 2 driver Podman implementado (tiers sandbox + Podman rootless) · Data: 2026-11-20 · Decisão: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companheiro: [AppSec playbooks](appsec-playbooks.md)
 
-## Status de implementação (Fase 1)
+## Status de implementação
 
 O **tier sandbox** está pronto: `tb lab new|list|status|up|run|logs|down|verify`, o manifesto
 `labs/<nome>/lab.yaml`, a resolução de tier e um seed `labs/sqli/lab.yaml` cujo `run` reporta
@@ -12,14 +12,28 @@ O **tier sandbox** está pronto: `tb lab new|list|status|up|run|logs|down|verify
 containers): reproduz a classe de vulnerabilidade em miniatura e expõe o construto que um check blue
 estático inspeciona, então o lab prova o mesmo detector que o `tb blue check` rodaria. Cenários não
 abrem sockets e não leem env do host (garantido por um teste de guarda de imports), satisfazendo os
-defaults de sem-egress / sem-segredo-do-host por construção. O **tier de topologia Podman falha
-fechado**: `tb lab up --tier podman` (ou `auto` resolvendo para podman) recusa com remediação quando o
-Podman rootless está ausente, e nunca degrada o isolamento silenciosamente.
+defaults de sem-egress / sem-segredo-do-host por construção.
 
-Adiado para a **Fase 2** (exige um host com Podman rootless): o driver de topologia target/red/blue numa
-rede interna, limites de recursos por cgroups v2 (A6) e provisionamento daemonless/rootless (A7), o
-teste de negação de egress por namespace de rede (A2 completo), imagens seed via Containerfile no repo,
-`tb lab export`, ferramentas MCP `tb_lab_*` e uma op de lab no `tb stack`.
+O **tier de topologia Podman (driver Fase 2)** está pronto:
+- Probe fail-closed (`ProbePodman`) resolvendo `podman` de caminhos fixos de sistema antes do `PATH` e
+  exigindo `Host.Security.Rootless == true` (A7), `Host.CgroupsVersion == "v2"` e delegação de
+  controllers `cpu`/`memory`/`pids` (A6); nunca degrada o isolamento silenciosamente (A1).
+- Validação estrita de manifesto (`ValidatePodman`): imagens fixadas por digest (`@sha256:...`) ou
+  contextos `build:` no repo confinados à raiz do repositório (recusando path traversal e escape via
+  symlink), `limits` com teto (`cpus`, `memory`, `pids`, `timeout`), `network.egress: deny` por padrão
+  (lista `allow` explícita auditada em logs/estado) e mounts somente read-only confinados (recusando
+  caminhos em `secrets.Denied`).
+- Ciclo de vida multi-nó (`UpPodman`, `StatusPodman`, `RunPodman`, `LogsPodman --node`, `DownPodman`,
+  `VerifyPodman`): rede `--internal` sem egress (A2), containers endurecidos (`--cap-drop=ALL`,
+  `--security-opt=no-new-privileges`, `--read-only`, `--tmpfs`), tetos via cgroups v2, ambiente limpo
+  de subprocesso + `secrets.Redact` em saídas/logs (A5), rollback automático em falhas parciais de
+  `up`, teardown convergente e detecção de órfãos no Podman (A3).
+- Seed auditável com Containerfile no repo em `labs/sqli-podman/` (`lab.yaml` + `Containerfile` +
+  scripts mínimos de target/red/blue). Testes de integração *live* em Podman rootless rodam quando
+  `TB_LAB_PODMAN_LIVE=1` num host com Podman rootless + cgroups v2.
+
+Superfície restante da Fase 2 acompanhada separadamente: `tb lab export`, ferramentas MCP `tb_lab_*`,
+cenários in-process adicionais e uma op de lab no `tb stack`.
 
 ## Visão Geral
 

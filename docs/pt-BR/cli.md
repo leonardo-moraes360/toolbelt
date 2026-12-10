@@ -567,23 +567,24 @@ Com `TB_GRAPH=on`, cada playbook é um nó `playbook:<nome>` no grafo e todo pla
 
 ---
 
-### `tb lab` — Labs red+blue isolados (✓ Fase 1 tier sandbox, ADR-017)
+### `tb lab` — Labs red+blue isolados (✓ sandbox + driver Podman rootless, ADR-017)
 
-Ambientes efêmeros e isolados que provam que uma técnica red funciona **e** que o check blue par detecta, contra um alvo local do lab — nunca o host, nunca um terceiro. O isolamento é escalonado: um lab de passo único roda no sandbox existente (Landlock, alvo Go puro in-process); uma topologia multi-serviço roda em Podman rootless. A Fase 1 implementa o **tier sandbox**; o **tier Podman falha fechado** (remediação clara) quando o Podman não está disponível, em vez de degradar o isolamento. Os manifestos ficam em `labs/<nome>/lab.yaml` (versionados); o estado de execução fica fora do repo. `tb lab` compartilha o aviso único de uso autorizado com `tb red`.
+Ambientes efêmeros e isolados que provam que uma técnica red funciona **e** que o check blue par detecta, contra um alvo local do lab — nunca o host, nunca um terceiro. O isolamento é escalonado: um lab de passo único roda no sandbox existente (Landlock, alvo Go puro in-process); uma topologia multi-serviço roda em Podman rootless e daemonless com limites de recursos via cgroups v2, rede `--internal` com egress negado por padrão, zero propagação de segredos do host e teardown garantido com detecção de órfãos. Ambos os tiers **falham fechado** (remediação clara) quando o motor de isolamento está indisponível, em vez de degradar o isolamento. Os manifestos ficam em `labs/<nome>/lab.yaml` (versionados); o estado de execução fica fora do repo. `tb lab` compartilha o aviso único de uso autorizado com `tb red`.
 
 ```bash
 tb lab new demo --class sql-injection
 tb lab list
 tb lab status sqli
 tb lab up sqli
-tb lab up sqli --tier podman
+tb lab up sqli-podman --tier podman
 tb lab run sqli
 tb lab logs sqli
+tb lab logs sqli-podman --node target
 tb lab down sqli
 tb lab verify
 ```
 
-`tb lab run` reporta um veredito acionável: `attack=reproduced|failed` e `defense=detected|missed`. O seed `labs/sqli/lab.yaml` reporta `attack=reproduced defense=detected`. O tier de topologia Podman, os limites de recursos por cgroups, o export de artefatos e as ferramentas MCP `tb_lab_*` são Fase 2. Veja [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
+`tb lab run` reporta um veredito acionável: `attack=reproduced|failed` e `defense=detected|missed`. O seed sandbox `labs/sqli/lab.yaml` reporta `attack=reproduced defense=detected`, e `labs/sqli-podman/` fornece um seed auditável com Containerfile no repo para a topologia multi-nó em Podman rootless. Veja [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
 
 ---
 

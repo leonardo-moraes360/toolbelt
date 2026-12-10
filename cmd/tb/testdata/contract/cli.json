@@ -1347,7 +1347,14 @@
     },
     {
       "path": "tb lab logs",
-      "tier": "experimental"
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "node",
+          "type": "string",
+          "default": ""
+        }
+      ]
     },
     {
       "path": "tb lab new",

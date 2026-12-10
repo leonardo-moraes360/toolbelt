@@ -93,9 +93,14 @@ func List(root string) ([]string, error) {
 // State is the ephemeral runtime record of a provisioned lab. It lives outside
 // the repo (private state), never versioned.
 type State struct {
-	Name          string    `json:"name"`
-	Tier          Tier      `json:"tier"`
-	ProvisionedAt time.Time `json:"provisioned_at"`
+	Name          string            `json:"name"`
+	Tier          Tier              `json:"tier"`
+	ProvisionedAt time.Time         `json:"provisioned_at"`
+	Network       string            `json:"network,omitempty"`
+	Egress        Egress            `json:"egress,omitempty"`
+	EgressAllow   []string          `json:"egress_allow,omitempty"`
+	Nodes         map[string]string `json:"nodes,omitempty"`
+	Limits        *Limits           `json:"limits,omitempty"`
 	// LastVerdict is the most recent run's result, surfaced by `tb lab logs`.
 	LastVerdict *Verdict `json:"last_verdict,omitempty"`
 }
