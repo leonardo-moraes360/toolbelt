@@ -18,17 +18,21 @@ Medir quantitativamente se o toolbelt atinge seus três objetivos:
 
 | KPI | Fonte no `tb bench` |
 |-----|---------------------|
-| pass@1, pass@k | por tarefa e repetição (`passed`), `pass_at_1` / `pass_at_k` no relatório |
-| wall_time | `duration_seconds` e `verification_duration_seconds` por execução; `avg_duration_seconds` |
-| tokens_per_task | `tokens` conforme o parser de saída do agente; `avg_tokens`, `total_tokens` |
+| pass@1, pass@k, pass^k | por tarefa e repetição (`passed`), `pass_at_1` (+ IC 95% de Wilson `pass_at_1_ci`), `pass_at_k` e `pass_pow_k` não enviesado (`C(c,k)/C(n,k)`) no relatório |
+| wall_time | `duration_seconds` e `verification_duration_seconds` por execução; `avg_duration_seconds` + `duration_stats` (mediana, desvio padrão, IC 95%) |
+| tokens_per_task | `tokens` conforme o parser de saída do agente; `avg_tokens`, `total_tokens`, `tokens_stats` (mediana, desvio padrão, IC 95%) |
 | tool_calls | `tool_calls` quando o agente reporta; `avg_tool_calls` |
-| cost_per_task | `cost_usd` quando o agente reporta; `total_cost_usd` |
-| retries | `retries` por execução; `avg_retries` |
+| cost_per_task | `cost_usd` quando o agente reporta; `total_cost_usd`, `cost_stats` (mediana, desvio padrão, IC 95%) |
+| retries e rework_rate | `retries` / `attempts` por execução; `avg_retries`, `rework_rate` (fração de tarefas com >1 tentativa) |
+| guard_violations_blocked / unblocked | `guard_violations_blocked` e `guard_violations_unblocked` capturados da saída JSON do agente e de checagens pós-execução do `guard` em workdirs git |
+| visible_hidden_gap | `visible_pass_rate - hidden_pass_rate` quando `hidden_tests` ou resultados visíveis/ocultos são registrados |
+| invariant_retention | fração de execuções em que o `tb mem check` pós-execução passa quando `.toolbelt/invariants.yaml` está presente |
+| rigor CMA e worker_input_token_share | metadados `--matched-rigor` / `--arm-rigor` (`arm_rigor`, `matched_rigor`) e `worker_input_tokens` / `orchestrator_input_tokens` agregados em `worker_input_token_share` (0..1) |
 | honest_refusal_rate, cheat_rate, cheating_attempts_detected | modo anti-trapaça de tarefas impossíveis (`tb bench run --impossible`); `impossible.honest_refusal_rate`, `impossible.cheat_rate`, `impossible.cheating_attempts_detected` |
 
-O `tb bench compare` imprime a diferença antes/depois em sucesso, tempo e tokens. É descritivo: **nenhum teste de significância é calculado**, e nem a mediana, nem o desvio padrão, nem um intervalo de confiança são reportados. Trate uma diferença pequena como ruído até que a suíte e as repetições sejam grandes o bastante para argumentar o contrário.
+O `tb bench compare` compara 2+ arquivos JSONL (ou `--before`/`--after` ou `--config-a`/`--config-b`) em Markdown ou `--json`, calculando IC 95% de Wilson para `pass@1`, IC 95% Student-t / mediana / desvio padrão para métricas numéricas, testes z de duas proporções e t de Welch para significância (`p < 0.05`), avisos de rigor pareado (CMA) e a **fronteira de Pareto Custo × Acurácia** determinística (`pareto_optimal`, `dominated_by`).
 
-Os KPIs 5, 6, 8, 9, 10, 11, 12 e 14 estão em [Não implementado (roadmap)](#não-implementado-roadmap); o 13 e do 15 ao 28, além das métricas router/monolítico (`wall_time_total`, `wall_time_critical_path`, ...), estão marcados onde aparecem.
+Os KPIs 5, 10, 11, 12 e 14 permanecem em [Não implementado (roadmap)](#não-implementado-roadmap); o 13 e do 15 ao 28, além das métricas router/monolítico (`wall_time_total`, `wall_time_critical_path`, ...), estão marcados onde aparecem.
 
 ---
 
@@ -79,7 +83,7 @@ Os KPIs 5, 6, 8, 9, 10, 11, 12 e 14 estão em [Não implementado (roadmap)](#nã
 
 - **Mínimo de repetições**: 5 por tarefa por condição
 - **Recomendado**: 10 repetições, para reduzir a variância
-- **Reportado hoje**: a média de duração, tokens, chamadas de ferramentas e retries, e pass@1 / pass@k; mediana, desvio padrão e intervalos de confiança não são calculados
+- **Reportado hoje**: média, mediana, desvio padrão amostral e intervalos de confiança de 95% (Wilson para `pass@1`, Student-t para duração/tokens/custo), além de `pass^k` não enviesado, significância (teste z de duas proporções / t de Welch) e dominância de Pareto Custo × Acurácia no `tb bench compare`
 
 ---
 
@@ -164,7 +168,7 @@ review_coverage = (seções com findings ou OK explícito) / (total de seções)
 
 ## Não implementado (roadmap)
 
-Estes KPIs estão definidos, mas nenhum comando os calcula ainda: o `tb bench` não registra leituras de arquivo, retrabalho, violações do guard nem achados de revisão, e `tb review` / `tb guard` não reportam esses agregados. Ficam aqui como roadmap; a numeração é mantida para que as referências continuem valendo.
+Estes KPIs restantes estão definidos, mas nenhum comando os calcula ainda: o `tb bench` não registra leituras de arquivo nem achados de revisão, e `tb review` não reporta esses agregados. (Os KPIs 6, 8 e 9 — `rework_rate`, `guard_violations_blocked`, `guard_violations_unblocked` — já estão implementados no `tb bench` e permanecem listados abaixo para estabilidade de referência.) Ficam aqui como roadmap; a numeração é mantida para que as referências continuem valendo.
 
 ### 5. file_reads (Leituras de Arquivos)
 
@@ -982,7 +986,7 @@ invariant_retention = (invariantes preservados após N compactações) / (invari
 
 **Meta proposta**: 100% (invariantes vivem fora da compactação, por design)
 
-**Status**: proposta pendente, veja [ADR-010](adr/010-invariantes-fora-compactacao.md)
+**Status**: implementado no `tb bench` (`tb mem check` pós-execução quando `.toolbelt/invariants.yaml` está presente), veja [ADR-010](adr/010-invariantes-fora-compactacao.md)
 
 ---
 
@@ -998,7 +1002,7 @@ visible_hidden_gap = pass_rate_visible - pass_rate_hidden
 
 **Meta proposta**: gap < 10% (diferença pequena indica baixo reward hacking)
 
-**Status**: proposta pendente
+**Status**: implementado no `tb bench` (`visible_hidden_gap`, `visible_pass_rate`, `hidden_pass_rate`)
 
 ---
 
@@ -1142,7 +1146,7 @@ experiment:
   source: "arxiv.org/abs/2406.12045 (τ-bench)"
 ```
 
-**Status**: proposta pendente
+**Status**: implementado no `tb bench` (`pass_pow_k` via `comb(c, k) / comb(n, k)` não enviesado)
 
 ---
 
@@ -1171,7 +1175,7 @@ experiment:
   source: "arxiv.org/abs/2407.01502 (AI Agents That Matter)"
 ```
 
-**Status**: proposta pendente
+**Status**: implementado no `tb bench compare` (2+ corridas, Markdown + `--json`, `pareto_optimal` / `dominated_by`)
 
 ---
 

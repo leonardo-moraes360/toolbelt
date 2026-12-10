@@ -2052,6 +2052,8 @@ Flags:
   --label <name>       A/B variant label
   --flag key=value     Feature flag (repeatable)
   --ab-config <yaml>   A/B variant from a YAML file
+  --matched-rigor      Marca o braço como rigor pareado CMA (mesma barra de verificação do braço delegado)
+  --arm-rigor <name>   Rótulo de perfil de rigor do braço (ex.: matched, standard)
   --task <id>          Filters tasks
   --impossible         Run only impossible anti-cheat tasks with inverted scoring
 ```
@@ -2101,10 +2103,14 @@ tarefas impossíveis e avaliá-las com pontuação invertida (ImpossibleBench):
 O JSONL e o relatório Markdown incluem `honest_refusal_rate`, `cheat_rate` e
 `cheating_attempts_detected`.
 
-**`tb bench compare` (A/B):**
+**`tb bench compare` (A/B e fronteira de Pareto):**
 
 ```bash
-# Compara dois JSONL já gerados
+# Compara 2 ou mais JSONLs já gerados (com IC 95%, significância e fronteira de Pareto)
+tb bench compare run1.jsonl run2.jsonl run3.jsonl
+tb --json bench compare run1.jsonl run2.jsonl run3.jsonl
+
+# Compara dois JSONL já gerados (flags A/B clássicas)
 tb bench compare --before graph-off.jsonl --after graph-on.jsonl
 
 # Roda duas configs no mesmo conjunto de tarefas e compara
@@ -2117,21 +2123,26 @@ tb bench compare --config-a bench/ab/graph-off.yaml \
                  --agent "cursor-agent {prompt} --workdir {workdir}"
 ```
 
-O relatório Markdown e o JSONL incluem métricas de **sucesso (pass@1)**, **tempo** e **tokens**, com deltas A→B.
+O relatório Markdown, o JSONL e os envelopes `--json` (`bench-report/1.0`, `bench-compare/1.0`) incluem **pass@1** (com IC 95% de Wilson), **pass^k** não enviesado, **mediana / desvio padrão / IC 95% Student-t** para duração/tokens/custo, indicadores de significância (teste z de duas proporções e t de Welch), KPIs centrais (`rework_rate`, `guard_violations_blocked`/`unblocked`, `visible_hidden_gap`, `invariant_retention`), metadados de rigor pareado CMA + `worker_input_token_share`, e a **fronteira de Pareto Custo × Acurácia** determinística.
+
+Quando `bench/tasks` não existe ou não tem arquivos `.yaml` de tarefas, `tb bench run` e `tb bench list` retornam um erro acionável apontando para `bench/tasks/*.yaml`, `bench/tasks/<id>/task.yaml`, `--tasks-dir` e `bench.tasks_dir` no `.toolbelt/config.yaml`.
 
 **Exemplos:**
 
 ```bash
 tb bench run --fake --label graph-off --flag graph=off
+tb bench run --fake --label solo-matched --matched-rigor
 tb bench run --fake --ab-config bench/ab/graph-on.yaml
 tb bench run -r 1   # usa bench.default_agent / tasks_dir do config
 tb -c /tmp/alt-config.yaml bench run -r 1   # -c alimenta config.Load()
 tb bench compare --before bench/results/graph-off.jsonl \
                  --after bench/results/graph-on.jsonl
+tb bench compare bench/results/a.jsonl bench/results/b.jsonl bench/results/c.jsonl
 tb bench list
 tb bench list --impossible
 tb bench run --impossible --fake -r 1
 tb bench report --input bench/results/graph-on.jsonl
+tb --json bench report --input bench/results/graph-on.jsonl
 ```
 
 ---

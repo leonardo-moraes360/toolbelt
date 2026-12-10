@@ -69,18 +69,6 @@ func streamHarnessYAML(cmd, harnessExtra, topExtra string) string {
 		"coalesce:\n  debounce: 30ms\n  max_delay: 500ms\n" + topExtra
 }
 
-func waitForCondition(t *testing.T, timeout time.Duration, check func() bool) bool {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if check() {
-			return true
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	return check()
-}
-
 func TestResilienceConfigValidation(t *testing.T) {
 	e := newEnv(t)
 	badCases := map[string]string{
@@ -172,9 +160,9 @@ done
 	e.writeConfig(t, streamHarnessYAML(script, "", ""))
 	h := openResilienceHarness(t, e, nil, 2)
 
-	for i := 0; i < 3; i++ {
+	for i := 1; i <= 3; i++ {
 		e.send(t, bus.TypeQuery, `{"secret":"TOP_SECRET_PAYLOAD"}`)
-		runFor(t, h, 220*time.Millisecond)
+		runUntilAudit(t, h, e, "wake_ok", i)
 	}
 	h.Close()
 
@@ -364,8 +352,9 @@ done
 	e.send(t, bus.TypeQuery, `{"payload":"DO_NOT_LEAK"}`)
 	h := openResilienceHarness(t, e, nil, 4)
 
-	// First window: should hit rate_limit once and pause without burning retries.
-	runFor(t, h, 140*time.Millisecond)
+	// Run until recovery succeeds: turn 1 hits rate_limit and pauses without burning
+	// retries; after the 180ms cooldown elapses, turn 2 wakes and succeeds.
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	events := parseAuditEvents(t, e)
 	rlEvents := findAuditEvents(events, "rate_limited")
 	if len(rlEvents) != 1 {
@@ -380,10 +369,14 @@ done
 	if !strings.Contains(rlEvents[0].Detail, "type=five_hour") || !strings.Contains(rlEvents[0].Detail, "status=rejected") {
 		t.Fatalf("unexpected rate_limited detail: %q", rlEvents[0].Detail)
 	}
-
-	// Second window: after 180ms cooldown elapses, harness wakes and succeeds.
-	runFor(t, h, 350*time.Millisecond)
-	if len(findAuditEvents(parseAuditEvents(t, e), "wake_ok")) != 1 {
+	wakeStarts := findAuditEvents(events, "wake_start")
+	if len(wakeStarts) != 2 {
+		t.Fatalf("expected 2 wake_start events (1 rate-limited + 1 recovered), got %d:\n%s", len(wakeStarts), readAudit(t, e))
+	}
+	if gap := wakeStarts[1].Time.Sub(rlEvents[0].Time); gap < 150*time.Millisecond {
+		t.Fatalf("recovery woke too early (%s after rate_limited, want >= 150ms):\n%s", gap, readAudit(t, e))
+	}
+	if len(findAuditEvents(events, "wake_ok")) != 1 {
 		t.Fatalf("expected recovery wake_ok after cooldown:\n%s", readAudit(t, e))
 	}
 	rawCalls, _ := os.ReadFile(countFile)
@@ -398,14 +391,15 @@ func TestQuotaGuardOneShotClaudeBackoff(t *testing.T) {
 	}
 	e := newEnv(t)
 	script := writeScript(t, t.TempDir(), "claude", `
-echo '{"type":"rate_limit_event","status":"rejected","rateLimitType":"seven_day","retry_after":"500ms"}'
+echo '{"type":"rate_limit_event","status":"rejected","rateLimitType":"seven_day","retry_after":"10s"}'
 echo '{"type":"result","subtype":"error","is_error":true,"num_turns":0,"result":"rate limited"}'
 exit 1
 `)
 	e.writeConfig(t, "adapter: harness\nharness:\n  vendor: claude\n  command: "+script+"\ncoalesce:\n  debounce: 20ms\n  max_delay: 200ms\n")
 	e.send(t, bus.TypeQuery, "")
 	h := openResilienceHarness(t, e, nil, 4)
-	runFor(t, h, 200*time.Millisecond)
+	runUntilAudit(t, h, e, "rate_limited", 1)
+	runFor(t, h, 150*time.Millisecond)
 
 	events := parseAuditEvents(t, e)
 	if len(findAuditEvents(events, "rate_limited")) != 1 {
@@ -491,15 +485,15 @@ func TestSilenceWatchdogAllowsActiveChild(t *testing.T) {
 		t.Skip("sh required")
 	}
 	e := newEnv(t)
-	// Sleeps 4 x 50ms = 200ms total (> 140ms silence_timeout), emitting output
+	// Sleeps 6 x 60ms = 360ms total (> 250ms silence_timeout), emitting output
 	// each step so the silence watchdog resets and never kills it.
 	script := writeScript(t, t.TempDir(), "chatty", `
-for i in 1 2 3 4; do
+for i in 1 2 3 4 5 6; do
   echo "tick $i"
-  sleep 0.05
+  sleep 0.06
 done
 `)
-	e.writeConfig(t, "adapter: exec\nexec:\n  argv: ["+script+"]\ntimeout: 5s\nsilence_timeout: 140ms\n")
+	e.writeConfig(t, "adapter: exec\nexec:\n  argv: ["+script+"]\ntimeout: 5s\nsilence_timeout: 250ms\n")
 	e.send(t, bus.TypeQuery, "")
 	h := openResilienceHarness(t, e, nil, 1)
 	if err := h.Run(context.Background(), true); err != nil {
@@ -519,25 +513,34 @@ func TestSilenceWatchdogAllowsBusProgressWithoutOutput(t *testing.T) {
 		t.Skip("sh required")
 	}
 	e := newEnv(t)
-	// Child sleeps 220ms silently (> 120ms silence_timeout), while bus progress
-	// happens mid-turn to reset the silence watchdog.
-	script := writeScript(t, t.TempDir(), "silent-worker", "sleep 0.22\n")
-	e.writeConfig(t, "adapter: exec\nexec:\n  argv: ["+script+"]\ntimeout: 5s\nsilence_timeout: 120ms\n")
+	// Child sleeps 350ms silently (> 200ms silence_timeout), while bus progress
+	// keeps ticking until h.Run finishes so the silence watchdog resets.
+	script := writeScript(t, t.TempDir(), "silent-worker", "sleep 0.35\n")
+	e.writeConfig(t, "adapter: exec\nexec:\n  argv: ["+script+"]\ntimeout: 5s\nsilence_timeout: 200ms\n")
 	e.send(t, bus.TypeQuery, "")
 	h := openResilienceHarness(t, e, nil, 1)
 
+	stopCtx, stopSend := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < 3; i++ {
-			time.Sleep(60 * time.Millisecond)
-			_, _ = e.store.Send(e.worker, &bus.SendInput{To: "agent:boss", Type: bus.TypeTaskStatus})
+		ticker := time.NewTicker(40 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCtx.Done():
+				return
+			case <-ticker.C:
+				_, _ = e.store.Send(e.worker, &bus.SendInput{To: "agent:boss", Type: bus.TypeTaskStatus})
+			}
 		}
 	}()
-	if err := h.Run(context.Background(), true); err != nil {
-		t.Fatal(err)
-	}
+	runErr := h.Run(context.Background(), true)
+	stopSend()
 	<-done
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
 	events := parseAuditEvents(t, e)
 	if len(findAuditEvents(events, "silence_timeout")) != 0 {
 		t.Fatalf("bus progress should keep silence watchdog alive:\n%s", readAudit(t, e))
@@ -588,7 +591,7 @@ func (s *scriptedAdapter) count() int {
 
 func TestRestReviewTriggersCooldownOnIdenticalNoProgressStops(t *testing.T) {
 	e := newEnv(t)
-	e.writeConfig(t, fastCfg+"rest_review:\n  max_identical_stops: 3\n  cooldown: 600ms\n")
+	e.writeConfig(t, fastCfg+"rest_review:\n  max_identical_stops: 3\n  cooldown: 5s\n")
 	e.send(t, bus.TypeQuery, "")
 
 	a := &scriptedAdapter{fn: func(_ int, _ *Packet) (Outcome, error) {
@@ -596,7 +599,7 @@ func TestRestReviewTriggersCooldownOnIdenticalNoProgressStops(t *testing.T) {
 	}}
 	// Attempts=5, but rest_review threshold=3 must pause on attempt 3 without burning 4 & 5.
 	h := openResilienceHarness(t, e, a, 5)
-	runFor(t, h, 280*time.Millisecond)
+	runUntilAudit(t, h, e, "rest_review", 1)
 
 	if got := a.count(); got != 3 {
 		t.Fatalf("expected rest_review to halt at 3 identical no-progress stops, got %d calls", got)
@@ -606,7 +609,7 @@ func TestRestReviewTriggersCooldownOnIdenticalNoProgressStops(t *testing.T) {
 	if len(rr) != 1 {
 		t.Fatalf("expected 1 rest_review event, got %d:\n%s", len(rr), readAudit(t, e))
 	}
-	for _, want := range []string{"fingerprint=", "consecutive_stops=3", "exit_class=exit:1", "cooldown=600ms"} {
+	for _, want := range []string{"fingerprint=", "consecutive_stops=3", "exit_class=exit:1", "cooldown=5s"} {
 		if !strings.Contains(rr[0].Detail, want) {
 			t.Errorf("rest_review detail missing %q: %q", want, rr[0].Detail)
 		}
@@ -643,7 +646,7 @@ func TestRestReviewResetsOnBusProgress(t *testing.T) {
 	if len(findAuditEvents(parseAuditEvents(t, e), "rest_review")) != 0 {
 		t.Fatalf("progress on call 3 should have reset rest_review counter:\n%s", readAudit(t, e))
 	}
-	if !waitForCondition(t, 50*time.Millisecond, func() bool { return h.st.IdenticalStops == 2 }) {
+	if h.st.IdenticalStops != 2 {
 		t.Fatalf("expected IdenticalStops=2, got %d", h.st.IdenticalStops)
 	}
 
@@ -671,7 +674,7 @@ func TestStreamJSONFloodedStdoutDoesNotDeadlock(t *testing.T) {
 				floodLoop+"sleep 10\n")
 		e.writeConfig(t, streamHarnessYAML(script, "", ""))
 		h := openResilienceHarness(t, e, nil, 1)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), testWaitTimeout)
 		defer cancel()
 		out, err := h.adapter.Wake(ctx, &Packet{Channel: "ch", Agent: "w"}, &State{})
 		if err != nil {
@@ -697,7 +700,7 @@ func TestStreamJSONFloodedStdoutDoesNotDeadlock(t *testing.T) {
 		}()
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(testWaitTimeout):
 			t.Fatal("deadlocked canceling/closing flooded stream-json child")
 		}
 	})

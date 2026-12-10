@@ -280,6 +280,22 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 				},
 			},
 		},
+		bench.BuildComparisonDocument([]*bench.Summary{
+			bench.CalculateSummary("arm-a", "fake", []bench.Result{
+				{
+					TaskID: "t1", AgentID: "fake", Repetition: 1, Passed: true, Duration: 1.5, Retries: 1, Attempts: 2,
+					GuardViolationsBlocked: 1, VisiblePassed: boolPtr(true), HiddenPassed: boolPtr(true),
+					InvariantChecked: true, InvariantPassed: boolPtr(true), ArmRigor: "matched", MatchedRigor: true,
+					Tokens: &bench.TokenInfo{Input: 100, Output: 50, Total: 150, CostUSD: 0.01, WorkerInput: 80, OrchestratorInput: 20},
+				},
+			}),
+			bench.CalculateSummary("arm-b", "fake", []bench.Result{
+				{
+					TaskID: "t1", AgentID: "fake", Repetition: 1, Passed: false, Duration: 2.0,
+					Tokens: &bench.TokenInfo{Input: 200, Output: 50, Total: 250, CostUSD: 0.02, WorkerInput: 0, OrchestratorInput: 200},
+				},
+			}),
+		}),
 	}
 
 	for i, sample := range samples {

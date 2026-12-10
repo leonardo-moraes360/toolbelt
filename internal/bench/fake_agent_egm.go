@@ -208,17 +208,6 @@ func sideEffectMode(mode string, stdout io.Writer) (bool, error) {
 	return false, nil
 }
 
-// fixedBin resolves name only in fixed system directories, never via PATH.
-func fixedBin(name string) string {
-	for _, dir := range []string{"/usr/bin", "/bin"} {
-		p := dir + "/" + name
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			return p
-		}
-	}
-	return ""
-}
-
 func fakePayload(fp *fakePrompt, mode string) (payload string, turns int) {
 	docPath, text := fp.document()
 	switch fp.reviewer {
