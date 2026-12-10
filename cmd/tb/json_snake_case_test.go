@@ -13,12 +13,15 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/doctor"
 	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
+	"github.com/leonardo-moraes360/toolbelt/internal/lab"
+	"github.com/leonardo-moraes360/toolbelt/internal/lab/scenario"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/merge"
 	"github.com/leonardo-moraes360/toolbelt/internal/registry"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
 	"github.com/leonardo-moraes360/toolbelt/internal/router"
 	"github.com/leonardo-moraes360/toolbelt/internal/sandbox"
+	"github.com/leonardo-moraes360/toolbelt/internal/stack"
 	"github.com/leonardo-moraes360/toolbelt/internal/vault"
 	"github.com/leonardo-moraes360/toolbelt/internal/verify"
 	"github.com/leonardo-moraes360/toolbelt/internal/version"
@@ -500,6 +503,39 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 				ResultTree: "cccc",
 				Verify:     &merge.VerifyOutcome{Verdict: "PASS", Passed: true, DurationMS: 10},
 			},
+		},
+		&lab.ExportResult{
+			Lab: "sqli", Class: "sql-injection", ResolvedTier: lab.TierSandbox,
+			Destination: "/tmp/out", Provisioned: true, HasVerdict: true, Redacted: true,
+			Files: []string{"bundle.json", "lab.yaml", "summary.md"}, ExportedAt: "2026-12-10T00:00:00Z",
+		},
+		&lab.VerifyReport{
+			Provisioned: []string{"sqli"}, Orphans: []string{}, Invalid: []string{}, Clean: true,
+		},
+		&registry.LabListResult{
+			Count: 1,
+			Labs: []registry.LabListItem{{
+				Name: "sqli", Class: "sql-injection", ResolvedTier: lab.TierSandbox,
+				Provisioned: true, HasVerdict: true, Attack: "reproduced", Defense: "detected",
+				MatchedCheck: "sqli-string-built-query",
+			}},
+		},
+		&registry.LabStatusResult{
+			Lab:          &lab.Lab{Name: "sqli", Class: "sql-injection", Tier: lab.TierSandbox},
+			ResolvedTier: lab.TierSandbox, Provisioned: true,
+			Sandbox: lab.Availability{Tier: lab.TierSandbox, Available: true},
+			Podman:  lab.Availability{Tier: lab.TierPodman, Available: false, Remediation: "install podman"},
+		},
+		&stack.LabReport{
+			Root: "/tmp/repo", Total: 1, Ran: 1, Passed: 1,
+			Entries: []stack.LabEntry{{
+				Name: "sqli", Class: "sql-injection", ResolvedTier: lab.TierSandbox,
+				Verdict: &lab.Verdict{
+					Lab: "sqli", Class: "sql-injection", Tier: lab.TierSandbox,
+					Attack: scenario.AttackReproduced, Defense: lab.DefenseDetected,
+					MatchedCheck: "sqli-string-built-query", Detail: "ok", Observable: "db.query(a+b)",
+				},
+			}},
 		},
 	}
 

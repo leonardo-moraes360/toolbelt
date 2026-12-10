@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
 	"github.com/leonardo-moraes360/toolbelt/internal/lab"
 	"github.com/leonardo-moraes360/toolbelt/internal/log"
 	"github.com/leonardo-moraes360/toolbelt/internal/secplay"
@@ -270,48 +271,56 @@ func newLabDownCmd() *cobra.Command {
 	}
 }
 
+func newLabExportCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "export <name>",
+		Short: "Exports scoped, redacted lab artifacts into a directory (opt-in)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dest, _ := cmd.Flags().GetString("to")
+			res, err := lab.Export(labRoot(), args[0], dest)
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return emitJSONIndent(envelope.LabExport, res)
+			}
+			fmt.Printf("exported lab %s to %s (%d files)\n", res.Lab, res.Destination, len(res.Files))
+			for _, f := range res.Files {
+				fmt.Printf("  %s\n", f)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().String("to", "", "destination directory for exported lab artifacts")
+	_ = cmd.MarkFlagRequired("to")
+	return cmd
+}
+
 func newLabVerifyCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "verify",
 		Short: "Detects orphaned lab state (provisioned but no manifest)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			root := labRoot()
-			provisioned, err := lab.Provisioned(root)
+			rep, err := lab.Verify(labRoot())
 			if err != nil {
 				return err
 			}
-			var orphans, invalid []string
-			for _, n := range provisioned {
-				switch {
-				case !lab.ManifestExists(root, n):
-					// Live state, no manifest: a true orphan to tear down.
-					orphans = append(orphans, n)
-				default:
-					if _, err := lab.Load(root, n); err != nil {
-						// Manifest present but broken: not an orphan — do not
-						// suggest tearing down a lab that still has a manifest.
-						invalid = append(invalid, n)
-					}
-				}
-			}
-			clean := len(orphans) == 0 && len(invalid) == 0
 			if jsonOutput {
-				return json.NewEncoder(os.Stdout).Encode(map[string]any{
-					"provisioned": provisioned, "orphans": orphans, "invalid": invalid, "clean": clean,
-				})
+				return json.NewEncoder(os.Stdout).Encode(rep)
 			}
-			if clean {
-				fmt.Printf("clean (%d provisioned, 0 orphans)\n", len(provisioned))
+			if rep.Clean {
+				fmt.Printf("clean (%d provisioned, 0 orphans)\n", len(rep.Provisioned))
 				return nil
 			}
-			for _, n := range orphans {
+			for _, n := range rep.Orphans {
 				fmt.Printf("orphan: %s (state without manifest; run `tb lab down %s`)\n", n, n)
 			}
-			for _, n := range invalid {
+			for _, n := range rep.Invalid {
 				fmt.Printf("invalid: %s (manifest present but fails to load; fix labs/%s/lab.yaml)\n", n, n)
 			}
-			return fmt.Errorf("%d orphan(s), %d invalid manifest(s)", len(orphans), len(invalid))
+			return fmt.Errorf("%d orphan(s), %d invalid manifest(s)", len(rep.Orphans), len(rep.Invalid))
 		},
 	}
 }
@@ -324,6 +333,7 @@ func init() {
 		newLabUpCmd(),
 		newLabRunCmd(),
 		newLabLogsCmd(),
+		newLabExportCmd(),
 		newLabDownCmd(),
 		newLabVerifyCmd(),
 	)

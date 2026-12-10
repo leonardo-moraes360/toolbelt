@@ -38,6 +38,11 @@ const (
 // nameRE constrains lab and node names to a safe, path-friendly shape.
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
+// ValidName reports whether name matches the safe lab name syntax.
+func ValidName(name string) bool {
+	return nameRE.MatchString(name)
+}
+
 // Lab is a parsed lab.yaml manifest.
 type Lab struct {
 	Name    string  `yaml:"name" json:"name"`
