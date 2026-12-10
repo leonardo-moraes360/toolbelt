@@ -336,6 +336,7 @@ func TestCleanRoundsOptionOverride(t *testing.T) {
 	wantReason(t, err, "usage")
 
 	// clean_rounds: 1 converges in round 1.
+	gitT(t, f.root, "commit", "-qam", "clean spec")
 	o := f.opts()
 	o.CleanRounds = 1
 	r := f.must(Review(ctx, &o)).Report
@@ -349,12 +350,22 @@ func TestCleanRoundsOptionOverride(t *testing.T) {
 	if st := f.must(Status(ctx, f.optsP())).Report; st.Verdict != VerdictStale {
 		t.Fatalf("status with default clean_rounds=2: %s", st.Verdict)
 	}
+	// WriteReceipt with default clean_rounds=2 sees STALE (exit 3), while
+	// CleanRounds=1 matches the converged policy and writes the receipt.
+	if out := f.must(WriteReceipt(ctx, f.optsP())); out.ExitCode != ExitNotPassing || out.Receipt != "" {
+		t.Fatalf("receipt with default clean_rounds: exit=%d receipt=%q", out.ExitCode, out.Receipt)
+	}
+	if out := f.must(WriteReceipt(ctx, &o)); out.ExitCode != ExitOK || out.Receipt == "" {
+		t.Fatalf("receipt with clean_rounds=1: exit=%d receipt=%q msg=%q", out.ExitCode, out.Receipt, out.Message)
+	}
 }
 
-// TestPostRound1FocusedScoping verifies egm.post_round_1: focused skips
-// untouched-range reviewers after round 1 without downgrading coverage, keeps
-// owners of active lineages and changed-range reviewers, and runs all
-// reviewers on an unchanged confirmation round.
+// TestPostRound1FocusedScoping verifies egm.post_round_1: focused:
+// (1) anti-cheat: reviewers that never completed in the current cycle
+// (unavailable, not_selected, not_run) are never skipped as unchanged_range;
+// (2) completed reviewers with untouched ranges are skipped without coverage
+// downgrade when the document changed, while owners of active lineages stay
+// scheduled; (3) unchanged confirmation rounds still run all reviewers.
 func TestPostRound1FocusedScoping(t *testing.T) {
 	spec := strings.Join([]string{
 		"# Spec: focused",
@@ -372,47 +383,194 @@ func TestPostRound1FocusedScoping(t *testing.T) {
 	f := setupSpecRepo(t, "  post_round_1: focused\n  clean_rounds: 2\n", spec, nil)
 	ctx := context.Background()
 
-	r1 := f.must(Review(ctx, f.optsP())).Report
-	if st, _ := reviewerRunState(r1, "design"); st != "unavailable" {
-		t.Fatalf("round 1 must schedule design, got %q", st)
-	}
-
-	// Edit ONLY DetailedRange -> FeatureRange-only reviewers (design, style-feature)
-	// are skipped as unchanged_range without adding a coverage downgrade.
+	// Anti-cheat: round 1 ran deterministically (design was unavailable, never
+	// completed), so round 2 after editing DetailedRange must NOT mark design
+	// or style-feature as unchanged_range.
+	f.must(Review(ctx, f.optsP()))
 	f.edit("| `internal/kept.go` | Modify | initial |", "| `internal/kept.go` | Modify | updated detail |")
 	r2 := f.must(LoopNext(ctx, f.optsP())).Report
 	for _, name := range []string{"design", "style-feature"} {
-		st, why := reviewerRunState(r2, name)
-		if st != "skipped" || why != "unchanged_range" {
-			t.Errorf("round 2 %s = (%q, %q), want (skipped, unchanged_range)", name, st, why)
-		}
-		if containsStr(r2.Downgrades, "reviewer_skipped:"+name) {
-			t.Errorf("unchanged_range must not downgrade coverage: %v", r2.Downgrades)
+		if st, why := reviewerRunState(r2, name); st == "skipped" && why == "unchanged_range" {
+			t.Fatalf("anti-cheat bypass: %s never completed in cycle but was skipped as unchanged_range", name)
 		}
 	}
-	if st, _ := reviewerRunState(r2, "implementation-readiness"); st != "unavailable" {
-		t.Fatalf("round 2 must still schedule implementation-readiness, got %q", st)
-	}
 
-	// Round 3 over UNCHANGED content (confirmation round for clean_rounds: 2)
-	// must schedule all reviewers again and converge cleanly.
-	r3 := f.must(LoopNext(ctx, f.optsP())).Report
-	if st, _ := reviewerRunState(r3, "design"); st != "unavailable" {
-		t.Fatalf("confirmation round must run design, got %q", st)
-	}
-	if r3.Verdict != VerdictPassPartial || r3.LoopState != "converged" {
-		t.Fatalf("round 3 verdict=%s loop=%s", r3.Verdict, r3.LoopState)
-	}
+	// Positive + anti-cheat eligibility matrix over a completed cycle.
+	checkFocusedCompletedCycle(t, f, spec)
+}
 
-	// An owner of an open lineage stays scheduled even when its range is untouched.
-	rc := &roundCtx{
-		s: &snapshot{doc: ParseDoc(spec, config.DefaultEgmConfig().DetailHeadings)},
-		st: &State{
-			Lineages: []*Lineage{{ID: "F-1", Owner: "design", Status: StOpen, Severity: SevMajor}},
-		},
+func checkFocusedCompletedCycle(t *testing.T, f *flow, origSpec string) {
+	t.Helper()
+	ctx := context.Background()
+	stCompleted := &State{
+		Cycles: []Cycle{{N: 1, FirstRound: 1}},
+		Rounds: []Round{{
+			N: 1, Cycle: 1, Content: "old-content", Sources: map[string]string{"internal/kept.go": "h1"},
+			Reviewers: []ReviewerRun{
+				{Name: "design", Status: "completed"},
+				{Name: "style-feature", Status: "completed"},
+				{Name: "zoom-out", Status: "skipped", Reason: "not_selected"},
+				{Name: "comprehension", Status: "not_run", Reason: "timeout"},
+				{Name: "implementation-readiness", Status: "completed"},
+			},
+		}},
 	}
-	if !rc.needsFocusedRun("design", 1, map[string]bool{}, map[int]bool{9: true}, false) {
+	snap, err := prepare(ctx, f.optsP())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomic(filepath.Join(snap.stateDir, "round-1"), "target.md", []byte(origSpec)); err != nil {
+		t.Fatal(err)
+	}
+	rc := &roundCtx{s: snap, o: f.optsP(), st: stCompleted}
+	got, err := rc.applyFocusedPostRound1(ctx, snap.planReviewersLLM(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]ReviewerRun{}
+	for _, rv := range got {
+		byName[rv.Name] = rv
+	}
+	for _, wantSkip := range []string{"design", "style-feature"} {
+		if byName[wantSkip].Status != "skipped" || byName[wantSkip].Reason != "unchanged_range" {
+			t.Errorf("%s = %+v, want skipped/unchanged_range", wantSkip, byName[wantSkip])
+		}
+	}
+	for _, mustRun := range []string{"zoom-out", "comprehension", "implementation-readiness"} {
+		if byName[mustRun].Status != "pending" {
+			t.Errorf("%s = %+v, want pending", mustRun, byName[mustRun])
+		}
+	}
+	checkFocusedConfirmationAndRound3(t, rc, snap, stCompleted)
+}
+
+func checkFocusedConfirmationAndRound3(t *testing.T, rc *roundCtx, snap *snapshot, stCompleted *State) {
+	t.Helper()
+	ctx := context.Background()
+	// Confirmation round (unchanged content) must keep all reviewers pending.
+	stCompleted.Rounds[0].Content = snap.content
+	gotConfirm, err := rc.applyFocusedPostRound1(ctx, snap.planReviewersLLM(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rv := range gotConfirm {
+		if rv.Reason == "unchanged_range" {
+			t.Fatalf("confirmation round must not skip %s", rv.Name)
+		}
+	}
+	// An owner of an open lineage stays scheduled even when eligible and untouched.
+	stCompleted.Lineages = []*Lineage{{ID: "F-1", Owner: "design", Status: StOpen, Severity: SevMajor}}
+	if !rc.needsFocusedRun("design", 1, map[string]bool{"design": true}, map[int]bool{9: true}, false) {
 		t.Fatal("owner of an open lineage must stay scheduled in focused mode")
+	}
+	// Round 3 after round 2 skipped design as unchanged_range keeps design eligible,
+	// while a not_selected in prev revokes eligibility.
+	stCompleted.Rounds = append(stCompleted.Rounds, Round{
+		N: 2, Cycle: 1,
+		Reviewers: []ReviewerRun{
+			{Name: "design", Status: "skipped", Reason: "unchanged_range"},
+			{Name: "style-feature", Status: "skipped", Reason: "not_selected"},
+		},
+	})
+	elig := focusedSkipEligible(stCompleted, 1, &stCompleted.Rounds[1])
+	if !elig["design"] || elig["style-feature"] {
+		t.Fatalf("focusedSkipEligible round 3 = %v, want design=true style-feature=false", elig)
+	}
+}
+
+// TestRefsExistPlanAntiCheat verifies that Create tables outside DetailedRange
+// and unvalidated globs (**, *, *.go, ../escape) cannot exempt broken refs.
+func TestRefsExistPlanAntiCheat(t *testing.T) {
+	noDetail := strings.Join([]string{
+		"# Spec: outside table",
+		"## Overview", "References `internal/outside_create.go` and `internal/fake.go`.",
+		"| File | Action | Reason |",
+		"|---|---|---|",
+		"| `internal/outside_create.go` | Create | outside detailed range |",
+		"| `**` | Create | wildcard cheat |",
+		"## Problem", "Problem.",
+		"## Goals", "- G1",
+		"## Non-Goals", "- none",
+		"## Technical Plan", "Plan.",
+	}, "\n") + "\n"
+	f := setupSpecRepo(t, "", noDetail, nil)
+	r := f.must(Review(context.Background(), f.optsP())).Report
+	for _, p := range []string{"internal/outside_create.go", "internal/fake.go"} {
+		if !hasFindingBy(r, checkRefs, p) {
+			t.Errorf("table outside DetailedRange must not exempt %s: %+v", p, r.Findings)
+		}
+	}
+
+	pe := newPlanExempt([]PlanRow{
+		{Action: "Create", Paths: []string{"**", "*", "*.go", "../outside/a.go", "/etc/passwd"}},
+	})
+	for _, p := range []string{"internal/fake.go", "a.go", "../outside/a.go", "/etc/passwd"} {
+		if pe.matches(p) {
+			t.Errorf("invalid/broad glob wrongly exempted %q", p)
+		}
+	}
+}
+
+// TestMarkersIgnoredInBackticksAndFences verifies that quoting :start or
+// inline markers inside backticks or code fences never disables refs-exist or
+// Go symbol verification.
+func TestMarkersIgnoredInBackticksAndFences(t *testing.T) {
+	spec := strings.Join([]string{
+		"# Spec: quoted markers",
+		"## Overview",
+		"Docs mention `<!-- tb:egm-planned:start -->` and `` `<!-- tb:egm-planned -->` `` in prose.",
+		"```markdown",
+		"<!-- tb:egm-planned:start -->",
+		"```",
+		"After prose & fence: `internal/after_quoted.go` and `internal/sym.go#Missing`.",
+		"## Problem", "Problem.",
+		"## Goals", "- G1",
+		"## Non-Goals", "- none",
+		"## Technical Plan", "Uses `internal/sym.go`.",
+	}, "\n") + "\n"
+	f := setupSpecRepo(t, "", spec, map[string]string{
+		"internal/sym.go": "package internal\n\nfunc Existing() {}\n",
+	})
+	r := f.must(Review(context.Background(), f.optsP())).Report
+	if !hasFindingBy(r, checkRefs, "internal/after_quoted.go") {
+		t.Fatalf("quoted/fenced marker disabled refs-exist: %+v", r.Findings)
+	}
+	if !hasFindingBy(r, checkRefs, "Missing") {
+		t.Fatalf("quoted/fenced marker disabled symbol verification: %+v", r.Findings)
+	}
+}
+
+// TestLivingLargeMarkdownParity verifies worktree, gate (--at HEAD) and
+// drift-report behave identically for a living Markdown log larger than
+// egm.max_source_bytes (64 KiB) marked only via frontmatter.
+func TestLivingLargeMarkdownParity(t *testing.T) {
+	bigLog := "---\negm: living\n---\n# Big Log\n\n" + strings.Repeat("Entry line with content for testing size limit.\n", 1600)
+	spec := strings.Join([]string{
+		"# Spec: large living log",
+		"## Overview", "Cites `docs/biglog.md` and `internal/kept.go`.",
+		"## Problem", "Problem.",
+		"## Goals", "- G1",
+		"## Non-Goals", "- none",
+		"## Technical Plan", "Uses `internal/kept.go`.",
+	}, "\n") + "\n"
+	f := setupSpecRepo(t, "  clean_rounds: 1\n  living_docs: []\n", spec, map[string]string{
+		"docs/biglog.md": bigLog,
+	})
+	ctx := context.Background()
+	wt := f.must(Review(ctx, f.optsP())).Report
+	if wt.Verdict != VerdictPassPartial || skippedReason(wt, "docs/biglog.md") != livingReason {
+		t.Fatalf("worktree: verdict=%s skipped=%+v", wt.Verdict, wt.SkippedSources)
+	}
+	at := f.statusAt(ctx, "HEAD")
+	if at.Verdict != VerdictPassPartial || at.Content != wt.Content || skippedReason(at, "docs/biglog.md") != livingReason {
+		t.Fatalf("gate parity mismatch: verdict=%s content=%s vs %s skipped=%+v", at.Verdict, at.Content, wt.Content, at.SkippedSources)
+	}
+	if containsStr(at.Downgrades, "max_exclusion") {
+		t.Fatalf("large living log must not trigger max_exclusion: %v", at.Downgrades)
+	}
+	dr, err := Drift(ctx, &DriftOptions{Cwd: f.root, Docs: []string{f.doc}, ConfigFile: f.cfg})
+	if err != nil || len(dr.Documents) != 1 || dr.Documents[0].Status != DriftFresh {
+		t.Fatalf("drift on large living log: %+v err=%v", dr, err)
 	}
 }
 

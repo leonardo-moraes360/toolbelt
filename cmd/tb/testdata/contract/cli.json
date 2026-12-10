@@ -1047,7 +1047,14 @@
     },
     {
       "path": "tb egm receipt",
-      "tier": "experimental"
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
+        }
+      ]
     },
     {
       "path": "tb egm resolve",

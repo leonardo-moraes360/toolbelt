@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `tb egm`: configurable living/append-only source policy (`egm.living_docs`, user-only under R34, default `["docs/campo/**", "CHANGELOG.md"]`, plus opt-in YAML frontmatter `egm: living` / `append_only: true` and header markers `<!-- tb:egm-living -->` / `<!-- tb:egm-append-only -->` on non-gated Markdown files) so appending to living logs no longer forces perpetual `STALE` or false drift on citing specs while preserving full hash/drift coverage for specs, ADRs and code sources (dogfood #39)
-- `tb egm`: additive `--clean-rounds` flag on `review`, `loop next` and `status` (plus `clean_rounds` on MCP `tb_egm_status`) for configuring `clean_rounds: 1` when desired (default remains `2`), and `egm.post_round_1: focused` policy (repo can only harden `focused` → `all`) to skip untouched-range reviewers without coverage downgrade after round 1 when the document changed
+- `tb egm`: additive `--clean-rounds` flag on `review`, `loop next`, `status` and `receipt` (plus `clean_rounds` on MCP `tb_egm_status` and `tb_egm_receipt`) for configuring `clean_rounds: 1` when desired (default remains `2`), and `egm.post_round_1: focused` policy (repo can only harden `focused` → `all`) to skip untouched-range reviewers that already completed in the current cycle without coverage downgrade after round 1 when the document changed
 - `tb egm`: `<!-- tb:egm-planned -->` inline and `:start`/`:end` block markers for planned paths in pre-implementation specs
 
 ### Fixed

@@ -186,13 +186,23 @@ func newPlanExempt(rows []PlanRow) *planExempt {
 }
 
 func (e *planExempt) add(p string) {
-	if i := strings.Index(p, "*"); i >= 0 {
-		e.globs = append(e.globs, p)
-		e.addAncestors(strings.TrimSuffix(p[:i], "/"))
+	if strings.Contains(p, "**") {
 		return
 	}
 	isDir := strings.HasSuffix(p, "/")
-	clean := strings.TrimSuffix(p, "/")
+	rel, why := cleanRel("", p)
+	if why != "" {
+		return
+	}
+	if i := strings.Index(rel, "*"); i >= 0 {
+		if path.Dir(rel[:i+1]) == "." {
+			return // reject root-level globs like "*" or "*.go"
+		}
+		e.globs = append(e.globs, rel)
+		e.addAncestors(strings.TrimSuffix(rel[:i], "/"))
+		return
+	}
+	clean := strings.TrimSuffix(rel, "/")
 	if clean == "" || clean == "." {
 		return
 	}

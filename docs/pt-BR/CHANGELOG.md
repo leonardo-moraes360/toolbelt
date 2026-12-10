@@ -11,7 +11,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ### Adicionado
 - `tb egm`: política configurável de arquivos vivos / append-only (`egm.living_docs`, só do usuário pelo R34, padrão `["docs/campo/**", "CHANGELOG.md"]`, mais frontmatter YAML `egm: living` / `append_only: true` e marcadores de cabeçalho `<!-- tb:egm-living -->` / `<!-- tb:egm-append-only -->` em Markdown fora do gate), evitando `STALE` perpétuo ou falso drift em specs que citam logs vivos sem perder cobertura de drift em specs, ADRs e código (dogfood #39)
-- `tb egm`: flag aditiva `--clean-rounds` em `review`, `loop next` e `status` (e `clean_rounds` no MCP `tb_egm_status`) para configurar `clean_rounds: 1` quando desejado (padrão continua `2`), e política `egm.post_round_1: focused` (o repositório só endurece `focused` → `all`) para pular revisores de faixa intocada sem rebaixamento de cobertura após a rodada 1 quando o documento mudou
+- `tb egm`: flag aditiva `--clean-rounds` em `review`, `loop next`, `status` e `receipt` (e `clean_rounds` no MCP `tb_egm_status` e `tb_egm_receipt`) para configurar `clean_rounds: 1` quando desejado (padrão continua `2`), e política `egm.post_round_1: focused` (o repositório só endurece `focused` → `all`) para pular revisores de faixa intocada que já completaram no ciclo atual sem rebaixamento de cobertura após a rodada 1 quando o documento mudou
 - `tb egm`: marcadores `<!-- tb:egm-planned -->` inline e em bloco `:start`/`:end` para caminhos planejados em specs pré-implementação
 
 ### Corrigido

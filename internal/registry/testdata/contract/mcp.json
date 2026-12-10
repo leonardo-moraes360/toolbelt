@@ -578,6 +578,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "clean_rounds": {
+            "type": "integer",
+            "description": "Consecutive clean rounds required to converge (0 uses egm.clean_rounds)"
+          },
           "cwd": {
             "type": "string",
             "description": "Absolute directory; doc resolves against it (default: the server's working directory)"

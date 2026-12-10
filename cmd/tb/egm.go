@@ -123,7 +123,7 @@ func init() {
 		c.Flags().StringSliceVar(&egmReviewers, "reviewers", nil, "restricts the reviewers (coverage becomes partial)")
 		c.Flags().BoolVar(&egmDryRun, "dry-run", false, "prints the worst-case agent runs and the budget; writes nothing")
 	}
-	for _, c := range []*cobra.Command{egmReviewCmd, egmLoopNextCmd, egmStatusCmd} {
+	for _, c := range []*cobra.Command{egmReviewCmd, egmLoopNextCmd, egmStatusCmd, egmReceiptCmd} {
 		c.Flags().IntVar(&egmCleanRounds, "clean-rounds", 0, "consecutive clean rounds required to converge (0 uses egm.clean_rounds)")
 	}
 	egmReviewCmd.Flags().BoolVar(&egmRestart, "restart", false, "opens a new cycle (needs a changed content; downgrades the cycle)")

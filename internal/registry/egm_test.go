@@ -54,4 +54,11 @@ func TestEgmStatusTool(t *testing.T) {
 			t.Fatalf("at=%q: %s", at, res.Content[0].Text)
 		}
 	}
+	res, err := Default().Call(context.Background(), "tb_egm_receipt", map[string]any{"cwd": dir, "doc": "docs/adr/001-x.md", "clean_rounds": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || !strings.Contains(res.Content[0].Text, `"NO_STATE"`) {
+		t.Fatalf("receipt with clean_rounds=1: %s", res.Content[0].Text)
+	}
 }

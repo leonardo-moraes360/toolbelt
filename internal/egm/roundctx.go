@@ -153,6 +153,14 @@ func (rc *roundCtx) focusedPrevRound() (prev *Round, cycleStart int) {
 	return prev, cy.FirstRound
 }
 
+// applyFocusedPostRound1 implements egm.post_round_1: focused. After round 1
+// of a cycle, when the document or its sources changed since the previous
+// round, only owners of active cycle lineages, reviewers whose range touches
+// changed lines (or changed code sources), and reviewers that have not yet
+// completed in the current cycle (or did not complete/stay unchanged_range in
+// the previous round) are scheduled; the rest are structurally skipped as
+// unchanged_range (no coverage downgrade). On an unchanged confirmation round
+// (clean_rounds >= 2) all reviewers still run.
 func (rc *roundCtx) applyFocusedPostRound1(ctx context.Context, planned []ReviewerRun) ([]ReviewerRun, error) {
 	prev, cycleStart := rc.focusedPrevRound()
 	if prev == nil {
@@ -168,11 +176,11 @@ func (rc *roundCtx) applyFocusedPostRound1(ctx context.Context, planned []Review
 	}
 	changedLines := lm.Changed()
 	srcChanged := sourcesDiffer(prev.Sources, rc.s.sources.Included)
-	prevNotRun := notRunReviewers(prev)
+	eligible := focusedSkipEligible(rc.st, prev.Cycle, prev)
 	for i := range planned {
 		r := &planned[i]
 		if (r.Status != "pending" && r.Status != "unavailable") ||
-			rc.needsFocusedRun(r.Name, cycleStart, prevNotRun, changedLines, srcChanged) {
+			rc.needsFocusedRun(r.Name, cycleStart, eligible, changedLines, srcChanged) {
 			continue
 		}
 		r.Status, r.Reason = "skipped", "unchanged_range"
@@ -180,18 +188,34 @@ func (rc *roundCtx) applyFocusedPostRound1(ctx context.Context, planned []Review
 	return planned, nil
 }
 
-func notRunReviewers(prev *Round) map[string]bool {
-	out := map[string]bool{}
-	for _, rv := range prev.Reviewers {
-		if rv.Status == "not_run" {
-			out[rv.Name] = true
+// focusedSkipEligible returns the reviewers that may be skipped as
+// unchanged_range in the next round of cycle: the reviewer must have actually
+// completed at least once in this cycle AND in prev must have either completed
+// or already been skipped as unchanged_range (never unavailable, not_selected,
+// or not_run).
+func focusedSkipEligible(st *State, cycle int, prev *Round) map[string]bool {
+	completedInCycle := map[string]bool{}
+	for _, rd := range st.cycleRounds(cycle) {
+		for _, rv := range rd.Reviewers {
+			if rv.Status == "completed" {
+				completedInCycle[rv.Name] = true
+			}
 		}
 	}
-	return out
+	eligible := map[string]bool{}
+	for _, rv := range prev.Reviewers {
+		if !completedInCycle[rv.Name] {
+			continue
+		}
+		if rv.Status == "completed" || (rv.Status == "skipped" && rv.Reason == "unchanged_range") {
+			eligible[rv.Name] = true
+		}
+	}
+	return eligible
 }
 
-func (rc *roundCtx) needsFocusedRun(name string, cycleStart int, prevNotRun map[string]bool, changedLines map[int]bool, srcChanged bool) bool {
-	if prevNotRun[name] {
+func (rc *roundCtx) needsFocusedRun(name string, cycleStart int, eligible map[string]bool, changedLines map[int]bool, srcChanged bool) bool {
+	if !eligible[name] {
 		return true
 	}
 	if items, _ := priorFor(rc.st, name, cycleStart); len(items) > 0 {

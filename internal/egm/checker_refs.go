@@ -27,17 +27,64 @@ type markerState struct {
 	inPlanned bool
 }
 
+// stripBacktickSpans removes inline code spans (1 or more backticks matched
+// per CommonMark rules) so quoting a marker such as `<!-- tb:egm-planned:start -->`
+// in prose never activates or deactivates marker state.
+func stripBacktickSpans(line string) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	for i := 0; i < len(line); {
+		if line[i] != '`' {
+			b.WriteByte(line[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(line) && line[j] == '`' {
+			j++
+		}
+		ticks := j - i
+		closeIdx := findClosingTicks(line, j, ticks)
+		if closeIdx < 0 {
+			b.WriteString(line[i:j])
+			i = j
+			continue
+		}
+		i = closeIdx + ticks
+	}
+	return b.String()
+}
+
+func findClosingTicks(s string, start, ticks int) int {
+	for k := start; k < len(s); {
+		if s[k] != '`' {
+			k++
+			continue
+		}
+		m := k
+		for m < len(s) && s[m] == '`' {
+			m++
+		}
+		if m-k == ticks {
+			return k
+		}
+		k = m
+	}
+	return -1
+}
+
 func (m *markerState) update(line string) {
-	if strings.Contains(line, exampleStartMarker) {
+	plain := stripBacktickSpans(line)
+	if strings.Contains(plain, exampleStartMarker) {
 		m.inExample = true
 	}
-	if strings.Contains(line, exampleEndMarker) {
+	if strings.Contains(plain, exampleEndMarker) {
 		m.inExample = false
 	}
-	if strings.Contains(line, plannedStartMarker) {
+	if strings.Contains(plain, plannedStartMarker) {
 		m.inPlanned = true
 	}
-	if strings.Contains(line, plannedEndMarker) {
+	if strings.Contains(plain, plannedEndMarker) {
 		m.inPlanned = false
 	}
 }
@@ -99,12 +146,13 @@ func refCandidates(ctx context.Context, d *Doc, set *Settings, idx indexView, ex
 }
 
 func refExemption(line, rel string, set *Settings, exempt *planExempt, ms markerState) string {
+	plain := stripBacktickSpans(line)
 	switch {
 	case isInternalRefPath(rel):
 		return "internal"
-	case ms.inExample || strings.Contains(line, exampleMarker):
+	case ms.inExample || strings.Contains(plain, exampleMarker):
 		return "example_marker"
-	case ms.inPlanned || strings.Contains(line, plannedMarker):
+	case ms.inPlanned || strings.Contains(plain, plannedMarker):
 		return "planned_marker"
 	case exempt.matches(rel):
 		return "plan_create"
@@ -150,7 +198,7 @@ func checkRefsExist(ctx context.Context, d *Doc, docRel string, set *Settings, i
 func RunCheckers(ctx context.Context, d *Doc, docRel, docType string, set *Settings, idx indexView, sources []Source) (*CheckResult, error) {
 	res := &CheckResult{}
 	res.Findings = append(res.Findings, checkRequiredSections(d, docType, docRel)...)
-	exempt := newPlanExempt(parsePlanRange(d, 1, len(d.Lines)))
+	exempt := newPlanExempt(ParsePlan(d))
 	if err := checkRefsExist(ctx, d, docRel, set, idx, exempt, res); err != nil {
 		return nil, err
 	}

@@ -376,7 +376,7 @@ func addedSources(ctx context.Context, repo *Repo, set *Settings, oid, rel, text
 	for _, e := range entries {
 		if regularMode(e.Mode) && containsStr(look, e.Path) {
 			if isMarkdownPath(e.Path) {
-				b, berr := repo.CatFileBlob(ctx, oid, e.Path, set.MaxSourceBytes)
+				b, berr := repo.CatFileBlobPrefix(ctx, oid, e.Path, livingHeaderBytes)
 				if berr == nil && isLivingMarkdown(e.Path, rel, set.DocGlobs, b) {
 					continue
 				}

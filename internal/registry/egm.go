@@ -32,8 +32,9 @@ func registerEgmTools() {
 		InputSchema: &InputSchema{
 			Type: "object",
 			Properties: map[string]Property{
-				"cwd": {Type: "string", Description: "Absolute directory; doc resolves against it (default: the server's working directory)"},
-				"doc": {Type: "string", Description: "Document path"},
+				"cwd":          {Type: "string", Description: "Absolute directory; doc resolves against it (default: the server's working directory)"},
+				"doc":          {Type: "string", Description: "Document path"},
+				"clean_rounds": {Type: "integer", Description: "Consecutive clean rounds required to converge (0 uses egm.clean_rounds)"},
 			},
 			Required: []string{"doc"},
 		},
@@ -102,5 +103,6 @@ func handleEgmReceipt(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	o.CleanRounds = IntArg(args, "clean_rounds", 0)
 	return egm.WriteReceipt(ctx, &o)
 }
