@@ -333,7 +333,10 @@ read_min_version() {
 }
 
 valid_semver() {
-  printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+  case "$1" in
+    *$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
 }
 
 cmp_pre_ident() {
@@ -409,6 +412,7 @@ find_existing_tb() {
 check_tb_satisfies() {
   local tb_bin="$1" target="$2" cur=""
   read -r _ cur _ < <("${tb_bin}" version 2>/dev/null || true)
+  cur="${cur#v}"
   if [ -z "${target}" ]; then
     [ -n "${cur}" ]
     return
@@ -457,7 +461,7 @@ install_from_release() {
 
   asset="toolbelt_${ver}_${os}_${arch}.tar.gz"
   base="https://github.com/${REPO}/releases/download/v${ver}"
-  tmp_dir="$(mktemp -d)"
+  tmp_dir="$(mktemp -d)" || return 1
   trap 'rm -rf "${tmp_dir}"' RETURN
 
   if ! curl -fsSL --connect-timeout 10 --max-time 60 "${base}/${asset}" -o "${tmp_dir}/${asset}"; then
@@ -481,12 +485,11 @@ install_from_release() {
     return 1
   fi
 
-  tar -xzf "${tmp_dir}/${asset}" -C "${tmp_dir}" tb
-  mkdir -p "${INSTALL_DIR}"
+  tar -xzf "${tmp_dir}/${asset}" -C "${tmp_dir}" tb || return 1
+  mkdir -p "${INSTALL_DIR}" || return 1
   install -m 0755 "${tmp_dir}/tb" "${INSTALL_DIR}/tb" 2>/dev/null || {
-    cp "${tmp_dir}/tb" "${INSTALL_DIR}/tb"
-    chmod 0755 "${INSTALL_DIR}/tb"
-  }
+    cp "${tmp_dir}/tb" "${INSTALL_DIR}/tb" && chmod 0755 "${INSTALL_DIR}/tb"
+  } || return 1
   export_path_dir "${INSTALL_DIR}"
   return 0
 }
@@ -500,7 +503,7 @@ install_from_go() {
     ref="v${ver}"
   fi
   echo "ensure-tb: GitHub Releases unavailable; falling back to go install github.com/${REPO}/cmd/tb@${ref}" >&2
-  go install "github.com/${REPO}/cmd/tb@${ref}"
+  go install "github.com/${REPO}/cmd/tb@${ref}" || return 1
   gobin="$(go env GOBIN 2>/dev/null || true)"
   if [ -z "${gobin}" ]; then
     gobin="$(go env GOPATH 2>/dev/null || printf '%s' "${HOME}/go")/bin"

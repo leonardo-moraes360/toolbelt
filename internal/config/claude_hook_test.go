@@ -1,7 +1,10 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -243,5 +246,136 @@ func setupSymlinkSettingsJSON(t *testing.T, repo, outside string) {
 	}
 	if err := os.Symlink(target, filepath.Join(repo, ".claude", "settings.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func requireBashForHookTest(t *testing.T) (bash, repo, scriptPath string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("bash hook execution tests skipped on Windows")
+	}
+	bash = fixedBashPath()
+	if bash == "" {
+		t.Skip("bash not installed at /bin/bash or /usr/bin/bash")
+	}
+	repo = t.TempDir()
+	res, err := InstallClaudeHook(repo)
+	if err != nil {
+		t.Fatalf("InstallClaudeHook: %v", err)
+	}
+	return bash, repo, res.ScriptPath
+}
+
+func runEnsureTBHook(t *testing.T, bash, repo, scriptPath, binDir string, extraEnv ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(bash, scriptPath)
+	cmd.Dir = repo
+	env := []string{
+		"HOME=" + t.TempDir(),
+		"PATH=" + binDir + ":/usr/bin:/bin",
+		"CLAUDE_PROJECT_DIR=" + repo,
+	}
+	env = append(env, extraEnv...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func writeFakeBin(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnsureTBScriptRejectsInvalidAndMultilineVersion(t *testing.T) {
+	bash, repo, scriptPath := requireBashForHookTest(t)
+	badVersions := []string{
+		"1.0.0\n/../../evil; id",
+		"1.0.0\r/evil",
+		"01.2.3",
+		"not-semver",
+	}
+	fakeBin := t.TempDir()
+	for _, ver := range badVersions {
+		out, err := runEnsureTBHook(t, bash, repo, scriptPath, fakeBin, "TB_VERSION="+ver)
+		if err == nil {
+			t.Fatalf("TB_VERSION=%q unexpectedly succeeded:\n%s", ver, out)
+		}
+		if !strings.Contains(out, "invalid target version") {
+			t.Errorf("TB_VERSION=%q output = %q, want invalid target version", ver, out)
+		}
+	}
+}
+
+func writeFakeReleaseCurl(t *testing.T, dir, asset, checksumHex, payload string) {
+	t.Helper()
+	writeFakeBin(t, dir, "curl", fmt.Sprintf(`#!/bin/sh
+out=""
+url=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift 2; continue; fi
+  url="$1"; shift
+done
+case "$url" in
+  *checksums.txt) printf '%%s  %%s\n' %q %q > "$out" ;;
+  *) printf '%%s' %q > "$out" ;;
+esac
+`, checksumHex, asset, payload))
+}
+
+func TestEnsureTBScriptFailsClosedOnSHA256Mismatch(t *testing.T) {
+	bash, repo, scriptPath := requireBashForHookTest(t)
+	fakeBin := t.TempDir()
+	sentinel := filepath.Join(t.TempDir(), "go-called")
+	asset := fmt.Sprintf("toolbelt_1.0.0-rc.4_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+
+	writeFakeReleaseCurl(t, fakeBin, asset, strings.Repeat("0", 64), "corrupt-payload")
+	writeFakeBin(t, fakeBin, "go", fmt.Sprintf("#!/bin/sh\ntouch %q\nexit 0\n", sentinel))
+
+	out, err := runEnsureTBHook(t, bash, repo, scriptPath, fakeBin, "TB_VERSION=1.0.0-rc.4")
+	if err == nil {
+		t.Fatalf("expected failure on SHA-256 mismatch, got exit 0:\n%s", out)
+	}
+	if !strings.Contains(out, "SHA-256 mismatch") {
+		t.Errorf("output missing SHA-256 mismatch:\n%s", out)
+	}
+	if _, statErr := os.Stat(sentinel); statErr == nil {
+		t.Fatal("go install fallback was invoked after SHA-256 mismatch")
+	}
+}
+
+func TestEnsureTBScriptPropagatesGoInstallFailure(t *testing.T) {
+	bash, repo, scriptPath := requireBashForHookTest(t)
+	fakeBin := t.TempDir()
+	writeFakeBin(t, fakeBin, "curl", "#!/bin/sh\nexit 22\n")
+	writeFakeBin(t, fakeBin, "go", "#!/bin/sh\necho 'simulated go install failure' >&2\nexit 1\n")
+
+	out, err := runEnsureTBHook(t, bash, repo, scriptPath, fakeBin, "TB_VERSION=1.0.0-rc.4")
+	if err == nil {
+		t.Fatalf("expected non-zero exit when go install fails, got exit 0:\n%s", out)
+	}
+	if !strings.Contains(out, "falling back to go install") {
+		t.Errorf("output missing go install fallback notice:\n%s", out)
+	}
+}
+
+func TestEnsureTBScriptPropagatesTarExtractionFailure(t *testing.T) {
+	bash, repo, scriptPath := requireBashForHookTest(t)
+	fakeBin := t.TempDir()
+	sentinel := filepath.Join(t.TempDir(), "go-called")
+	payload := "not-a-valid-tarball"
+	sum := sha256.Sum256([]byte(payload))
+	asset := fmt.Sprintf("toolbelt_1.0.0-rc.4_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+
+	writeFakeReleaseCurl(t, fakeBin, asset, hex.EncodeToString(sum[:]), payload)
+	writeFakeBin(t, fakeBin, "go", fmt.Sprintf("#!/bin/sh\ntouch %q\nexit 0\n", sentinel))
+
+	out, err := runEnsureTBHook(t, bash, repo, scriptPath, fakeBin, "TB_VERSION=1.0.0-rc.4")
+	if err == nil {
+		t.Fatalf("expected non-zero exit when tar extraction fails, got exit 0:\n%s", out)
+	}
+	if _, statErr := os.Stat(sentinel); statErr == nil {
+		t.Fatal("go install fallback should not run after post-checksum tar failure")
 	}
 }
