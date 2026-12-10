@@ -31,6 +31,7 @@ const (
 	NodeHook      NodeType = "hook"
 	NodeRoute     NodeType = "route"
 	NodePlaybook  NodeType = "playbook"
+	NodeSkill     NodeType = "skill"
 )
 
 type EdgeType string
@@ -46,12 +47,13 @@ const (
 	EdgeMirror   EdgeType = "mirror"
 )
 
-// ConceptMeta holds optional ontology metadata for NodeConcept nodes.
-// Embedded via pointer so Node stays compact (zero extra bytes on
-// non-concept nodes, flattened transparently into Node JSON).
+// ConceptMeta holds optional ontology and skill metadata for NodeConcept /
+// NodeSkill nodes. Embedded via pointer so Node stays compact (<= 128 bytes,
+// zero extra bytes on ordinary nodes, flattened transparently into Node JSON).
 type ConceptMeta struct {
 	Aliases       []string `json:"aliases,omitempty"`
 	Authoritative bool     `json:"authoritative,omitempty"`
+	Description   string   `json:"description,omitempty"`
 }
 
 type Node struct {
@@ -78,6 +80,15 @@ func (n *Node) NodeAliases() []string {
 // IsAuthoritative reports whether n is marked as an authoritative concept.
 func (n *Node) IsAuthoritative() bool {
 	return n != nil && n.ConceptMeta != nil && n.Authoritative
+}
+
+// NodeDescription returns the optional description of n (e.g. from SKILL.md
+// frontmatter), or "" when unset.
+func (n *Node) NodeDescription() string {
+	if n == nil || n.ConceptMeta == nil {
+		return ""
+	}
+	return n.Description
 }
 
 type Edge struct {

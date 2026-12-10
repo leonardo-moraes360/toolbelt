@@ -33,6 +33,10 @@ func SourceFingerprint(root string, opts *BuildOptions) (string, error) {
 	if fw.vault == nil {
 		fw.vault = resolveVault(abs, opts)
 	}
+	fw.gitignore = opts.gitignore
+	if fw.gitignore == nil {
+		fw.gitignore = loadSkillIgnore(abs)
+	}
 	if err := filepath.Walk(abs, fw.visit); err != nil {
 		return "", err
 	}
@@ -40,6 +44,9 @@ func SourceFingerprint(root string, opts *BuildOptions) (string, error) {
 		if err := fw.addVault(vs); err != nil {
 			return "", err
 		}
+	}
+	if skillsEnabled(opts) {
+		fw.addSkills(abs)
 	}
 	// Mix in the node sources' output (e.g. the embedded playbook corpus), so a
 	// corpus change is detected as stale even though those nodes are not files.
@@ -60,11 +67,12 @@ func SourceFingerprint(root string, opts *BuildOptions) (string, error) {
 
 // fpWalker collects one fingerprint line per indexed file.
 type fpWalker struct {
-	root  string
-	vault *vaultState
-	opts  *BuildOptions
-	skip  map[string]bool
-	lines []string
+	root      string
+	vault     *vaultState
+	gitignore *skillIgnore
+	opts      *BuildOptions
+	skip      map[string]bool
+	lines     []string
 }
 
 func (fw *fpWalker) visit(path string, info os.FileInfo, err error) error {
@@ -81,8 +89,12 @@ func (fw *fpWalker) visit(path string, info os.FileInfo, err error) error {
 		return nil
 	}
 	rel, _ := filepath.Rel(fw.root, path)
+	slash := filepath.ToSlash(rel)
+	if isSkillSourcePath(slash) && fw.gitignore.ignored(slash) {
+		return nil
+	}
 	fw.lines = append(fw.lines, fmt.Sprintf("%s|%d|%d",
-		filepath.ToSlash(rel), info.ModTime().UnixNano(), info.Size()))
+		slash, info.ModTime().UnixNano(), info.Size()))
 	return nil
 }
 
