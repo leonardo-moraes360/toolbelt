@@ -16,6 +16,15 @@
   "lint_passed": false,
   "lint_ran": true,
   "reason": "verify.lint_cmd failed: x.go:1: unused var",
+  "steps": [
+    {
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "lint",
+      "passed": false,
+      "ran": true,
+      "reason": "verify.lint_cmd failed: x.go:1: unused var"
+    }
+  ],
   "verdict": "ESCALATE",
   "visible_passed": false,
   "workdir": "\u003cworkdir\u003e"

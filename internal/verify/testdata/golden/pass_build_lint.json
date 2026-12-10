@@ -13,6 +13,26 @@
   "iterations": 1,
   "lint_passed": true,
   "lint_ran": true,
+  "steps": [
+    {
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "build",
+      "passed": true,
+      "ran": true
+    },
+    {
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "lint",
+      "passed": true,
+      "ran": true
+    },
+    {
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "visible",
+      "passed": true,
+      "ran": true
+    }
+  ],
   "verdict": "PASS",
   "visible_passed": true,
   "workdir": "\u003cworkdir\u003e"

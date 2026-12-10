@@ -16,6 +16,21 @@
   "lint_passed": false,
   "lint_ran": false,
   "reason": "deterministic failure (identical across iterations 1 and 2): verify.test_cmd failed: --- FAIL: TestX",
+  "steps": [
+    {
+      "counts": {
+        "failed": 1,
+        "passed": 0,
+        "skipped": 0,
+        "total": 1
+      },
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "visible",
+      "passed": false,
+      "ran": true,
+      "reason": "verify.test_cmd failed: --- FAIL: TestX"
+    }
+  ],
   "verdict": "ESCALATE",
   "visible_passed": false,
   "workdir": "\u003cworkdir\u003e"

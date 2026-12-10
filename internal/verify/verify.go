@@ -52,7 +52,7 @@ type Config struct {
 	DryRun         bool
 	EnvAllow       []string
 	EnvPass        []string
-	RequireEnv     []string
+	RequireEnv     []config.RequireEnvSpec
 	// TypecheckCmd and Checks are gate steps after build (R2, R3).
 	TypecheckCmd string
 	Checks       []config.VerifyCheck
@@ -102,6 +102,7 @@ type Result struct {
 	TypecheckRan    bool              `json:"typecheck_ran,omitempty"`
 	TypecheckPassed *bool             `json:"typecheck_passed,omitempty"`
 	Checks          []CheckResult     `json:"checks,omitempty"`
+	Steps           []StepOutcome     `json:"steps,omitempty"`
 	VisiblePassed   bool              `json:"visible_passed"`
 	HiddenPassed    *bool             `json:"hidden_passed"`
 	HiddenAvailable bool              `json:"hidden_available"`
@@ -491,19 +492,11 @@ func runVerifyIteration(ctx context.Context, cfg *Config, res *Result, cache *cm
 		log.Info("verify iteration failed", "n", res.Iterations, "step", "gate")
 		return false, true, nil
 	}
-	visibleOK, out, err := runConfiguredCmd(ctx, cfg, cfg.VisibleTest, "verify.test_cmd")
+	visibleOK, failSig, err := runTestStep(ctx, cfg, res, "visible", cfg.VisibleTest, "verify.test_cmd", "test\x00")
 	if err != nil {
-		setFailure(res, "verify.test_cmd", err.Error())
 		return false, true, err
 	}
 	res.VisiblePassed = visibleOK
-	failSig := ""
-	if !visibleOK {
-		setFailure(res, "verify.test_cmd", failReason("verify.test_cmd", out))
-		if sig := failureSignature(out); sig != "" {
-			failSig = "test\x00" + sig
-		}
-	}
 	hiddenOK, hiddenSig, err := runHiddenStep(ctx, cfg, res)
 	if err != nil {
 		return false, true, err
@@ -514,7 +507,7 @@ func runVerifyIteration(ctx context.Context, cfg *Config, res *Result, cache *cm
 	}
 	log.Info("verify iteration failed", "n", res.Iterations)
 	if failSig != "" && failSig == cache.lastFailSig {
-		res.Reason = "deterministic failure (identical across iterations " + fmt.Sprint(res.Iterations-1) + " and " + fmt.Sprint(res.Iterations) + "): " + res.Reason
+		res.Reason = redactText("deterministic failure (identical across iterations " + fmt.Sprint(res.Iterations-1) + " and " + fmt.Sprint(res.Iterations) + "): " + res.Reason)
 		res.Error = res.Reason
 		return false, true, nil
 	}
@@ -527,26 +520,52 @@ func runHiddenStep(ctx context.Context, cfg *Config, res *Result) (ok bool, sig 
 		res.HiddenPassed = nil
 		return true, "", nil
 	}
-	ok, out, err := runConfiguredCmd(ctx, cfg, cfg.HiddenTest, "verify.hidden_test_cmd")
+	ok, sig, err = runTestStep(ctx, cfg, res, "hidden", cfg.HiddenTest, "verify.hidden_test_cmd", "\x00hidden\x00")
 	if err != nil {
-		setFailure(res, "verify.hidden_test_cmd", err.Error())
 		return false, "", err
 	}
 	res.HiddenPassed = boolPtr(ok)
-	if ok {
-		return true, "", nil
+	return ok, sig, nil
+}
+
+func runTestStep(ctx context.Context, cfg *Config, res *Result, stepName, command, configKey, sigPrefix string) (ok bool, sig string, err error) {
+	start := time.Now()
+	ok, out, err := runConfiguredCmd(ctx, cfg, command, configKey)
+	durationMs := time.Since(start).Milliseconds()
+	counts := ParseTestCounts(out)
+	reason := ""
+	switch {
+	case err != nil:
+		reason = redactText(err.Error())
+	case !ok:
+		reason = failReason(configKey, out)
 	}
-	setFailure(res, "verify.hidden_test_cmd", failReason("verify.hidden_test_cmd", out))
-	if s := failureSignature(out); s != "" {
-		sig = "\x00hidden\x00" + s
+	recordStep(res, StepOutcome{
+		Name:       stepName,
+		Ran:        true,
+		Passed:     ok && err == nil,
+		DurationMs: durationMs,
+		Counts:     counts,
+		Reason:     reason,
+	})
+	if err != nil {
+		setFailure(res, configKey, reason)
+		return false, "", err
 	}
-	return false, sig, nil
+	if !ok {
+		setFailure(res, configKey, reason)
+		if s := failureSignature(out); s != "" {
+			sig = sigPrefix + s
+		}
+	}
+	return ok, sig, nil
 }
 
 func setFailure(res *Result, step, reason string) {
 	if reason == "" {
 		reason = step + " failed"
 	}
+	reason = redactText(reason)
 	res.Reason = reason
 	res.Error = reason
 }
@@ -557,15 +576,15 @@ func failReason(step, output string) string {
 	if rest, ok := strings.CutPrefix(output, timeoutMarker); ok {
 		head, tail, _ := strings.Cut(rest, "\n")
 		if tail = strings.TrimSpace(stripANSI(tail)); tail != "" {
-			return head + ": " + excerpt(tail, failReasonMax)
+			return redactText(head + ": " + excerpt(tail, failReasonMax))
 		}
-		return head
+		return redactText(head)
 	}
 	out := strings.TrimSpace(stripANSI(output))
 	if out == "" {
 		return step + " failed"
 	}
-	return step + " failed: " + excerpt(out, failReasonMax)
+	return redactText(step + " failed: " + excerpt(out, failReasonMax))
 }
 
 const (

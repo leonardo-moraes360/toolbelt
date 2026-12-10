@@ -108,11 +108,27 @@ func normalizeGolden(t *testing.T, raw []byte, dir string) []byte {
 	if g, ok := m["guard"].(map[string]any); ok {
 		g["base_ref"], g["head_ref"], g["rules_checked"] = "<sha>", "<sha>", "<n>"
 	}
+	normalizeGoldenDurations(m, "steps")
+	normalizeGoldenDurations(m, "checks")
 	out, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return bytes.ReplaceAll(out, []byte(dir), []byte("<dir>"))
+}
+
+func normalizeGoldenDurations(m map[string]any, key string) {
+	items, ok := m[key].([]any)
+	if !ok {
+		return
+	}
+	for _, raw := range items {
+		if entry, ok := raw.(map[string]any); ok {
+			if _, has := entry["duration_ms"]; has {
+				entry["duration_ms"] = "<duration_ms>"
+			}
+		}
+	}
 }
 
 func runGolden(t *testing.T, sc goldenScenario, run func(*Config) (*Result, error)) []byte {

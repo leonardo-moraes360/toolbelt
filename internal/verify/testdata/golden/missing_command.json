@@ -16,6 +16,15 @@
   "lint_passed": false,
   "lint_ran": false,
   "reason": "command not found: tb-no-such-command-xyz — adjust verify.test_cmd",
+  "steps": [
+    {
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "visible",
+      "passed": false,
+      "ran": true,
+      "reason": "command not found: tb-no-such-command-xyz — adjust verify.test_cmd"
+    }
+  ],
   "verdict": "FAIL",
   "visible_passed": false,
   "workdir": "\u003cworkdir\u003e"

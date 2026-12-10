@@ -333,12 +333,11 @@ func TestVerifyCLIBaseEqualsHeadDirtyWarns(t *testing.T) {
 	}
 }
 
-// pre-rulers JSON keys of a tests-ruler run with build and lint, captured
-// from an origin/main build (before verify read the base ref) on the same
-// fixture.
+// pre-rulers JSON keys of a tests-ruler run with build and lint, plus the
+// additive per-step observability "steps" array introduced in 1.1.
 var preRulersRunKeys = []string{
 	"build_passed", "build_ran", "guard", "head_sha", "hidden_available", "hidden_passed",
-	"iterations", "lint_passed", "lint_ran", "v", "verdict", "visible_passed", "workdir",
+	"iterations", "lint_passed", "lint_ran", "steps", "v", "verdict", "visible_passed", "workdir",
 }
 
 func topLevelKeys(t *testing.T, out string) []string {

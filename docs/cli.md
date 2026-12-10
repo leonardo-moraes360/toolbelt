@@ -1072,6 +1072,7 @@ Flags:
   --skip-unavailable       Graceful skip (SKIPPED verdict) if browser/refs/screens are unavailable (default: true)
   --base <ref>             Base ref
   --head <ref>             Head ref (build/lint/test run at this commit)
+  --worktree               Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base (default HEAD) instead of --head
   --ticket <path>          Ticket with Scope (exception to custom `protected_paths` in guard.yaml)
   --output <path> / -o     JSON output file
   --json                   JSON output (global flag)
@@ -1085,7 +1086,11 @@ at that SHA, runs `build_cmd` / `lint_cmd` / `test_cmd` / `hidden_test_cmd` ther
 removes the worktree when finished (also on error or signal). JSON includes
 `head_sha` and `workdir` (the directory where the commands ran). If
 `head == HEAD` and the worktree is dirty, it emits a warning — commands run in the
-current worktree and may see uncommitted changes.
+current worktree and may see uncommitted changes. With `--worktree`, verify
+evaluates uncommitted working-tree changes (staged, unstaged, and untracked
+non-ignored files) directly in the current worktree against `--base` (defaulting
+`--base` to `HEAD`, keeping R0 config anchoring at `--base`); `--worktree` cannot
+be combined with `--head` (exit 2).
 
 Verify child processes (`sh -c` of `test_cmd`/`build_cmd`/`lint_cmd`/`hidden_test_cmd`)
 receive only an environment **allowlist** (PATH, HOME, LANG, TMPDIR, GOPATH/GOCACHE,
@@ -1203,10 +1208,14 @@ verify:
   checks:
     - name: audit              # [a-z0-9-]{1,32}, unique
       cmd: "pnpm audit --prod"
-  require_env: [PAPRIKA_CHROMIUM]   # env vars that must be set & allowed before build/test
+  require_env:
+    - PAPRIKA_CHROMIUM              # bare string: non-empty & allowed
+    - name: PAPRIKA_CHROMIUM        # structured form with optional kind & hint
+      kind: exec                    # nonempty (default) | path | exec
+      hint: "export PAPRIKA_CHROMIUM=$(which chromium)"
 ```
 
-**Pre-flight `verify.require_env`:** lists environment variable names (`[A-Za-z_][A-Za-z0-9_]*`) that must be set (non-empty) and allowed to reach child commands (via built-in allowlist, `env.allow`/`--env`, or `env.pass`/`--pass-env` for secret-looking names) before build/lint/test commands run. Missing or blocked variables abort immediately with `verdict: FAIL`, `iterations: 0`, and `missing_env` in JSON, naming only the variable names (never values). Like other `verify:` keys, `verify.require_env` is loaded from the base ref (R0).
+**Pre-flight `verify.require_env`:** accepts bare variable names (`[A-Za-z_][A-Za-z0-9_]*`) or structured entries `{name, kind, hint}` that must be set (non-empty) and allowed to reach child commands (via built-in allowlist, `env.allow`/`--env`, or `env.pass`/`--pass-env` for secret-looking names) before build/lint/test commands run. Optional `kind` validates the value locally without ever printing it: `nonempty` (default), `path` (path exists), or `exec` (regular executable file; Unix mode `0111`, regular file on Windows). Optional `hint` is redacted and included in diagnostics when a check fails. Unsatisfied variables abort immediately with `verdict: FAIL`, `iterations: 0`, and `missing_env` in JSON, naming only the variable names (never values). Like other `verify:` keys, `verify.require_env` is loaded from the base ref (R0).
 
 **Steps of the `tests` ruler.** Each iteration runs, in order: build → typecheck →
 lint → named checks → visible tests → hidden tests. Build, typecheck, lint and each
@@ -1218,15 +1227,13 @@ fails fast with exit 127. `--check name=cmd` adds or overrides one check,
 `--skip-check name` skips one and `--no-checks` skips all (`--no-check`, the old spelling of `--skip-check`, still works but is hidden and prints a deprecation warning; it goes away in 2.0). A scan that needs the
 network (e.g. `govulncheck`) belongs in CI, or is skipped locally with `--skip-check`.
 
-New JSON keys, all `omitempty` (a run with today's config and flags prints the same
-keys as before): `typecheck_ran`, `typecheck_passed`, `checks`
-(`[{name, passed, reason}]`), `config_source` (`none`, only without a base file), `warnings`,
-`overrides` and `skip_kind`. `overrides` lists, sorted, every verify key a flag or MCP
+Additive JSON keys (`omitempty` when absent): `typecheck_ran`, `typecheck_passed`, `checks`
+(`[{name, passed, duration_ms, counts, reason}]`), `steps`
+(`[{name, ran, passed, duration_ms, counts, reason}]` for every executed sub-step — `build`, `typecheck`, `lint`, `check:<name>`, `visible`, `hidden` — even when `passed: true`), `config_source` (`none`, only without a base file), `warnings`,
+`overrides` and `skip_kind`. When a runner emits a recognizable summary (`go test`, `vitest`/`jest`, `playwright`, `pytest`, `cargo test`), `counts` reports `{passed, failed, skipped, total}` so agents can verify how many tests ran (and catch silent 0-test runs). Failure `reason` strings are redacted via `internal/secrets.Redact`. Text mode prints `Typecheck` and `Check <name>` alongside `Build`/`Lint`/`Visible`/`Hidden` with duration and counts when available, and prints warnings / `Warning: overrides applied: …` on stderr. `overrides` lists, sorted, every verify key a flag or MCP
 argument set to a value other than the trusted config's (base/global/`-c`), e.g.
 `test_cmd`, and every skip toggle that disabled a configured step (`no_typecheck`,
 `skip_checks:govulncheck`, `no_checks`; an added or replaced check is `checks:<name>`).
-Text mode (also `tb stack`) prints the warnings and `Warning: overrides applied: …` on
-stderr.
 
 **Verify's commands come from the base ref.** The `verify:` section is read from
 `git show <base>:.toolbelt/config.yaml`, merged over the global config and the
@@ -2329,7 +2336,7 @@ Checks performed:
 - **`git`**: git repository root, active branch, commit history and working-tree state (`fail` outside a git repository; `warn` when there are no commits yet).
 - **`config`**: `.toolbelt/config.yaml` (or `-c`) presence, YAML validity, verify setting validation, unknown keys, symlink check, and missing `bench.tasks_dir` / `bench.fixtures_dir` when `bench:` is configured.
 - **`verify_toolchain`**: verifies executables referenced by `verify.test_cmd`, `build_cmd`, `typecheck_cmd`, `lint_cmd`, `hidden_test_cmd` and `verify.checks` exist on `PATH` (or as executable repo-relative paths) without running them.
-- **`verify_env`**: checks `verify.require_env` presence and `execenv` allowlist/pass reachability (reporting only variable names, never values).
+- **`verify_env`**: checks `verify.require_env` presence, `execenv` allowlist/pass reachability, and optional `kind: path|exec` targets, displaying redacted `hint` guidance on failure (reporting only variable names, never values).
 - **`invariants`**: runs `.toolbelt/invariants.yaml` integrity verification (`tb mem check`).
 - **`sandbox`**: checks Linux Landlock availability (`fail`-closed warning when unavailable).
 - **`mcp`**: checks optional `.mcp.json` registration status for `tb mcp` (never reads or prints other servers' env/args).

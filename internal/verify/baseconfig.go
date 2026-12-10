@@ -63,7 +63,7 @@ func loadVerifyConfig(repoDir, baseSHA, headSHA string, user *config.Config, exp
 	}
 	rc.Verify = user.Verify
 	rc.Verify.Checks = append([]config.VerifyCheck(nil), user.Verify.Checks...)
-	rc.Verify.RequireEnv = append([]string(nil), user.Verify.RequireEnv...)
+	rc.Verify.RequireEnv = append([]config.RequireEnvSpec(nil), user.Verify.RequireEnv...)
 	rc.Env = config.EnvConfig{
 		Allow: append([]string(nil), user.Env.Allow...),
 		Pass:  append([]string(nil), user.Env.Pass...),

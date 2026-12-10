@@ -214,3 +214,60 @@ func TestRunOutsideGitRepoFailsGitCheck(t *testing.T) {
 		t.Fatalf("git check = %s, want fail", c.Status)
 	}
 }
+
+func TestRunVerifyEnvPathExecAndHint(t *testing.T) {
+	dir := initDoctorRepo(t)
+	tbDir := filepath.Join(dir, ".toolbelt")
+	if err := os.MkdirAll(tbDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	execBin := filepath.Join(dir, "fake-chromium")
+	if err := os.WriteFile(execBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missingPath := filepath.Join(dir, "does-not-exist-canary")
+	cfgYAML := `verify:
+  test_cmd: go test ./...
+  require_env:
+    - name: PAPRIKA_CHROMIUM
+      kind: exec
+      hint: "export PAPRIKA_CHROMIUM=$(which chromium)"
+    - name: DATA_PATH
+      kind: path
+      hint: "export DATA_PATH=/path/to/data"
+env:
+  allow:
+    - PAPRIKA_CHROMIUM
+    - DATA_PATH
+`
+	if err := os.WriteFile(filepath.Join(tbDir, "config.yaml"), []byte(cfgYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	failRep := Run(&Options{
+		WorkDir:  dir,
+		Environ:  []string{"PATH=/usr/bin", "PAPRIKA_CHROMIUM=" + dir, "DATA_PATH=" + missingPath},
+		LookPath: fakeLookPath(map[string]string{"go": "/usr/bin/go"}),
+		CheckLL:  func() (bool, int, error) { return true, 6, nil },
+	})
+	envChk := findCheck(t, failRep, "verify_env")
+	if envChk.Status != StatusFail {
+		t.Fatalf("verify_env = %s (%s), want fail", envChk.Status, envChk.Summary)
+	}
+	if !strings.Contains(envChk.Hint, "which chromium") || !strings.Contains(envChk.Hint, "DATA_PATH") {
+		t.Fatalf("expected custom hints in doctor check, got %q", envChk.Hint)
+	}
+	if strings.Contains(envChk.Summary, missingPath) || strings.Contains(envChk.Hint, missingPath) {
+		t.Fatalf("doctor leaked env path value: %+v", envChk)
+	}
+
+	okRep := Run(&Options{
+		WorkDir:  dir,
+		Environ:  []string{"PATH=/usr/bin", "PAPRIKA_CHROMIUM=" + execBin, "DATA_PATH=" + execBin},
+		LookPath: fakeLookPath(map[string]string{"go": "/usr/bin/go"}),
+		CheckLL:  func() (bool, int, error) { return true, 6, nil },
+	})
+	if c := findCheck(t, okRep, "verify_env"); c.Status != StatusOK {
+		t.Fatalf("verify_env with valid exec/path = %s (%s), want ok", c.Status, c.Summary)
+	}
+}
