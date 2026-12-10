@@ -129,7 +129,17 @@ Each archive also publishes an SBOM (`.sbom.json`) and the workflow attaches an 
 go install github.com/leonardo-moraes360/toolbelt/cmd/tb@latest
 ```
 
-> `go install` uses the default embedded version (`dev`) unless the tag/module injects ldflags. Prefer the Release binary if you need the tag version.
+> `go install` with a module version (e.g. `@v1.0.0-rc.4` or `@latest`) embeds the real release version via Go's `debug.ReadBuildInfo()` (only local builds outside a tagged module fall back to `dev`). Prefer the GitHub Release archive when you want cosign/SLSA signature verification and the native embedding engine.
+
+### Cloud / CI sessions (Claude Code hook)
+
+Declare `min_version` in `.toolbelt/config.yaml` as the single source of truth and generate the official `SessionStart` hook:
+
+```bash
+tb init --claude-hook
+```
+
+This creates `.claude/hooks/ensure-tb.sh` (verifying SHA-256 checksums from GitHub Releases with an explicit `go install` fallback when releases are blocked) and merges the `SessionStart` hook into `.claude/settings.json`. Run `tb doctor` to check the installed `tb` binary against `min_version`.
 
 ### Local build
 

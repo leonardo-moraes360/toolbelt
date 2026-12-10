@@ -646,6 +646,10 @@
       ]
     },
     {
+      "path": "tb bus members",
+      "tier": "experimental"
+    },
+    {
       "path": "tb bus recv",
       "tier": "experimental",
       "flags": [
@@ -828,6 +832,10 @@
           "default": ""
         }
       ]
+    },
+    {
+      "path": "tb bus status",
+      "tier": "experimental"
     },
     {
       "path": "tb bus tasks",
@@ -1306,6 +1314,11 @@
       "path": "tb init",
       "tier": "stable",
       "flags": [
+        {
+          "name": "claude-hook",
+          "type": "bool",
+          "default": "false"
+        },
         {
           "name": "global",
           "type": "bool",

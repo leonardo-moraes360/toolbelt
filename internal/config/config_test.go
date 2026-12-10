@@ -496,3 +496,29 @@ func TestRouterTiersKnownKeysAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMinVersionKnownKeyAndValidation(t *testing.T) {
+	validYAML := []byte("min_version: v1.0.0-rc.4\nverify:\n  test_cmd: go test ./...\n")
+	if got := UnknownKeys(validYAML); len(got) != 0 {
+		t.Fatalf("UnknownKeys reported min_version: %v", got)
+	}
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, validYAML, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(p)
+	if err != nil {
+		t.Fatalf("LoadFile valid min_version: %v", err)
+	}
+	if cfg.MinVersion != "v1.0.0-rc.4" {
+		t.Fatalf("MinVersion = %q, want v1.0.0-rc.4", cfg.MinVersion)
+	}
+
+	badPath := filepath.Join(t.TempDir(), "bad.yaml")
+	if err := os.WriteFile(badPath, []byte("min_version: not-a-version\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(badPath); err == nil || !strings.Contains(err.Error(), "invalid min_version") {
+		t.Fatalf("LoadFile bad min_version = %v, want invalid min_version", err)
+	}
+}

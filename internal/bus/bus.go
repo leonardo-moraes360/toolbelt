@@ -96,6 +96,7 @@ type AgentCard struct {
 	MaxConcurrency int      `json:"max_concurrency,omitempty"`
 	Wake           Wake     `json:"wake,omitempty"`
 	Session        string   `json:"session,omitempty"`
+	TBVersion      string   `json:"tb_version,omitempty"`
 }
 
 var (

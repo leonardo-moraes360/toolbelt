@@ -168,144 +168,205 @@ Use --import-agents to parse explicit imperative rules from AGENTS.md,
 CLAUDE.md and AI_POLICY.md (secret-redacted and deduplicated) and import them
 into .toolbelt/invariants.yaml (idempotent; cannot be combined with --global).
 
+Use --claude-hook to generate .claude/hooks/ensure-tb.sh (0755, verifying
+SHA-256 checksums with go install fallback) and merge the SessionStart hook
+into .claude/settings.json (preserving existing hooks; cannot be combined with
+--global).
+
 Example:
   tb init                  Creates a basic configuration
   tb init --write-agents   Also seeds AGENTS.md if missing
   tb init --write-checks   Also writes the suggested verify.checks
   tb init --register-mcp   Also registers toolbelt in .mcp.json
   tb init --import-agents  Also imports explicit rules into invariants.yaml
+  tb init --claude-hook    Also installs the Claude Code SessionStart hook
   tb init --global         Creates global configuration in ~/.config/toolbelt`,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		global, _ := cmd.Flags().GetBool("global")
-		writeAgents, _ := cmd.Flags().GetBool("write-agents")
-		writeChecks, _ := cmd.Flags().GetBool("write-checks")
-		registerMCP, _ := cmd.Flags().GetBool("register-mcp")
-		importAgents, _ := cmd.Flags().GetBool("import-agents")
+	RunE: runInitCmd,
+}
 
-		if global && registerMCP {
-			return fmt.Errorf("--register-mcp cannot be used with --global (writes %s at the repository root)", config.MCPConfigFile)
-		}
-		if err := validateInitImportAgents(global, importAgents); err != nil {
-			return err
-		}
+type initFlags struct {
+	global       bool
+	writeAgents  bool
+	writeChecks  bool
+	registerMCP  bool
+	importAgents bool
+	claudeHook   bool
+}
 
-		var dir string
-		var repoRoot string
-		if global {
-			homeDir, err := os.UserHomeDir()
-			if err != nil {
-				return fmt.Errorf("getting home directory: %w", err)
-			}
-			dir = filepath.Join(homeDir, ".config", "toolbelt")
-		} else {
-			cwd, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("getting current directory: %w", err)
-			}
-			repoRoot = cwd
-			dir = filepath.Join(cwd, config.DefaultConfigDir)
-		}
+type initRepoExtras struct {
+	docs          *config.AgentDocsResult
+	excludePath   string
+	vaultInit     initVault
+	mcpRes        *config.MCPRegisterResult
+	importRes     *mem.ImportAgentsResult
+	claudeHookRes *config.ClaudeHookResult
+}
 
-		initRes, err := config.InitWithOptions(dir, config.InitOptions{WriteChecks: writeChecks})
-		if err != nil {
-			return fmt.Errorf("initializing config: %w", err)
-		}
-		detected := initRes.Test
+func runInitCmd(cmd *cobra.Command, _ []string) error {
+	fl := readInitFlags(cmd)
+	if err := validateInitFlags(fl); err != nil {
+		return err
+	}
+	dir, repoRoot, err := resolveInitDirs(fl.global)
+	if err != nil {
+		return err
+	}
+	initRes, err := config.InitWithOptions(dir, config.InitOptions{WriteChecks: fl.writeChecks})
+	if err != nil {
+		return fmt.Errorf("initializing config: %w", err)
+	}
+	extras, err := runInitRepoExtras(fl, repoRoot, dir)
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return emitInitJSON(dir, initRes, extras)
+	}
+	logInitSummary(dir, repoRoot, fl.writeAgents, initRes, extras)
+	return nil
+}
 
-		var docs *config.AgentDocsResult
-		var excludePath string
-		var vaultInit initVault
-		var mcpRes *config.MCPRegisterResult
-		var importRes *mem.ImportAgentsResult
-		if !global && repoRoot != "" {
-			vaultInit, err = ensureInitVault(repoRoot, dir)
-			if err != nil {
-				return err
-			}
-			excludePath, err = config.EnsureLocalGitExclude(repoRoot, vaultInit.exclude...)
-			if err != nil {
-				return fmt.Errorf("updating .git/info/exclude: %w", err)
-			}
-			vaultInit.gitignored = vaultGitignored(repoRoot, vaultInit.path)
-			docs, err = config.HandleAgentDocs(repoRoot, dir, writeAgents)
-			if err != nil {
-				return fmt.Errorf("processing AGENTS.md/CLAUDE.md: %w", err)
-			}
-			if registerMCP {
-				mcpRes, err = config.RegisterMCP(repoRoot)
-				if err != nil {
-					return fmt.Errorf("registering MCP in %s: %w", config.MCPConfigFile, err)
-				}
-			}
-			if importAgents {
-				importRes, err = runInitImportAgents(repoRoot, dir)
-				if err != nil {
-					return err
-				}
-			}
-		}
+func readInitFlags(cmd *cobra.Command) initFlags {
+	f := cmd.Flags()
+	fl := initFlags{}
+	fl.global, _ = f.GetBool("global")
+	fl.writeAgents, _ = f.GetBool("write-agents")
+	fl.writeChecks, _ = f.GetBool("write-checks")
+	fl.registerMCP, _ = f.GetBool("register-mcp")
+	fl.importAgents, _ = f.GetBool("import-agents")
+	fl.claudeHook, _ = f.GetBool("claude-hook")
+	return fl
+}
 
-		if jsonOutput {
-			payload := buildInitJSON(dir, detected, docs)
-			if suggested := unwrittenChecks(initRes); len(suggested) > 0 {
-				payload["suggested_checks"] = suggested
-			}
-			if vaultInit.gitignored {
-				payload["vault_gitignored"] = vaultInit.path
-			}
-			if mcpRes != nil {
-				payload["mcp"] = mcpRes
-			}
-			if importRes != nil {
-				payload["imported_rules"] = importRes
-			}
-			return emitJSONIndent(envelope.Init, payload)
-		}
+func validateInitFlags(fl initFlags) error {
+	if fl.global && fl.registerMCP {
+		return fmt.Errorf("--register-mcp cannot be used with --global (writes %s at the repository root)", config.MCPConfigFile)
+	}
+	if err := validateInitImportAgents(fl.global, fl.importAgents); err != nil {
+		return err
+	}
+	return validateInitClaudeHook(fl.global, fl.claudeHook)
+}
 
-		log.Info("configuration initialized", "path", dir)
-		if detected.Cmd != "" {
-			log.Info("toolchain detected", "test_cmd", detected.Cmd)
+func resolveInitDirs(global bool) (dir, repoRoot string, err error) {
+	if global {
+		homeDir, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			return "", "", fmt.Errorf("getting home directory: %w", homeErr)
 		}
-		if detected.Warning != "" {
-			log.Warn(detected.Warning)
-		}
-		logInitChecks(initRes)
+		return filepath.Join(homeDir, ".config", "toolbelt"), "", nil
+	}
+	cwd, cwdErr := os.Getwd()
+	if cwdErr != nil {
+		return "", "", fmt.Errorf("getting current directory: %w", cwdErr)
+	}
+	return filepath.Join(cwd, config.DefaultConfigDir), cwd, nil
+}
 
-		if excludePath != "" {
-			log.Info("local state ignored via .git/info/exclude",
-				"path", excludePath,
-				"patterns", strings.Join(append(append([]string{}, config.LocalCacheExcludePatterns...), vaultInit.exclude...), ","))
+func runInitRepoExtras(fl initFlags, repoRoot, dir string) (*initRepoExtras, error) {
+	extras := &initRepoExtras{}
+	if fl.global || repoRoot == "" {
+		return extras, nil
+	}
+	var err error
+	if extras.vaultInit, err = ensureInitVault(repoRoot, dir); err != nil {
+		return nil, err
+	}
+	if extras.excludePath, err = config.EnsureLocalGitExclude(repoRoot, extras.vaultInit.exclude...); err != nil {
+		return nil, fmt.Errorf("updating .git/info/exclude: %w", err)
+	}
+	extras.vaultInit.gitignored = vaultGitignored(repoRoot, extras.vaultInit.path)
+	if extras.docs, err = config.HandleAgentDocs(repoRoot, dir, fl.writeAgents); err != nil {
+		return nil, fmt.Errorf("processing AGENTS.md/CLAUDE.md: %w", err)
+	}
+	if fl.registerMCP {
+		if extras.mcpRes, err = config.RegisterMCP(repoRoot); err != nil {
+			return nil, fmt.Errorf("registering MCP in %s: %w", config.MCPConfigFile, err)
 		}
-		if vaultInit.gitignored {
-			log.Warn("vault_gitignored: an ignore rule (.gitignore, info/exclude or a global excludes file) ignores the vault, so notes are not versioned; remove it to share them",
-				"vault", vaultInit.path)
+	}
+	if fl.importAgents {
+		if extras.importRes, err = runInitImportAgents(repoRoot, dir); err != nil {
+			return nil, err
 		}
-		if mcpRes != nil {
-			log.Info("MCP server config processed", "path", mcpRes.Path, "server", mcpRes.Server, "status", mcpRes.Status)
+	}
+	if fl.claudeHook {
+		if extras.claudeHookRes, err = runInitClaudeHook(repoRoot); err != nil {
+			return nil, err
 		}
-		logInitImportAgents(importRes)
+	}
+	return extras, nil
+}
 
-		if docs != nil {
-			if docs.Seeded {
-				log.Info("AGENTS.md seeded", "path", filepath.Join(repoRoot, config.AgentsMDName))
-			}
-			if len(docs.Sources) > 0 {
-				log.Info("agent documentation found",
-					"sources", strings.Join(docs.Sources, ","),
-					"record", docs.Record)
-				if len(docs.Hints) > 0 {
-					log.Info("run hints in AGENTS.md/CLAUDE.md",
-						"hints", strings.Join(docs.Hints, " | "))
-				}
-			} else if writeAgents {
-				log.Info("no AGENTS.md/CLAUDE.md after seed")
-			} else {
-				log.Info("no AGENTS.md/CLAUDE.md at the root; use --write-agents to seed")
-			}
-		}
+func emitInitJSON(dir string, initRes config.InitResult, extras *initRepoExtras) error {
+	payload := buildInitJSON(dir, initRes.Test, extras.docs)
+	if suggested := unwrittenChecks(initRes); len(suggested) > 0 {
+		payload["suggested_checks"] = suggested
+	}
+	if extras.vaultInit.gitignored {
+		payload["vault_gitignored"] = extras.vaultInit.path
+	}
+	if extras.mcpRes != nil {
+		payload["mcp"] = extras.mcpRes
+	}
+	if extras.importRes != nil {
+		payload["imported_rules"] = extras.importRes
+	}
+	if extras.claudeHookRes != nil {
+		payload["claude_hook"] = extras.claudeHookRes
+	}
+	return emitJSONIndent(envelope.Init, payload)
+}
 
-		return nil
-	},
+func logInitSummary(dir, repoRoot string, writeAgents bool, initRes config.InitResult, extras *initRepoExtras) {
+	detected := initRes.Test
+	log.Info("configuration initialized", "path", dir)
+	if detected.Cmd != "" {
+		log.Info("toolchain detected", "test_cmd", detected.Cmd)
+	}
+	if detected.Warning != "" {
+		log.Warn(detected.Warning)
+	}
+	logInitChecks(initRes)
+
+	if extras.excludePath != "" {
+		log.Info("local state ignored via .git/info/exclude",
+			"path", extras.excludePath,
+			"patterns", strings.Join(append(append([]string{}, config.LocalCacheExcludePatterns...), extras.vaultInit.exclude...), ","))
+	}
+	if extras.vaultInit.gitignored {
+		log.Warn("vault_gitignored: an ignore rule (.gitignore, info/exclude or a global excludes file) ignores the vault, so notes are not versioned; remove it to share them",
+			"vault", extras.vaultInit.path)
+	}
+	if extras.mcpRes != nil {
+		log.Info("MCP server config processed", "path", extras.mcpRes.Path, "server", extras.mcpRes.Server, "status", extras.mcpRes.Status)
+	}
+	logInitImportAgents(extras.importRes)
+	logInitClaudeHook(extras.claudeHookRes)
+	logInitAgentDocs(repoRoot, writeAgents, extras.docs)
+}
+
+func logInitAgentDocs(repoRoot string, writeAgents bool, docs *config.AgentDocsResult) {
+	if docs == nil {
+		return
+	}
+	if docs.Seeded {
+		log.Info("AGENTS.md seeded", "path", filepath.Join(repoRoot, config.AgentsMDName))
+	}
+	if len(docs.Sources) > 0 {
+		log.Info("agent documentation found",
+			"sources", strings.Join(docs.Sources, ","),
+			"record", docs.Record)
+		if len(docs.Hints) > 0 {
+			log.Info("run hints in AGENTS.md/CLAUDE.md",
+				"hints", strings.Join(docs.Hints, " | "))
+		}
+		return
+	}
+	if writeAgents {
+		log.Info("no AGENTS.md/CLAUDE.md after seed")
+		return
+	}
+	log.Info("no AGENTS.md/CLAUDE.md at the root; use --write-agents to seed")
 }
 
 func buildInitJSON(dir string, detected config.DetectedCmd, docs *config.AgentDocsResult) map[string]any {

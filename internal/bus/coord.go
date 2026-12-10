@@ -619,7 +619,7 @@ func (s *Store) Release(m Member, thread string, opt ReleaseOptions) (Claim, err
 		if err := checkReleasable(&cur, m, thread, opt); err != nil {
 			return err
 		}
-		if err := touch(tx, m, now); err != nil {
+		if err := s.touch(tx, m, now); err != nil {
 			return err
 		}
 		if err := applyManualRelease(tx, &cur, m, reason, now); err != nil {

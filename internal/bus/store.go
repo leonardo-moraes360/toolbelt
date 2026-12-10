@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (CGO_ENABLED=0)
 
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
+	"github.com/leonardo-moraes360/toolbelt/internal/version"
 )
 
 // SchemaVersion is stored in PRAGMA user_version.
@@ -105,11 +106,12 @@ CREATE TABLE claims (
 
 // Store is persisted at <root>/.toolbelt/bus/bus.db.
 type Store struct {
-	db   *sql.DB
-	root string
-	dir  string
-	now  func() time.Time
-	poll time.Duration
+	db        *sql.DB
+	root      string
+	dir       string
+	now       func() time.Time
+	tbVersion func() string
+	poll      time.Duration
 }
 
 func Dir(root string) string { return filepath.Join(root, ".toolbelt", "bus") }
@@ -158,7 +160,14 @@ func openOnce(dsn, root, dir string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, root: root, dir: dir, now: time.Now, poll: 150 * time.Millisecond}
+	s := &Store{
+		db:        db,
+		root:      root,
+		dir:       dir,
+		now:       time.Now,
+		tbVersion: func() string { return version.Get().Short() },
+		poll:      150 * time.Millisecond,
+	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -177,6 +186,16 @@ func (s *Store) Root() string { return s.root }
 
 // SetClock is for tests.
 func (s *Store) SetClock(now func() time.Time) { s.now = now }
+
+// SetTBVersion overrides the reported local tb version (for tests).
+func (s *Store) SetTBVersion(fn func() string) { s.tbVersion = fn }
+
+func (s *Store) currentTBVersion() string {
+	if s.tbVersion == nil {
+		return normalizeTBVersion(version.Get().Short())
+	}
+	return normalizeTBVersion(s.tbVersion())
+}
 
 func (s *Store) migrate() error {
 	// Read the version inside the IMMEDIATE transaction: two processes opening
@@ -512,6 +531,7 @@ func (s *Store) Join(channel, code string, card *AgentCard, wantRole Role) (Sess
 	if err != nil {
 		return Session{}, err
 	}
+	s.stampJoinVersion(card)
 	cardJSON, err := json.Marshal(card)
 	if err != nil {
 		return Session{}, err
@@ -724,7 +744,7 @@ func (s *Store) Send(m Member, in *SendInput) (SendResult, error) {
 		if err := insertTaskPaths(tx, m.Channel, in.Thread, v.paths); err != nil {
 			return err
 		}
-		return touch(tx, m, now)
+		return s.touch(tx, m, now)
 	})
 	return res, err
 }
@@ -1166,5 +1186,5 @@ func (s *Store) advanceCursor(tx *sql.Tx, m Member, cursor, last int64) error {
 	if _, err := activeChannel(tx, m.Channel, now); err != nil {
 		return nil //nolint:nilerr // expired channel: read without renewing
 	}
-	return touch(tx, m, now)
+	return s.touch(tx, m, now)
 }

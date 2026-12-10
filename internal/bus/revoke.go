@@ -95,7 +95,7 @@ func (s *Store) Revoke(m Member, thread, reason string) (RevokeResult, error) {
 		if _, err := activeChannel(tx, m.Channel, now); err != nil {
 			return err
 		}
-		if err := touch(tx, m, now); err != nil {
+		if err := s.touch(tx, m, now); err != nil {
 			return err
 		}
 		cur, err := scanClaim(tx.QueryRow(selectClaim, m.Channel, thread))

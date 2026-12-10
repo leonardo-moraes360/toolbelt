@@ -207,44 +207,92 @@ var busChannelCloseCmd = &cobra.Command{
 
 var busChannelShowCmd = &cobra.Command{
 	Use:   "show <channel>",
-	Short: "Shows the channel's agents (alive, last_seen) and open claims (owner, epoch, state)",
+	Short: "Shows the channel's agents (alive, last_seen, tb_version) and open claims (owner, epoch, state)",
 	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		s, err := openBusStore()
-		if err != nil {
-			return err
+	RunE:  runBusStatus,
+}
+
+var busStatusCmd = &cobra.Command{
+	Use:   "status <channel>",
+	Short: "Shows channel agents, open claims and version_drift warnings (alias of channel show)",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runBusStatus,
+}
+
+var busMembersCmd = &cobra.Command{
+	Use:   "members <channel>",
+	Short: "Lists channel members (role, alive, last_seen, tb_version) and version_drift warnings",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runBusMembers,
+}
+
+func runBusStatus(_ *cobra.Command, args []string) error {
+	s, err := openBusStore()
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	st, err := s.Status(args[0])
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return printBusJSON(st) // no Agent Cards: their session is a vendor resume handle
+	}
+	fmt.Printf("lease: %s\n", st.Lease)
+	if st.ClosedAt != nil {
+		fmt.Printf("closed: %s\n", st.ClosedAt.Local().Format(time.RFC3339))
+	}
+	printBusAgents(st.Agents)
+	if st.VersionDrift != nil {
+		fmt.Printf("warning: %s\n", st.VersionDrift.Warning)
+	}
+	for _, c := range st.Claims {
+		outcome := "-"
+		if c.Outcome != nil {
+			outcome = *c.Outcome
 		}
-		defer s.Close()
-		st, err := s.Status(args[0])
-		if err != nil {
-			return err
+		paths := ""
+		if len(c.Paths) > 0 {
+			paths = "\tpaths=" + strings.Join(c.Paths, ",")
 		}
-		if jsonOutput {
-			return printBusJSON(st) // no Agent Cards: their session is a vendor resume handle
+		fmt.Printf("claim %s\towner=%s\tepoch=%d\t%s\toutcome=%s%s\n", c.Thread, c.Owner, c.Epoch, c.State, outcome, paths)
+	}
+	return nil
+}
+
+func runBusMembers(_ *cobra.Command, args []string) error {
+	s, err := openBusStore()
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	ms, err := s.Members(args[0])
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return printBusJSON(ms)
+	}
+	printBusAgents(ms.Members)
+	if ms.VersionDrift != nil {
+		fmt.Printf("warning: %s\n", ms.VersionDrift.Warning)
+	}
+	return nil
+}
+
+func printBusAgents(agents []bus.AgentLease) {
+	if len(agents) == 0 {
+		fmt.Println("no agents in the channel")
+		return
+	}
+	for _, a := range agents {
+		ver := ""
+		if a.TBVersion != "" {
+			ver = "\ttb_version=" + a.TBVersion
 		}
-		fmt.Printf("lease: %s\n", st.Lease)
-		if st.ClosedAt != nil {
-			fmt.Printf("closed: %s\n", st.ClosedAt.Local().Format(time.RFC3339))
-		}
-		if len(st.Agents) == 0 {
-			fmt.Println("no agents in the channel")
-		}
-		for _, a := range st.Agents {
-			fmt.Printf("agent:%s\trole=%s\talive=%t\tlast_seen=%s\n", a.Name, a.Role, a.Alive, a.LastSeen.Format(time.RFC3339))
-		}
-		for _, c := range st.Claims {
-			outcome := "-"
-			if c.Outcome != nil {
-				outcome = *c.Outcome
-			}
-			paths := ""
-			if len(c.Paths) > 0 {
-				paths = "\tpaths=" + strings.Join(c.Paths, ",")
-			}
-			fmt.Printf("claim %s\towner=%s\tepoch=%d\t%s\toutcome=%s%s\n", c.Thread, c.Owner, c.Epoch, c.State, outcome, paths)
-		}
-		return nil
-	},
+		fmt.Printf("agent:%s\trole=%s\talive=%t\tlast_seen=%s%s\n", a.Name, a.Role, a.Alive, a.LastSeen.Format(time.RFC3339), ver)
+	}
 }
 
 var busChannelExtendCmd = &cobra.Command{
@@ -900,6 +948,6 @@ func init() {
 	busTasksCmd.Flags().String("owner", "", "filter by claim owner (agent name or agent:<name>)")
 	busTasksCmd.Flags().String("thread", "", "filter to one thread")
 
-	busCmd.AddCommand(busChannelCmd, busInviteCmd, busJoinCmd, busSendCmd, busRecvCmd, busClaimCmd, busReleaseCmd, busCompleteCmd, busHeartbeatCmd, busWatchdogCmd, busLogCmd, busTreeCmd, busTasksCmd)
+	busCmd.AddCommand(busChannelCmd, busStatusCmd, busMembersCmd, busInviteCmd, busJoinCmd, busSendCmd, busRecvCmd, busClaimCmd, busReleaseCmd, busCompleteCmd, busHeartbeatCmd, busWatchdogCmd, busLogCmd, busTreeCmd, busTasksCmd)
 	rootCmd.AddCommand(busCmd)
 }

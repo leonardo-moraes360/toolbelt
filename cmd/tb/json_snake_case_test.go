@@ -10,6 +10,7 @@ import (
 
 	"github.com/leonardo-moraes360/toolbelt/internal/bench"
 	"github.com/leonardo-moraes360/toolbelt/internal/bus"
+	"github.com/leonardo-moraes360/toolbelt/internal/config"
 	"github.com/leonardo-moraes360/toolbelt/internal/doctor"
 	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
@@ -499,6 +500,28 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 				Strategy:   "prompt",
 				ResultTree: "cccc",
 				Verify:     &merge.VerifyOutcome{Verdict: "PASS", Passed: true, DurationMS: 10},
+			},
+		},
+		&config.ClaudeHookResult{
+			ScriptPath:     "/tmp/repo/.claude/hooks/ensure-tb.sh",
+			ScriptStatus:   "created",
+			SettingsPath:   "/tmp/repo/.claude/settings.json",
+			SettingsStatus: "created",
+		},
+		&bus.MembersStatus{
+			Channel:      "fx",
+			LocalVersion: "1.1.0",
+			Members: []bus.AgentLease{{
+				Name:      "boss",
+				Role:      bus.RoleSupervisor,
+				Alive:     true,
+				LastSeen:  time.Unix(0, 0).UTC(),
+				TBVersion: "1.0.0-rc.4",
+			}},
+			VersionDrift: &bus.VersionDrift{
+				LocalVersion: "1.1.0",
+				Versions:     map[string]string{"boss": "1.0.0-rc.4"},
+				Warning:      "version_drift: mismatch",
 			},
 		},
 	}

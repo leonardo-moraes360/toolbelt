@@ -2015,6 +2015,8 @@ tb bus log feature-x --thread TKT-001
 tb bus tree feature-x
 tb bus channel list --open
 tb bus channel show feature-x
+tb bus status feature-x
+tb bus members feature-x
 tb bus channel close feature-x
 tb bus heartbeat --channel feature-x --as grok-1
 tb bus watchdog feature-x --dry-run
@@ -2028,7 +2030,8 @@ tb bus discover
 | Command | Who | Purpose |
 |---|---|---|
 | `channel create <channel> --owner N` | human | creates the channel (`--ttl`, no expiry by default; `--lease`, default `2m`, `30s`–`1h`) and the owner invite (role `supervisor`; `--invite-ttl`, default `10m`) |
-| `channel list` / `channel show <channel>` | human | lists channels (`--open` hides closed and expired channels) / shows the channel's lease (and `closed` time if closed), the agents (role, alive, `last_seen`) and the open claims (owner, epoch, `state` held/expired/released/revoked, `outcome` null while held or merely expired, `expired` once watchdog-released, `released` when manually released, `revoked`, `taken_over`, plus reserved `paths`; completed claims are not listed); no Agent Card `session`, token or payload |
+| `channel list` / `channel show <channel>` | human | lists channels (`--open` hides closed and expired channels) / shows the channel's lease (and `closed` time if closed), the agents (role, alive, `last_seen`, `tb_version`), any `version_drift` warning when connected members run different `tb` versions or differ from the local binary, and the open claims (owner, epoch, `state` held/expired/released/revoked, `outcome` null while held or merely expired, `expired` once watchdog-released, `released` when manually released, `revoked`, `taken_over`, plus reserved `paths`; completed claims are not listed); no Agent Card `session`, token or payload |
+| `status <channel>` / `members <channel>` | human | `status` is a shorthand for `channel show`; `members` lists channel members (`role`, `alive`, `last_seen`, `tb_version`) and emits a `version_drift` warning when connected members disagree with each other or the local `tb` binary |
 | `channel extend <channel> --ttl D` | human | resets the expiry to now + `D` (`0` = no expiry); reopens an expired channel keeping sessions and history (refused on a closed channel with `channel_closed`) |
 | `channel close <channel>` | human | cleanly closes a channel (idempotent; CLI only, never MCP): refuses new writes (`invite`, `join`, `send`, `claim`, `release`, `complete`, `heartbeat`, `watchdog`, `extend`) with `channel_closed` while keeping read history (`recv`, `log`, `channel show`, `tasks`, `tree`) accessible |
 | `invite <channel> --role R` | human | single-use invite with a pinned role (`--ttl`, default `10m`); `--name` binds it to an agent (printed in the CLI output as `name <name>`) and, if that agent is already in the channel, recovers its lost session (new token) |
@@ -2259,13 +2262,15 @@ Flags:
   --write-checks   Writes the suggested verify.checks (govulncheck, clippy) into a new config.yaml
   --register-mcp   Creates or updates .mcp.json at the repository root to register toolbelt MCP
   --import-agents  Imports explicit imperative rules from AGENTS.md, CLAUDE.md and AI_POLICY.md into .toolbelt/invariants.yaml
+  --claude-hook    Generates .claude/hooks/ensure-tb.sh and merges the SessionStart hook into .claude/settings.json
   --json           JSON output (global flag)
 ```
 
 With `--json`, emits a payload with `path`, detected `test_cmd` / `build_cmd` / `lint_cmd`
 (when present), optional `warning`, `agents` (`seeded`, `sources`, …), optional `mcp`
 (`path`, `server`, `status`: `created` | `updated` | `kept` when `--register-mcp` is passed),
-optional `imported_rules` (`path`, `sources`, `added`, `skipped`, `rules` when `--import-agents` is passed)
+optional `imported_rules` (`path`, `sources`, `added`, `skipped`, `rules` when `--import-agents` is passed),
+optional `claude_hook` (`script_path`, `script_status`, `settings_path`, `settings_status` when `--claude-hook` is passed)
 and, when checks were suggested but not written, `suggested_checks`.
 
 `--register-mcp` safely creates or updates `.mcp.json` at the repository root to add
@@ -2278,6 +2283,15 @@ Cannot be combined with `--global`.
 or under `## Rules` / `## Invariants` / `## Constraints` headings in `AGENTS.md`, `CLAUDE.md`, and
 `AI_POLICY.md`), redacts secrets, deduplicates against existing `.toolbelt/invariants.yaml`, and
 imports new entries idempotently. Refuses symlinks and cannot be combined with `--global`.
+
+`--claude-hook` generates `.claude/hooks/ensure-tb.sh` (`0755`) and safely merges a `SessionStart`
+hook into `.claude/settings.json` (preserving all existing settings and hooks, idempotent on
+re-runs, refusing symlinks along `.claude`, `.claude/hooks`, `ensure-tb.sh`, and `settings.json`).
+The script checks if `tb` is already installed and satisfies `min_version` from `.toolbelt/config.yaml`
+(or `$TB_VERSION`), otherwise downloads the official GitHub Release tarball, verifies its SHA-256
+against `checksums.txt` (fail-closed on mismatch), installs `tb` into `~/.local/bin/tb`, exports
+`PATH` (and `$CLAUDE_ENV_FILE`), and falls back explicitly to `go install` only when GitHub
+Releases is unreachable. Cannot be combined with `--global`.
 
 Toolchain detection details and `verify.*` population are in the `tb verify` section.
 
@@ -2327,7 +2341,8 @@ Flags:
 
 Checks performed:
 - **`git`**: git repository root, active branch, commit history and working-tree state (`fail` outside a git repository; `warn` when there are no commits yet).
-- **`config`**: `.toolbelt/config.yaml` (or `-c`) presence, YAML validity, verify setting validation, unknown keys, symlink check, and missing `bench.tasks_dir` / `bench.fixtures_dir` when `bench:` is configured.
+- **`config`**: `.toolbelt/config.yaml` (or `-c`) presence, YAML validity, `min_version` and verify setting validation, unknown keys, symlink check, and missing `bench.tasks_dir` / `bench.fixtures_dir` when `bench:` is configured.
+- **`version`**: validates the installed `tb` version against `min_version` in `.toolbelt/config.yaml` when declared (`ok` when satisfied or unset; `warn` for local `dev` builds; `fail` with exact upgrade instructions when `current < min_version`).
 - **`verify_toolchain`**: verifies executables referenced by `verify.test_cmd`, `build_cmd`, `typecheck_cmd`, `lint_cmd`, `hidden_test_cmd` and `verify.checks` exist on `PATH` (or as executable repo-relative paths) without running them.
 - **`verify_env`**: checks `verify.require_env` presence and `execenv` allowlist/pass reachability (reporting only variable names, never values).
 - **`invariants`**: runs `.toolbelt/invariants.yaml` integrity verification (`tb mem check`).
@@ -2597,6 +2612,7 @@ error, so old files keep loading. Removed keys: `defaults.*`, `sandbox.allow_net
 
 ```yaml
 # .toolbelt/config.yaml (exemplo)
+min_version: "1.0.0-rc.4" # single source of truth checked by `tb doctor` and `.claude/hooks/ensure-tb.sh`
 verify:
   test_cmd: "go test ./..."
   require_env: []

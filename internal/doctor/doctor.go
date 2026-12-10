@@ -20,6 +20,7 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/sandbox"
 	"github.com/leonardo-moraes360/toolbelt/internal/verify"
+	"github.com/leonardo-moraes360/toolbelt/internal/version"
 )
 
 // Status classifies an individual check and the overall doctor report.
@@ -35,13 +36,14 @@ const maxMCPBytes = 4 << 20
 
 // Options configures a local diagnostic run. All fields have sensible defaults.
 type Options struct {
-	WorkDir    string
-	ConfigFile string   // optional -c/--config override
-	EnvAllow   []string // extra CLI --env keys
-	EnvPass    []string // extra CLI --pass-env keys
-	Environ    []string // defaults to os.Environ()
-	LookPath   func(string) (string, error)
-	CheckLL    func() (bool, int, error) // defaults to sandbox.CheckLandlockSupport
+	WorkDir        string
+	ConfigFile     string   // optional -c/--config override
+	EnvAllow       []string // extra CLI --env keys
+	EnvPass        []string // extra CLI --pass-env keys
+	Environ        []string // defaults to os.Environ()
+	LookPath       func(string) (string, error)
+	CheckLL        func() (bool, int, error) // defaults to sandbox.CheckLandlockSupport
+	CurrentVersion string                    // defaults to version.Get().Short()
 }
 
 // Check is one diagnostic check in a doctor report.
@@ -80,6 +82,7 @@ func Run(opts *Options) *Report {
 	cfgCheck, cfg := checkConfig(baseDir, o.ConfigFile)
 	rep.Checks = append(rep.Checks,
 		cfgCheck,
+		checkVersion(cfg, o.CurrentVersion),
 		checkVerifyToolchain(baseDir, cfg, o.LookPath),
 		checkVerifyEnv(cfg, &o),
 		checkInvariants(baseDir),
@@ -107,6 +110,9 @@ func normalizeOptions(opts *Options) Options {
 	}
 	if o.CheckLL == nil {
 		o.CheckLL = sandbox.CheckLandlockSupport
+	}
+	if o.CurrentVersion == "" {
+		o.CurrentVersion = version.Get().Short()
 	}
 	return o
 }
@@ -226,12 +232,12 @@ func checkConfig(baseDir, explicitFile string) (Check, *config.Config) {
 		}, config.DefaultConfig()
 	}
 
-	if err := validateVerifySection(&cfg.Verify); err != nil {
+	if err := validateConfigSections(cfg); err != nil {
 		return Check{
 			Name:    "config",
 			Status:  StatusFail,
 			Summary: fmt.Sprintf("invalid config in %s: %v", cfgPath, err),
-			Hint:    "fix the invalid verify.* setting in .toolbelt/config.yaml",
+			Hint:    "fix the invalid setting in .toolbelt/config.yaml",
 			Details: map[string]any{"path": cfgPath, "exists": true},
 		}, cfg
 	}
@@ -239,6 +245,13 @@ func checkConfig(baseDir, explicitFile string) (Check, *config.Config) {
 	unknown := config.UnknownKeys(data)
 	missingBench := missingBenchDirs(baseDir, data, &cfg.Bench)
 	return buildConfigCheck(cfgPath, isSymlink, unknown, missingBench), cfg
+}
+
+func validateConfigSections(cfg *config.Config) error {
+	if err := cfg.ValidateMinVersion(); err != nil {
+		return err
+	}
+	return validateVerifySection(&cfg.Verify)
 }
 
 func validateVerifySection(vc *config.VerifyConfig) error {

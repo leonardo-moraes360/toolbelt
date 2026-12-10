@@ -17,6 +17,7 @@ var doctorCmd = &cobra.Command{
 	Long: `Runs local-only health checks for the repository and environment (zero network):
   - git repository root and state
   - .toolbelt/config.yaml presence, syntax, unknown keys and bench directories
+  - installed tb version against min_version (when declared in .toolbelt/config.yaml)
   - configured verify toolchain binaries (test_cmd, build_cmd, typecheck_cmd, lint_cmd, checks)
   - verify.require_env availability and allowlist reachability (never prints values)
   - .toolbelt/invariants.yaml integrity (tb mem check)
