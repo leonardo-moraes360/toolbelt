@@ -108,25 +108,27 @@ func (m *MultiResult) FirstReason() string {
 		if r.Verdict == VerdictPass || (r.Verdict == VerdictSkipped && r.SkipKind == SkipNotApplicable) {
 			continue
 		}
-		switch p := r.Payload.(type) {
-		case *Result:
-			if p.Reason != "" {
-				return p.Reason
-			}
-		case *CoverageReport:
-			if p.Reason != "" {
-				return p.Reason
-			}
-		case *VisualReport:
-			if p.Reason != "" {
-				return p.Reason
-			}
-			if r := visualFailureReason(p); r != "" {
-				return r
-			}
+		if reason := rulerPayloadReason(r.Payload); reason != "" {
+			return reason
 		}
 	}
 	return ""
+}
+
+func rulerPayloadReason(payload any) string {
+	switch p := payload.(type) {
+	case *Result:
+		return p.Reason
+	case *CoverageReport:
+		return p.Reason
+	case *VisualReport:
+		if p.Reason != "" {
+			return p.Reason
+		}
+		return visualFailureReason(p)
+	default:
+		return ""
+	}
 }
 
 func (m *MultiResult) ExitCode() int {

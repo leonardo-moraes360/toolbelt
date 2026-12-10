@@ -68,19 +68,9 @@ func writePatternPNG(t *testing.T, path string, w, h int, bg color.RGBA, rects .
 		t.Fatal(err)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			img.SetRGBA(x, y, bg)
-		}
-	}
+	fillColorRect(img, colorRect{rect: image.Rect(0, 0, w, h), col: bg})
 	for _, r := range rects {
-		for y := r.rect.Min.Y; y < r.rect.Max.Y && y < h; y++ {
-			for x := r.rect.Min.X; x < r.rect.Max.X && x < w; x++ {
-				if x >= 0 && y >= 0 {
-					img.SetRGBA(x, y, r.col)
-				}
-			}
-		}
+		fillColorRect(img, r)
 	}
 	f, err := os.Create(path)
 	if err != nil {
@@ -89,6 +79,16 @@ func writePatternPNG(t *testing.T, path string, w, h int, bg color.RGBA, rects .
 	defer f.Close()
 	if err := png.Encode(f, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func fillColorRect(img *image.RGBA, r colorRect) {
+	b := img.Bounds()
+	clipped := r.rect.Intersect(b)
+	for y := clipped.Min.Y; y < clipped.Max.Y; y++ {
+		for x := clipped.Min.X; x < clipped.Max.X; x++ {
+			img.SetRGBA(x, y, r.col)
+		}
 	}
 }
 

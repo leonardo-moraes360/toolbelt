@@ -380,26 +380,9 @@ func LoadVisualDeterminism(repoDir, baseSHA, headSHA, explicitPath string, workt
 	if err != nil {
 		return nil, nil, err
 	}
-
-	var chosen *VisualDeterminism
-	var explicitFound bool
-	var findings []VisualFinding
-	for _, rel := range candidates {
-		det, foundAny, relFindings, err := loadAndAuditDeterminismPath(repoRoot, baseSHA, headSHA, rel, worktree)
-		if err != nil {
-			return nil, nil, err
-		}
-		findings = append(findings, relFindings...)
-		if explicitRel != "" && rel == explicitRel {
-			explicitFound = foundAny
-			if det != nil {
-				chosen = det
-			}
-			continue
-		}
-		if explicitRel == "" && chosen == nil && det != nil {
-			chosen = det
-		}
+	chosen, explicitFound, findings, err := auditDeterminismCandidates(repoRoot, baseSHA, headSHA, explicitRel, candidates, worktree)
+	if err != nil {
+		return nil, nil, err
 	}
 	if explicitRel != "" && !explicitFound && len(findings) == 0 {
 		return nil, nil, fmt.Errorf("determinism config %s: %w", explicitPath, os.ErrNotExist)
@@ -408,6 +391,25 @@ func LoadVisualDeterminism(repoDir, baseSHA, headSHA, explicitPath string, workt
 		chosen = defaultVisualDeterminism()
 	}
 	return chosen, deduplicateFindings(findings), nil
+}
+
+func auditDeterminismCandidates(repoRoot, baseSHA, headSHA, explicitRel string, candidates []string, worktree bool) (chosen *VisualDeterminism, explicitFound bool, findings []VisualFinding, err error) {
+	for _, rel := range candidates {
+		det, foundAny, relFindings, loadErr := loadAndAuditDeterminismPath(repoRoot, baseSHA, headSHA, rel, worktree)
+		if loadErr != nil {
+			return nil, false, nil, loadErr
+		}
+		findings = append(findings, relFindings...)
+		if explicitRel != "" && rel == explicitRel {
+			explicitFound = foundAny
+			chosen = det
+			continue
+		}
+		if explicitRel == "" && chosen == nil && det != nil {
+			chosen = det
+		}
+	}
+	return chosen, explicitFound, findings, nil
 }
 
 func resolveDeterminismCandidates(repoDir, repoRoot, baseSHA, explicitPath string) (explicitRel string, candidates []string, err error) {
@@ -544,46 +546,54 @@ func compareDeterminismSnapshot(rel, baseSHA, sourceLabel string, baseData []byt
 }
 
 func loadVisualDeterminismDisk(repoDir, explicitPath string) (*VisualDeterminism, []VisualFinding, error) {
+	explicit := strings.TrimSpace(explicitPath) != ""
 	paths := []string{DefaultDeterminismPath, AltDeterminismPath}
-	if strings.TrimSpace(explicitPath) != "" {
+	if explicit {
 		paths = []string{explicitPath}
 	}
 	for _, p := range paths {
-		full := p
-		if !filepath.IsAbs(full) {
-			full = filepath.Join(repoDir, filepath.FromSlash(p))
+		det, findings, found, err := loadDiskDeterminismCandidate(repoDir, p, explicit)
+		if err != nil || found {
+			return det, findings, err
 		}
-		fi, err := os.Lstat(full)
-		if errors.Is(err, os.ErrNotExist) {
-			if strings.TrimSpace(explicitPath) != "" {
-				return nil, nil, fmt.Errorf("determinism config %s: %w", explicitPath, err)
-			}
-			continue
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return nil, []VisualFinding{{
-				Type:     VisualFindingDeterminismSymlink,
-				Severity: "error",
-				Path:     p,
-				Message:  fmt.Sprintf("symlinked determinism config %s is not followed (fail-closed)", p),
-			}}, nil
-		}
-		data, err := os.ReadFile(full)
-		if err != nil {
-			return nil, nil, err
-		}
-		det, err := ParseVisualDeterminism(data)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s malformed: %w", p, err)
-		}
-		det.Source = "file"
-		det.SourcePath = p
-		return det, nil, nil
 	}
 	return defaultVisualDeterminism(), nil, nil
+}
+
+func loadDiskDeterminismCandidate(repoDir, p string, explicit bool) (det *VisualDeterminism, findings []VisualFinding, found bool, err error) {
+	full := p
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(repoDir, filepath.FromSlash(p))
+	}
+	fi, statErr := os.Lstat(full)
+	if errors.Is(statErr, os.ErrNotExist) {
+		if explicit {
+			return nil, nil, false, fmt.Errorf("determinism config %s: %w", p, statErr)
+		}
+		return nil, nil, false, nil
+	}
+	if statErr != nil {
+		return nil, nil, false, statErr
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, []VisualFinding{{
+			Type:     VisualFindingDeterminismSymlink,
+			Severity: "error",
+			Path:     p,
+			Message:  fmt.Sprintf("symlinked determinism config %s is not followed (fail-closed)", p),
+		}}, true, nil
+	}
+	data, readErr := os.ReadFile(full)
+	if readErr != nil {
+		return nil, nil, false, readErr
+	}
+	det, parseErr := ParseVisualDeterminism(data)
+	if parseErr != nil {
+		return nil, nil, false, fmt.Errorf("%s malformed: %w", p, parseErr)
+	}
+	det.Source = "file"
+	det.SourcePath = p
+	return det, nil, true, nil
 }
 
 // BuildVisualEnv constructs the child process environment for visual capture:

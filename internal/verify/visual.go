@@ -166,12 +166,23 @@ func RunVisual(ctx context.Context, repo string, cfg VisualConfig) (*VisualRepor
 	if cfg.DryRun {
 		return visualDryRunReport(repo, &cfg, det, manifest, report), nil
 	}
+	return executeVisualCapture(ctx, repo, &cfg, det, manifest, manifestMissing, report)
+}
+
+func executeVisualCapture(
+	ctx context.Context,
+	repo string,
+	cfg *VisualConfig,
+	det *VisualDeterminism,
+	manifest *ScreensManifest,
+	manifestMissing bool,
+	report *VisualReport,
+) (*VisualReport, error) {
 	if cfg.Sandbox != nil {
 		if err := ValidateSandbox(repo, cfg.Sandbox); err != nil {
 			return nil, err
 		}
 	}
-
 	browser, err := FindHeadlessBrowser()
 	if err != nil {
 		return skipVisual(report, err.Error(), cfg.SkipOK), nil
@@ -188,7 +199,7 @@ func RunVisual(ctx context.Context, repo string, cfg VisualConfig) (*VisualRepor
 		return nil, err
 	}
 
-	allPass, err := runVisualScreens(ctx, browser, repo, &cfg, det, manifest, report)
+	allPass, err := runVisualScreens(ctx, browser, repo, cfg, det, manifest, report)
 	if err != nil {
 		return nil, err
 	}

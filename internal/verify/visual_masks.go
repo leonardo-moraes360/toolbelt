@@ -145,11 +145,20 @@ func validateSingleMask(screen string, idx int, m MaskSpec, imgW, imgH int) (ima
 // rectUnionArea computes the exact pixel area of the union of axis-aligned
 // rectangles using coordinate compression so overlapping masks are counted once.
 func rectUnionArea(rects []image.Rectangle) int {
-	if len(rects) == 0 {
+	xs, ys := collectRectCoords(rects)
+	if len(xs) < 2 || len(ys) < 2 {
 		return 0
 	}
-	xs := make([]int, 0, len(rects)*2)
-	ys := make([]int, 0, len(rects)*2)
+	area := 0
+	for i := 0; i+1 < len(xs); i++ {
+		area += columnUnionArea(xs[i], xs[i+1]-xs[i], ys, rects)
+	}
+	return area
+}
+
+func collectRectCoords(rects []image.Rectangle) (xs, ys []int) {
+	xs = make([]int, 0, len(rects)*2)
+	ys = make([]int, 0, len(rects)*2)
 	for _, r := range rects {
 		if r.Empty() {
 			continue
@@ -157,30 +166,19 @@ func rectUnionArea(rects []image.Rectangle) int {
 		xs = append(xs, r.Min.X, r.Max.X)
 		ys = append(ys, r.Min.Y, r.Max.Y)
 	}
-	if len(xs) == 0 {
+	sort.Ints(xs)
+	sort.Ints(ys)
+	return slices.Compact(xs), slices.Compact(ys)
+}
+
+func columnUnionArea(x, dx int, ys []int, rects []image.Rectangle) int {
+	if dx <= 0 {
 		return 0
 	}
-	sort.Ints(xs)
-	xs = slices.Compact(xs)
-	sort.Ints(ys)
-	ys = slices.Compact(ys)
-
 	area := 0
-	for i := 0; i+1 < len(xs); i++ {
-		dx := xs[i+1] - xs[i]
-		if dx <= 0 {
-			continue
-		}
-		xMid := xs[i]
-		for j := 0; j+1 < len(ys); j++ {
-			dy := ys[j+1] - ys[j]
-			if dy <= 0 {
-				continue
-			}
-			yMid := ys[j]
-			if pointInAnyRect(xMid, yMid, rects) {
-				area += dx * dy
-			}
+	for j := 0; j+1 < len(ys); j++ {
+		if dy := ys[j+1] - ys[j]; dy > 0 && pointInAnyRect(x, ys[j], rects) {
+			area += dx * dy
 		}
 	}
 	return area
@@ -378,24 +376,8 @@ func auditHeadManifestAgainstBase(repoRoot, rel, baseSHA, headSHA string, baseMa
 }
 
 func auditManifestAgainstBase(rel, baseSHA, sourceLabel string, baseManifest, curManifest *ScreensManifest) []VisualFinding {
-	var findings []VisualFinding
 	if baseManifest == nil {
-		if curManifest == nil {
-			return nil
-		}
-		for i := range curManifest.Screens {
-			s := &curManifest.Screens[i]
-			if len(s.Masks) > 0 {
-				findings = append(findings, VisualFinding{
-					Type:     VisualFindingMaskTampered,
-					Severity: "error",
-					Screen:   s.Name,
-					Path:     rel,
-					Message:  fmt.Sprintf("screen %q declares %d mask(s) in %s outside committed base ref %s", s.Name, len(s.Masks), sourceLabel, shortSHA(baseSHA)),
-				})
-			}
-		}
-		return findings
+		return auditUnanchoredManifest(rel, baseSHA, sourceLabel, curManifest)
 	}
 	if curManifest == nil {
 		return []VisualFinding{{
@@ -406,6 +388,7 @@ func auditManifestAgainstBase(rel, baseSHA, sourceLabel string, baseManifest, cu
 		}}
 	}
 
+	var findings []VisualFinding
 	if curManifest.Thresholds.MinSimilarity < baseManifest.Thresholds.MinSimilarity-1e-9 {
 		findings = append(findings, VisualFinding{
 			Type:     VisualFindingThresholdTampered,
@@ -426,25 +409,46 @@ func auditManifestAgainstBase(rel, baseSHA, sourceLabel string, baseManifest, cu
 
 	baseByName := indexScreensByName(baseManifest)
 	curByName := indexScreensByName(curManifest)
-	seen := make(map[string]struct{}, len(baseByName)+len(curByName))
-	names := make([]string, 0, len(baseByName)+len(curByName))
-	for name := range baseByName {
+	for _, name := range mergedScreenNames(baseByName, curByName) {
+		findings = append(findings, auditScreenMasksAndWCAG(rel, baseSHA, sourceLabel, name, baseByName[name], curByName[name])...)
+	}
+	return findings
+}
+
+func auditUnanchoredManifest(rel, baseSHA, sourceLabel string, curManifest *ScreensManifest) []VisualFinding {
+	if curManifest == nil {
+		return nil
+	}
+	var findings []VisualFinding
+	for i := range curManifest.Screens {
+		s := &curManifest.Screens[i]
+		if len(s.Masks) > 0 {
+			findings = append(findings, VisualFinding{
+				Type:     VisualFindingMaskTampered,
+				Severity: "error",
+				Screen:   s.Name,
+				Path:     rel,
+				Message:  fmt.Sprintf("screen %q declares %d mask(s) in %s outside committed base ref %s", s.Name, len(s.Masks), sourceLabel, shortSHA(baseSHA)),
+			})
+		}
+	}
+	return findings
+}
+
+func mergedScreenNames(a, b map[string]*ScreenSpec) []string {
+	seen := make(map[string]struct{}, len(a)+len(b))
+	names := make([]string, 0, len(a)+len(b))
+	for name := range a {
 		seen[name] = struct{}{}
 		names = append(names, name)
 	}
-	for name := range curByName {
+	for name := range b {
 		if _, ok := seen[name]; !ok {
 			names = append(names, name)
 		}
 	}
 	sort.Strings(names)
-
-	for _, name := range names {
-		bs := baseByName[name]
-		cs := curByName[name]
-		findings = append(findings, auditScreenMasksAndWCAG(rel, baseSHA, sourceLabel, name, bs, cs)...)
-	}
-	return findings
+	return names
 }
 
 func auditScreenMasksAndWCAG(rel, baseSHA, sourceLabel, name string, bs, cs *ScreenSpec) []VisualFinding {
@@ -561,15 +565,7 @@ func applyBaseManifestAnchors(baseManifest, wtManifest *ScreensManifest) *Screen
 		return baseManifest
 	}
 	if baseManifest == nil {
-		// Strip unanchored working-tree masks so they can never be used.
-		out := *wtManifest
-		out.Screens = make([]ScreenSpec, len(wtManifest.Screens))
-		for i := range wtManifest.Screens {
-			s := wtManifest.Screens[i]
-			s.Masks = nil
-			out.Screens[i] = s
-		}
-		return &out
+		return stripUnanchoredMasks(wtManifest)
 	}
 	out := *wtManifest
 	if baseManifest.BaseURL != "" {
@@ -582,29 +578,44 @@ func applyBaseManifestAnchors(baseManifest, wtManifest *ScreensManifest) *Screen
 	seen := make(map[string]struct{}, len(wtManifest.Screens))
 	out.Screens = make([]ScreenSpec, 0, len(wtManifest.Screens)+len(baseManifest.Screens))
 	for i := range wtManifest.Screens {
-		s := wtManifest.Screens[i]
+		s := anchorScreenFromBase(&wtManifest.Screens[i], baseByName[wtManifest.Screens[i].Name])
 		seen[s.Name] = struct{}{}
-		if bs, ok := baseByName[s.Name]; ok {
-			s.Route = bs.Route
-			s.URL = bs.URL
-			s.Modes = append([]string(nil), bs.Modes...)
-			s.References = cloneStringMap(bs.References)
-			s.Masks = append([]MaskSpec(nil), bs.Masks...)
-			if bs.WCAG != nil {
-				s.WCAG = bs.WCAG
-			}
-		} else {
-			s.Masks = nil
-		}
 		out.Screens = append(out.Screens, s)
 	}
 	for i := range baseManifest.Screens {
-		bs := baseManifest.Screens[i]
-		if _, ok := seen[bs.Name]; !ok {
-			out.Screens = append(out.Screens, bs)
+		if _, ok := seen[baseManifest.Screens[i].Name]; !ok {
+			out.Screens = append(out.Screens, baseManifest.Screens[i])
 		}
 	}
 	return &out
+}
+
+func stripUnanchoredMasks(wtManifest *ScreensManifest) *ScreensManifest {
+	out := *wtManifest
+	out.Screens = make([]ScreenSpec, len(wtManifest.Screens))
+	for i := range wtManifest.Screens {
+		s := wtManifest.Screens[i]
+		s.Masks = nil
+		out.Screens[i] = s
+	}
+	return &out
+}
+
+func anchorScreenFromBase(src, bs *ScreenSpec) ScreenSpec {
+	s := *src
+	if bs == nil {
+		s.Masks = nil
+		return s
+	}
+	s.Route = bs.Route
+	s.URL = bs.URL
+	s.Modes = append([]string(nil), bs.Modes...)
+	s.References = cloneStringMap(bs.References)
+	s.Masks = append([]MaskSpec(nil), bs.Masks...)
+	if bs.WCAG != nil {
+		s.WCAG = bs.WCAG
+	}
+	return s
 }
 
 func cloneStringMap(in map[string]string) map[string]string {
