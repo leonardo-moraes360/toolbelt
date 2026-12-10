@@ -230,9 +230,13 @@ func (r *Runner) prepareWorkDir(task *Task) (string, error) {
 
 //nolint:gosec // G204: command is intentionally constructed from user config
 func (r *Runner) executeAgent(ctx context.Context, task *Task, workDir string) (output string, exitCode int, err error) {
+	sh, err := resolveShell()
+	if err != nil {
+		return "", 0, err
+	}
 	cmd := ExpandAgentCommand(r.agent.Command, task.Prompt, workDir, task.Timeout)
 
-	proc := exec.CommandContext(ctx, "sh", "-c", cmd)
+	proc := exec.CommandContext(ctx, sh, "-c", cmd)
 	proc.Dir = workDir
 
 	proc.Env = os.Environ()
@@ -284,7 +288,11 @@ func (r *Runner) executeVerification(ctx context.Context, task *Task, workDir st
 
 //nolint:gosec // G204: command is intentionally from task config
 func executeShellCommand(ctx context.Context, command, workDir string) (output string, exitCode int, err error) {
-	proc := exec.CommandContext(ctx, "sh", "-c", command)
+	sh, err := resolveShell()
+	if err != nil {
+		return "", 0, err
+	}
+	proc := exec.CommandContext(ctx, sh, "-c", command)
 	proc.Dir = workDir
 
 	var stdout, stderr bytes.Buffer
@@ -301,6 +309,26 @@ func executeShellCommand(ctx context.Context, command, workDir string) (output s
 	}
 
 	return output, exitCode, runErr
+}
+
+// fixedBin resolves name only in fixed system directories, never via PATH.
+func fixedBin(name string) string {
+	for _, dir := range []string{"/usr/bin", "/bin"} {
+		p := dir + "/" + name
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// resolveShell locates sh strictly in fixed system directories so subprocess
+// execution never relies on a writable PATH entry (Sonar go:S4036).
+func resolveShell() (string, error) {
+	if sh := fixedBin("sh"); sh != "" {
+		return sh, nil
+	}
+	return "", fmt.Errorf("shell binary sh not found in /usr/bin or /bin")
 }
 
 type preInvariantSnapshot struct {

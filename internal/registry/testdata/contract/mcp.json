@@ -2294,6 +2294,8 @@
     }
   ],
   "envelope_kinds": {
+    "BenchCompare": "bench-compare/1.0",
+    "BenchReport": "bench-report/1.0",
     "Board": "board/1.0",
     "Doctor": "doctor/1.0",
     "Drift": "drift/1.0",
