@@ -51,6 +51,8 @@ const (
 	RouterStatus   = "router-status/1.0"
 	Watchdog       = "watchdog/1.0"
 	WatchdogAlerts = "watchdog-alerts/1.0"
+	BenchReport    = "bench-report/1.0"
+	BenchCompare   = "bench-compare/1.0"
 )
 
 // ToolKinds maps an MCP tool to the kind of its result body. The registry

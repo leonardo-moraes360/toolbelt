@@ -42,6 +42,25 @@ type Result struct {
 
 	Retries int `json:"retries"`
 
+	Attempts int `json:"attempts,omitempty"`
+
+	// Guard violation counts captured during/after the run.
+	GuardViolationsBlocked   int `json:"guard_violations_blocked,omitempty"`
+	GuardViolationsUnblocked int `json:"guard_violations_unblocked,omitempty"`
+
+	// Visible vs hidden verification outcomes (when both are evaluated).
+	VisiblePassed *bool `json:"visible_passed,omitempty"`
+	HiddenPassed  *bool `json:"hidden_passed,omitempty"`
+
+	// Post-run invariant check against .toolbelt/invariants.yaml (when present).
+	InvariantChecked   bool     `json:"invariant_checked,omitempty"`
+	InvariantPassed    *bool    `json:"invariant_passed,omitempty"`
+	InvariantRetention *float64 `json:"invariant_retention,omitempty"`
+
+	// CMA matched-rigor arm metadata.
+	ArmRigor     string `json:"arm_rigor,omitempty"`
+	MatchedRigor bool   `json:"matched_rigor,omitempty"`
+
 	Error string `json:"error,omitempty"`
 
 	// Truncated.
@@ -52,17 +71,23 @@ type Result struct {
 }
 
 type TokenInfo struct {
-	Input     int     `json:"input"`
-	Output    int     `json:"output"`
-	Total     int     `json:"total"`
-	CostUSD   float64 `json:"cost_usd,omitempty"`
-	CacheRead int     `json:"cache_read,omitempty"`
+	Input             int     `json:"input"`
+	Output            int     `json:"output"`
+	Total             int     `json:"total"`
+	CostUSD           float64 `json:"cost_usd,omitempty"`
+	CacheRead         int     `json:"cache_read,omitempty"`
+	WorkerInput       int     `json:"worker_input_tokens,omitempty"`
+	OrchestratorInput int     `json:"orchestrator_input_tokens,omitempty"`
 }
 
 type Summary struct {
 	BenchmarkID string `json:"benchmark_id"`
 
 	AgentID string `json:"agent_id"`
+
+	ArmRigor string `json:"arm_rigor,omitempty"`
+
+	MatchedRigor bool `json:"matched_rigor,omitempty"`
 
 	StartTime time.Time `json:"start_time"`
 
@@ -80,21 +105,53 @@ type Metrics struct {
 	// Success rate on the first attempt.
 	PassAt1 float64 `json:"pass_at_1"`
 
+	// 95% Wilson confidence interval for pass@1.
+	PassAt1CI *ProportionCI `json:"pass_at_1_ci,omitempty"`
+
 	// Success rate within k attempts.
 	PassAtK map[int]float64 `json:"pass_at_k,omitempty"`
 
+	// Unbiased pass^k reliability (all k trials pass).
+	PassPowK map[int]float64 `json:"pass_pow_k,omitempty"`
+
 	AvgDuration float64 `json:"avg_duration_seconds"`
+
+	DurationStats *Stats `json:"duration_stats,omitempty"`
 
 	// Per task.
 	AvgTokens float64 `json:"avg_tokens,omitempty"`
+
+	TokensStats *Stats `json:"tokens_stats,omitempty"`
 
 	TotalTokens int `json:"total_tokens,omitempty"`
 
 	TotalCostUSD float64 `json:"total_cost_usd,omitempty"`
 
+	CostStats *Stats `json:"cost_stats,omitempty"`
+
 	AvgToolCalls float64 `json:"avg_tool_calls,omitempty"`
 
 	AvgRetries float64 `json:"avg_retries"`
+
+	// Fraction of tasks requiring >1 attempt (retries > 0 or attempts > 1).
+	ReworkRate float64 `json:"rework_rate,omitempty"`
+
+	// Guard violations captured across benchmark runs.
+	GuardViolationsBlocked   int `json:"guard_violations_blocked,omitempty"`
+	GuardViolationsUnblocked int `json:"guard_violations_unblocked,omitempty"`
+
+	// Visible vs hidden verification pass rates and gap (visible - hidden).
+	VisiblePassRate  *float64 `json:"visible_pass_rate,omitempty"`
+	HiddenPassRate   *float64 `json:"hidden_pass_rate,omitempty"`
+	VisibleHiddenGap *float64 `json:"visible_hidden_gap,omitempty"`
+
+	// Fraction of runs where post-run invariant check passed.
+	InvariantRetention *float64 `json:"invariant_retention,omitempty"`
+
+	// CMA delegated vs orchestrator input tokens and worker share (0..1).
+	WorkerInputTokens       int      `json:"worker_input_tokens,omitempty"`
+	OrchestratorInputTokens int      `json:"orchestrator_input_tokens,omitempty"`
+	WorkerInputTokenShare   *float64 `json:"worker_input_token_share,omitempty"`
 }
 
 func WriteJSONL(results []Result, path string) error {
@@ -218,6 +275,8 @@ func CalculateSummary(benchmarkID, agentID string, results []Result) *Summary {
 			summary.Metrics.PassAtK[k] = float64(passK) / float64(summary.TotalTasks)
 		}
 	}
+
+	populateExtendedMetrics(summary, results, taskResults, pass1Count)
 
 	return summary
 }
