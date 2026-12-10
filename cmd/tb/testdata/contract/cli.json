@@ -1841,6 +1841,11 @@
           "default": ""
         },
         {
+          "name": "determinism",
+          "type": "string",
+          "default": ""
+        },
+        {
           "name": "dry-run",
           "type": "bool",
           "default": "false"
@@ -1882,6 +1887,11 @@
         },
         {
           "name": "lint-cmd",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "manifest",
           "type": "string",
           "default": ""
         },
@@ -1943,6 +1953,11 @@
           "default": "[]"
         },
         {
+          "name": "skip-unavailable",
+          "type": "bool",
+          "default": "true"
+        },
+        {
           "name": "standards",
           "type": "string",
           "default": ""
@@ -1956,6 +1971,11 @@
           "name": "test-cmd",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "threshold",
+          "type": "float64",
+          "default": "0.95"
         },
         {
           "name": "ticket",
@@ -2231,6 +2251,11 @@
         },
         {
           "name": "coverage-pattern",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "determinism",
           "type": "string",
           "default": ""
         },

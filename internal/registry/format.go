@@ -539,13 +539,16 @@ type conciseFailedScreen struct {
 }
 
 type conciseVisualReport struct {
-	Verdict       verify.Verdict        `json:"verdict"`
-	Skipped       bool                  `json:"skipped,omitempty"`
-	SkipReason    string                `json:"skip_reason,omitempty"`
-	Threshold     float64               `json:"threshold"`
-	ScreensTotal  int                   `json:"screens_total"`
-	ScreensPassed int                   `json:"screens_passed"`
-	FailedScreens []conciseFailedScreen `json:"failed_screens,omitempty"`
+	Verdict             verify.Verdict        `json:"verdict"`
+	Skipped             bool                  `json:"skipped,omitempty"`
+	SkipReason          string                `json:"skip_reason,omitempty"`
+	Reason              string                `json:"reason,omitempty"`
+	Threshold           float64               `json:"threshold"`
+	ScreensTotal        int                   `json:"screens_total"`
+	ScreensPassed       int                   `json:"screens_passed"`
+	FailedScreens       []conciseFailedScreen `json:"failed_screens,omitempty"`
+	FindingsCount       int                   `json:"findings_count,omitempty"`
+	WCAGViolationsCount int                   `json:"wcag_violations_count,omitempty"`
 }
 
 type conciseMultiVerify struct {
@@ -656,13 +659,17 @@ func compactVisualReport(vr *verify.VisualReport) any {
 		return nil
 	}
 	out := conciseVisualReport{
-		Verdict:      vr.Verdict,
-		Skipped:      vr.Skipped,
-		SkipReason:   truncateRunes(oneLine(vr.SkipReason), conciseMaxReasonRunes),
-		Threshold:    vr.Threshold,
-		ScreensTotal: len(vr.Screens),
+		Verdict:             vr.Verdict,
+		Skipped:             vr.Skipped,
+		SkipReason:          truncateRunes(oneLine(vr.SkipReason), conciseMaxReasonRunes),
+		Reason:              truncateRunes(oneLine(vr.Reason), conciseMaxReasonRunes),
+		Threshold:           vr.Threshold,
+		ScreensTotal:        len(vr.Screens),
+		FindingsCount:       len(vr.Findings),
+		WCAGViolationsCount: len(vr.WCAGViolations),
 	}
-	for _, s := range vr.Screens {
+	for i := range vr.Screens {
+		s := &vr.Screens[i]
 		if s.Passed {
 			out.ScreensPassed++
 		} else if !s.Skipped {

@@ -116,6 +116,13 @@ func (m *MultiResult) FirstReason() string {
 			if p.Reason != "" {
 				return p.Reason
 			}
+		case *VisualReport:
+			if p.Reason != "" {
+				return p.Reason
+			}
+			if r := visualFailureReason(p); r != "" {
+				return r
+			}
 		}
 	}
 	return ""
@@ -140,8 +147,8 @@ func ExitCode(verdict Verdict, results []*RulerResult) int {
 }
 
 // ParseRulers parses --ruler: a comma list of tests|coverage|visual,
-// deduplicated and run in that order (tests before coverage); empty means
-// tests; visual cannot be combined yet.
+// deduplicated and run in fixed order (tests, coverage, visual); empty means
+// tests.
 func ParseRulers(s string) ([]string, error) {
 	if strings.TrimSpace(s) == "" {
 		return []string{RulerTests}, nil
@@ -156,10 +163,7 @@ func ParseRulers(s string) ([]string, error) {
 			names = append(names, name)
 		}
 	}
-	if len(names) > 1 && containsString(names, RulerVisual) {
-		return nil, &UsageError{Msg: "ruler visual cannot be combined with other rulers"}
-	}
-	// R1 fixes the order: tests, then coverage.
+	// R1 fixes the order: tests, coverage, visual.
 	slices.SortStableFunc(names, func(a, b string) int { return rulerOrder[a] - rulerOrder[b] })
 	return names, nil
 }
@@ -218,7 +222,11 @@ func RunRulers(ctx context.Context, cfg *Config, names []string) (*MultiResult, 
 	}
 	st := &RunState{Config: cfg, WorkDir: cfg.RepoDir}
 	cleanup := func() {}
-	if !(len(names) == 1 && names[0] == RulerVisual) {
+	if len(names) == 1 && names[0] == RulerVisual {
+		if err := prepareVisualStandalone(cfg, st); err != nil {
+			return nil, err
+		}
+	} else {
 		var err error
 		ctx, st, cleanup, err = prepareRun(ctx, cfg, containsString(names, RulerCoverage))
 		if err != nil {
@@ -370,19 +378,86 @@ func (testsRuler) Run(ctx context.Context, st *RunState) (*RulerResult, error) {
 	return rr, nil
 }
 
+// prepareVisualStandalone resolves refs and R0 env allowlist when visual runs
+// alone inside a git repository, while still allowing non-git directories.
+func prepareVisualStandalone(cfg *Config, st *RunState) error {
+	if isGitRepoWithCommits(cfg.RepoDir) {
+		base, head, err := resolveVerifyRefs(cfg)
+		if err != nil {
+			return err
+		}
+		st.BaseSHA, st.HeadSHA = base, head
+		if err := applyRunConfig(cfg, st); err != nil {
+			return err
+		}
+	} else if cfg.BaseRef != "" && cfg.BaseRef != gitref.DefaultBase {
+		// Explicit caller-supplied --base in a non-git dir fails loudly.
+		if _, err := gitref.ResolveBase(cfg.RepoDir, cfg.BaseRef); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type visualRuler struct{}
 
 func (visualRuler) Name() string { return RulerVisual }
 
 func (visualRuler) Run(ctx context.Context, st *RunState) (*RulerResult, error) {
+	if st.GuardAborted {
+		rep := &VisualReport{
+			Verdict: VerdictFail,
+			Reason:  st.GuardReason,
+			Guard:   st.Guard,
+			HeadSHA: st.HeadSHA,
+			WorkDir: st.WorkDir,
+			Screens: []ScreenResult{},
+		}
+		return &RulerResult{Name: RulerVisual, Verdict: VerdictFail, ExitCode: 1, Payload: rep}, nil
+	}
+	vc := buildVisualConfigFromState(st)
+	rep, err := RunVisual(ctx, st.WorkDir, vc)
+	if err != nil {
+		return nil, err
+	}
+	annotateVisualReport(rep, st)
+	return visualRulerResult(rep), nil
+}
+
+func buildVisualConfigFromState(st *RunState) VisualConfig {
 	vc := VisualConfig{Threshold: DefaultSimilarityThreshold, SkipOK: true}
 	if st.Config.Visual != nil {
 		vc = *st.Config.Visual
 	}
-	rep, err := RunVisual(ctx, st.Config.RepoDir, vc)
-	if err != nil {
-		return nil, err
+	if vc.BaseRef == "" && st.BaseSHA != "" {
+		vc.BaseRef = st.BaseSHA
 	}
+	if vc.HeadRef == "" && st.HeadSHA != "" {
+		vc.HeadRef = st.HeadSHA
+	}
+	vc.Worktree = st.Config.Worktree
+	vc.DryRun = st.Config.DryRun
+	vc.EnvAllow = append(append([]string(nil), st.Config.EnvAllow...), vc.EnvAllow...)
+	vc.EnvPass = append(append([]string(nil), st.Config.EnvPass...), vc.EnvPass...)
+	if vc.Sandbox == nil {
+		vc.Sandbox = st.Config.Sandbox
+	}
+	return vc
+}
+
+func annotateVisualReport(rep *VisualReport, st *RunState) {
+	if st.HeadSHA != "" {
+		rep.HeadSHA = st.HeadSHA
+	}
+	if st.WorkDir != "" && rep.WorkDir == "" && st.BaseSHA != "" {
+		rep.WorkDir = st.WorkDir
+	}
+	if len(st.Warnings) > 0 {
+		rep.Warnings = append(rep.Warnings, st.Warnings...)
+	}
+}
+
+func visualRulerResult(rep *VisualReport) *RulerResult {
 	rr := &RulerResult{Name: RulerVisual, Verdict: rep.Verdict, Payload: rep}
 	switch rep.Verdict {
 	case VerdictSkipped:
@@ -391,7 +466,7 @@ func (visualRuler) Run(ctx context.Context, st *RunState) (*RulerResult, error) 
 	default:
 		rr.ExitCode = 1
 	}
-	return rr, nil
+	return rr
 }
 
 // dropNoopMinCoverage unlists min_coverage when the flag does not raise the

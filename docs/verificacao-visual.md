@@ -4,7 +4,11 @@
 
 This document specifies the visual verification ruler for the `tb verify` system. It is an instance of the adversarial verification pattern applied to user interfaces.
 
-**Phase 2 Status**: implemented in `tb verify run --ruler visual`. Capture via Chromium/Chrome headless; pixel-by-pixel PNG comparison with magenta padding for different sizes; graceful skip when browser or references are unavailable (`--skip-unavailable`, default true). When the manifest is missing, `screens: []`, or there are screens and **all** result in `skipped` (e.g. missing references), the JSON report aggregates `skipped: true` at the top level and the verdict is `SKIPPED` (not `PASS`).
+**Status (v1.1)**: implemented in `tb verify run --ruler visual` (composable with `tests`/`coverage`, e.g. `--ruler tests,visual`, `--ruler tests,coverage,visual`, and opt-in in `tb stack verify`). Features:
+- Base-ref anchored determinism config (`.toolbelt/determinism.yaml` or `.toolbelt/visual/determinism.yaml`, override via `--determinism`): viewport, DPR (`--force-device-scale-factor`), timezone (`TZ`), locale (`LANG`/`LC_ALL`/`--lang`), frozen clock (`TB_VISUAL_FROZEN_CLOCK`), animation freeze (`--force-prefers-reduced-motion`), scrollbar toggle, idle wait, and validated non-secret deterministic `env` vars (filtered via `execenv`; respects `TrustedEnvPassOnly` and fail-closed Landlock sandbox over MCP). Uncommitted/unapproved modifications fail closed with explicit `determinism_tampered` findings.
+- Region masks (`masks:` in `.toolbelt/screens.yaml`) with exact union-area calculation and anti-cheat enforcement: masks, thresholds, and WCAG rules are anchored to the committed base ref (`mask_tampered`, `threshold_tampered`, `wcag_config_tampered`), require a valid `reason` and category (`dynamic_data`, `user_content`, `unpredictable_state`, `approved_deviation` with `decision`), and are capped at `max_mask_coverage` (default `10%`, hard ceiling `25%`; fails closed with `mask_coverage_exceeded`).
+- Pure-Go WCAG 2.2 relative luminance & contrast ratio audit (`image/png`, zero cgo/network): AA 4.5:1 normal text / 3.0:1 large text & UI controls / graphics, AAA 7.0:1 normal text / 4.5:1 large text, over declared `wcag.regions` (auto anti-alias-safe foreground/background extraction or explicit `foreground_region`/`background_region`), emitting structured `wcag_violations` and `wcag_contrast` findings.
+- Graceful skip when browser or references are unavailable (`--skip-unavailable`, default true) — anti-cheat findings always fail closed before skip. When the manifest is missing, `screens: []`, or all screens are `skipped`, the JSON report aggregates `skipped: true` and verdict `SKIPPED` (not `PASS`).
 
 ## Overview
 
@@ -197,29 +201,39 @@ wcag_violations:
 
 ### Determinism Configuration
 
+Loaded from `.toolbelt/determinism.yaml` (or `.toolbelt/visual/determinism.yaml`, or `--determinism <path>`), **anchored to the committed base ref**. Uncommitted edits, additions, deletions, or symlinks fail closed with `determinism_tampered` / `determinism_symlink`. Unknown YAML keys are rejected (`KnownFields`). `env:` only allows safe non-secret, non-runtime-reserved variable names (secret-looking names and loader/proxy/toolbelt variables are refused).
+
 ```yaml
-# .toolbelt/determinism.yaml
+# .toolbelt/determinism.yaml (or .toolbelt/visual/determinism.yaml)
+version: 1
+viewport: [1280, 720]
+dpr: 1
+timezone: "UTC"
+locale: "en-US"
+frozen_clock: "2026-01-15T10:00:00Z"
+disable_animations: true
+hide_scrollbars: true
+seed: 42
+wait_for_idle: 500ms
+max_mask_coverage: 0.10 # default 0.10 (10%), hard ceiling 0.25 (25%)
+env:
+  APP_VISUAL_MODE: "frozen"
+```
+
+The grouped schema (`server:`, `visual:`, `database:`, `network:`, `reference_stability:`) is also accepted for backward compatibility:
+
+```yaml
+# .toolbelt/determinism.yaml (grouped form)
 server:
   frozen_clock: "2026-01-15T10:00:00Z"
   timezone: "UTC"
 
-database:
-  per_agent: true
-  prefix: "test_{agent_id}_"
-  seed_file: "fixtures/seed.sql"
-
-network:
-  port_allocation: dynamic_per_agent
-  port_range: [3000, 4000]
-
 visual:
+  viewport: [1280, 720]
+  dpr: 1
   seed: 42
   disable_animations: true
   wait_for_idle: 500ms
-
-reference_stability:
-  runs: 2
-  max_diff: 0.1%  # references must be identical across runs
 ```
 
 ### Reference Pipeline

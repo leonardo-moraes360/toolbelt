@@ -83,8 +83,8 @@ It also reads verify's commands from the base ref, so the change under test cann
 
 - `--ruler` (MCP `ruler`) takes a comma-separated list of `tests`, `coverage`, `visual`. Default `tests`.
 - An unknown name fails before anything runs: `invalid ruler "x": tests, coverage or visual`, exiting with the usage-error code 2 (main gains a typed usage error mapped to 2; other errors keep 1). Today it silently runs `tests`; this is a deliberate fix.
-- `visual` cannot be combined with others yet (it ignores base/head and guard): `visual` with another ruler is an error.
-- With several rulers, guard, ref resolution and the head worktree run **once**, in an orchestrator, and each ruler gets the same workdir (R6). Then `tests` runs, then `coverage`.
+- `visual` composes with `tests` and `coverage` (`--ruler tests,visual`, `--ruler tests,coverage,visual`) and is opt-in in `tb stack verify`. Its `determinism.yaml`, screen masks, thresholds, and WCAG rules are anchored to the committed base ref (see [verificacao-visual.md](../verificacao-visual.md)).
+- With several rulers, guard, ref resolution and the head worktree run **once**, in an orchestrator, and each ruler gets the same workdir (R6). Order is fixed: `tests`, `coverage`, `visual`.
 - Each ruler result has a `verdict` and, when `SKIPPED`, a `skip_kind`: `not_applicable` (the ruler has nothing to judge here, e.g. coverage with no threshold anywhere) or `unavailable` (it should judge but cannot, e.g. a browser missing). Composition: the worst of `ESCALATE` > `FAIL` > `SKIPPED(unavailable)` > `PASS`; a `not_applicable` ruler is ignored, and if every ruler is `not_applicable` the result is `SKIPPED(not_applicable)`. `--dry-run` gives each ruler's plan and the top-level `dry_run: true`, with no verdict merging.
 - Exit code: 0 for `PASS` or `SKIPPED`; otherwise the first non-zero code in ruler order (127 for a missing command, 1 for the rest).
 
@@ -137,7 +137,7 @@ It also reads verify's commands from the base ref, so the change under test cann
 
 ### R5. `tb stack` and MCP
 
-- `tb stack verify` gains `--ruler` (same list; `visual` refused there), `--typecheck-cmd`, `--no-typecheck`, `--check`, `--no-check(s)`, `--coverage-cmd`, `--min-coverage`; MCP `tb_stack` the same fields.
+- `tb stack verify` gains `--ruler` (same list: `tests`, `coverage`, `visual` opt-in composable), `--typecheck-cmd`, `--no-typecheck`, `--check`, `--no-check(s)`, `--coverage-cmd`, `--min-coverage`, and visual flags (`--manifest`, `--determinism`, `--threshold`, `--skip-unavailable`); MCP `tb_stack` the same fields.
 - The three copies of the file-config merge (`cmd/tb/verify.go`, `parity.go`, `stack.go`) become one function in `internal/verify`, so the new keys are read the same way everywhere.
 
 ### R6. Internal shape

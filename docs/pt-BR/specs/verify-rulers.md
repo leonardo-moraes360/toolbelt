@@ -83,8 +83,8 @@ Ela também lê os comandos do verify a partir da ref base, para que a mudança 
 
 - `--ruler` (MCP `ruler`) aceita uma lista separada por vírgulas de `tests`, `coverage`, `visual`. Padrão `tests`.
 - Um nome desconhecido falha antes de qualquer coisa rodar: `invalid ruler "x": tests, coverage or visual`, saindo com o código 2 de erro de uso (o main ganha um erro de uso tipado mapeado para 2; os demais erros continuam com 1). Hoje ele roda `tests` em silêncio; esta é uma correção deliberada.
-- `visual` ainda não pode ser combinada com outras (ela ignora base/head e o guard): `visual` com outra régua é erro.
-- Com várias réguas, o guard, a resolução de refs e a worktree do head rodam **uma vez**, num orquestrador, e cada régua recebe o mesmo diretório de trabalho (R6). Depois roda `tests`, depois `coverage`.
+- `visual` se compõe com `tests` e `coverage` (`--ruler tests,visual`, `--ruler tests,coverage,visual`) e é opt-in em `tb stack verify`. Seu `determinism.yaml`, máscaras de tela, thresholds e regras WCAG são ancorados na ref base committed (ver [verificacao-visual.md](../verificacao-visual.md)).
+- Com várias réguas, o guard, a resolução de refs e a worktree do head rodam **uma vez**, num orquestrador, e cada régua recebe o mesmo diretório de trabalho (R6). A ordem é fixa: `tests`, `coverage`, `visual`.
 - Cada resultado de régua tem um `verdict` e, quando `SKIPPED`, um `skip_kind`: `not_applicable` (a régua não tem o que julgar ali, por exemplo coverage sem limiar em lugar nenhum) ou `unavailable` (deveria julgar mas não consegue, por exemplo um navegador ausente). Composição: o pior entre `ESCALATE` > `FAIL` > `SKIPPED(unavailable)` > `PASS`; uma régua `not_applicable` é ignorada, e se todas forem `not_applicable` o resultado é `SKIPPED(not_applicable)`. O `--dry-run` dá o plano de cada régua e o `dry_run: true` no topo, sem mesclar veredictos.
 - Código de saída: 0 para `PASS` ou `SKIPPED`; senão, o primeiro código não zero na ordem das réguas (127 para comando ausente, 1 para o resto).
 
@@ -137,7 +137,7 @@ Ela também lê os comandos do verify a partir da ref base, para que a mudança 
 
 ### R5. `tb stack` e MCP
 
-- O `tb stack verify` ganha `--ruler` (mesma lista; `visual` é recusada ali), `--typecheck-cmd`, `--no-typecheck`, `--check`, `--no-check(s)`, `--coverage-cmd`, `--min-coverage`; o `tb_stack` do MCP, os mesmos campos.
+- O `tb stack verify` ganha `--ruler` (mesma lista: `tests`, `coverage`, `visual` combináveis opt-in), `--typecheck-cmd`, `--no-typecheck`, `--check`, `--no-check(s)`, `--coverage-cmd`, `--min-coverage`, e flags visuais (`--manifest`, `--determinism`, `--threshold`, `--skip-unavailable`); o `tb_stack` do MCP, os mesmos campos.
 - As três cópias da mesclagem com a config de arquivo (`cmd/tb/verify.go`, `parity.go`, `stack.go`) viram uma função em `internal/verify`, para que as chaves novas sejam lidas do mesmo jeito em todo lugar.
 
 ### R6. Forma interna

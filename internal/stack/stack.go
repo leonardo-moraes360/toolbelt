@@ -93,8 +93,8 @@ type Options struct {
 	LintCmdSet         bool
 	NoBuild            bool
 	NoLint             bool
-	// Ruler is the verify op's --ruler list (empty = tests); visual is
-	// refused in a stack.
+	// Ruler is the verify op's --ruler list (empty = tests); supports
+	// tests, coverage, visual (comma-separated, opt-in).
 	Ruler           string
 	TypecheckCmd    string
 	TypecheckCmdSet bool
@@ -111,15 +111,21 @@ type Options struct {
 	CoveragePattern    string
 	CoveragePatternSet bool
 	MinCoverage        *float64
-	DryRun             bool
-	MaxIter            int
-	Timeout            time.Duration
-	Reviewers          int
-	Standards          []string
-	LoadGraph          bool
-	Loaders            *Loaders
-	EnvAllow           []string
-	EnvPass            []string
+	// Visual ruler (opt-in via Ruler containing "visual").
+	VisualManifest           string
+	VisualDeterminism        string
+	VisualThreshold          float64
+	VisualSkipUnavailable    bool
+	VisualSkipUnavailableSet bool
+	DryRun                   bool
+	MaxIter                  int
+	Timeout                  time.Duration
+	Reviewers                int
+	Standards                []string
+	LoadGraph                bool
+	Loaders                  *Loaders
+	EnvAllow                 []string
+	EnvPass                  []string
 	// EgmDocs are added to the egm op's selection (R33).
 	EgmDocs []string
 	// Strict makes PASS_PARTIAL and an empty egm selection fail (R33).
@@ -292,19 +298,9 @@ func validateVerifySandbox(opts *Options) error {
 	return verify.ValidateSandbox(repo, opts.VerifySandbox)
 }
 
-// verifyRulers parses the verify op's ruler list; visual needs a browser and
-// screens, not the stack's shared diff, so it is refused here.
+// verifyRulers parses the verify op's ruler list (tests, coverage, visual).
 func verifyRulers(s string) ([]string, error) {
-	names, err := verify.ParseRulers(s)
-	if err != nil {
-		return nil, err
-	}
-	for _, n := range names {
-		if n == verify.RulerVisual {
-			return nil, &verify.UsageError{Msg: "ruler visual is not available in tb stack; run tb verify run --ruler visual"}
-		}
-	}
-	return names, nil
+	return verify.ParseRulers(s)
 }
 
 func Run(ctx context.Context, opts *Options) (*Result, error) {
@@ -782,6 +778,16 @@ func buildVerifyConfig(opts *Options, shared *Shared) (verify.Config, error) {
 	cfg.EnvPass = append(cfg.EnvPass, opts.EnvPass...)
 	cfg.Sandbox = opts.VerifySandbox
 	cfg.TrustedEnvPassOnly = opts.TrustedEnvPassOnly
+	skipVisualOK := true
+	if opts.VisualSkipUnavailableSet {
+		skipVisualOK = opts.VisualSkipUnavailable
+	}
+	cfg.Visual = &verify.VisualConfig{
+		Manifest:    opts.VisualManifest,
+		Determinism: opts.VisualDeterminism,
+		Threshold:   opts.VisualThreshold,
+		SkipOK:      skipVisualOK,
+	}
 	// env.allow/pass from config come through R0 (base ref), never the
 	// working tree, so a change cannot grant its tests secrets. Over MCP,
 	// TrustedEnvPassOnly restricts env.pass to TrustedConfig (global or -c).
@@ -818,6 +824,14 @@ func verifyStepResult(multi *verify.MultiResult) StepResult {
 	case *verify.CoverageReport:
 		if p.Verdict != verify.VerdictPass {
 			step.Reason, step.Error = p.Reason, p.Reason
+		}
+	case *verify.VisualReport:
+		if p.Verdict != verify.VerdictPass && p.Verdict != verify.VerdictSkipped {
+			reason := p.Reason
+			if reason == "" {
+				reason = multi.FirstReason()
+			}
+			step.Reason, step.Error = reason, reason
 		}
 	default:
 		if !step.OK {
