@@ -107,12 +107,70 @@ func (e *env) open(t *testing.T, a Adapter) *Harness {
 	return h
 }
 
+const testWaitTimeout = 5 * time.Second
+
 func runFor(t *testing.T, h *Harness, d time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	if err := h.Run(ctx, false); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func runUntil(t *testing.T, h *Harness, timeout time.Duration, cond func() bool) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx, false) }()
+
+	var runErr error
+	runDone := false
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	met := cond()
+	for !met && !runDone && ctx.Err() == nil {
+		select {
+		case runErr = <-done:
+			runDone = true
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
+		met = cond()
+	}
+	cancel()
+	if !runDone {
+		runErr = <-done
+	}
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	return met
+}
+
+func countAuditEventsLive(t *testing.T, e *env, name string) int {
+	t.Helper()
+	n := 0
+	for _, line := range strings.Split(readAudit(t, e), "\n") {
+		if line == "" {
+			continue
+		}
+		var ev Event
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Event == name {
+			n++
+		}
+	}
+	return n
+}
+
+func runUntilAudit(t *testing.T, h *Harness, e *env, event string, want int) {
+	t.Helper()
+	if !runUntil(t, h, testWaitTimeout, func() bool {
+		return countAuditEventsLive(t, e, event) >= want
+	}) {
+		t.Fatalf("timed out waiting for %d %q audit event(s)\naudit:\n%s", want, event, readAudit(t, e))
 	}
 }
 
@@ -145,7 +203,7 @@ func TestCoalesceFilterAndUrgent(t *testing.T) {
 	e.send(t, bus.TypeTaskStatus, "")
 	f := &fakeAdapter{}
 	h := e.open(t, f)
-	runFor(t, h, 400*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	got := f.got()
 	if len(got) != 1 || got[0].Count != 3 || got[0].Reason != "messages" {
 		t.Fatalf("agrupamento: %+v", got)
@@ -159,7 +217,7 @@ func TestCoalesceFilterAndUrgent(t *testing.T) {
 	e2.writeConfig(t, "adapter: exec\nexec:\n  argv: [/bin/true]\ncoalesce:\n  debounce: 10s\n  max_delay: 20s\n")
 	e2.send(t, bus.TypeUrgent, "")
 	f2 := &fakeAdapter{}
-	runFor(t, e2.open(t, f2), 150*time.Millisecond)
+	runUntilAudit(t, e2.open(t, f2), e2, "wake_ok", 1)
 	if len(f2.got()) != 1 {
 		t.Fatalf("urgent não acordou: %+v", f2.got())
 	}
@@ -171,9 +229,9 @@ func TestBudgetDefersWithoutLoss(t *testing.T) {
 	e.send(t, bus.TypeQuery, "")
 	f := &fakeAdapter{}
 	h := e.open(t, f)
-	runFor(t, h, 250*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	e.send(t, bus.TypeQuery, "")
-	runFor(t, h, 250*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_budget_exceeded", 1)
 	if n := len(f.got()); n != 1 {
 		t.Fatalf("orçamento: %d despertares", n)
 	}
@@ -191,7 +249,7 @@ func TestRewakeThenUnread(t *testing.T) {
 	e.writeConfig(t, fastCfg+"rewake_after: 100ms\n")
 	e.send(t, bus.TypeQuery, "")
 	f := &fakeAdapter{}
-	runFor(t, e.open(t, f), 600*time.Millisecond)
+	runUntilAudit(t, e.open(t, f), e, "wake_unread", 1)
 	got := f.got()
 	if len(got) != 2 || got[1].Reason != "rewake" {
 		t.Fatalf("rewake: %+v", got)
@@ -203,15 +261,20 @@ func TestRewakeThenUnread(t *testing.T) {
 
 func TestReadMessagesDoNotRewake(t *testing.T) {
 	e := newEnv(t)
-	e.writeConfig(t, fastCfg+"rewake_after: 400ms\n")
+	e.writeConfig(t, fastCfg+"rewake_after: 200ms\n")
 	e.send(t, bus.TypeQuery, "")
 	f := &fakeAdapter{}
 	h := e.open(t, f)
-	runFor(t, h, 200*time.Millisecond)
+	if err := h.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.got()); n != 1 {
+		t.Fatalf("despertar inicial: %d", n)
+	}
 	if _, err := e.store.Recv(context.Background(), e.worker, bus.RecvOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	runFor(t, h, 700*time.Millisecond)
+	runFor(t, h, 500*time.Millisecond)
 	if n := len(f.got()); n != 1 {
 		t.Fatalf("acordou de novo após leitura: %d", n)
 	}
@@ -223,7 +286,7 @@ func TestExecFailureRetriesAndKeepsMessage(t *testing.T) {
 	msg := e.send(t, bus.TypeQuery, "")
 	f := &fakeAdapter{fail: true}
 	h := e.open(t, f)
-	runFor(t, h, 300*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_failed", 1)
 	if n := len(f.got()); n != 2 {
 		t.Fatalf("tentativas: %d", n)
 	}
@@ -262,7 +325,7 @@ func TestExecAdapterPacketHasNoSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	runFor(t, h, 1500*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	b, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatalf("script não rodou: %v\n%s", err, readAudit(t, e))
@@ -352,7 +415,7 @@ func TestManyNonWakingMessagesDoNotHideWake(t *testing.T) {
 	}
 	e.send(t, bus.TypeTaskAssign, "")
 	f := &fakeAdapter{}
-	runFor(t, e.open(t, f), 300*time.Millisecond)
+	runUntilAudit(t, e.open(t, f), e, "wake_ok", 1)
 	if got := f.got(); len(got) != 1 || got[0].Messages[0].Type != bus.TypeTaskAssign {
 		t.Fatalf("task.assign escondido: %+v", got)
 	}
@@ -382,7 +445,9 @@ func TestFailedRewakeIsBounded(t *testing.T) {
 	e.writeConfig(t, fastCfg+"rewake_after: 80ms\n")
 	e.send(t, bus.TypeQuery, "")
 	f := &flakyAdapter{okFirst: 1}
-	runFor(t, e.open(t, f), 1200*time.Millisecond)
+	h := e.open(t, f)
+	runUntilAudit(t, h, e, "wake_unread", 1)
+	runFor(t, h, 200*time.Millisecond)
 	if n := len(f.got()); n != 3 { // 1 ok + 2 attempts of the single rewake
 		t.Fatalf("despertares: %d", n)
 	}
@@ -404,11 +469,13 @@ func TestFailedRewakeIsBounded(t *testing.T) {
 // Finding 6: once the agent has read, the harness goes idle again.
 func TestIdleAfterReadPastRewake(t *testing.T) {
 	e := newEnv(t)
-	e.writeConfig(t, fastCfg+"rewake_after: 300ms\n")
+	e.writeConfig(t, fastCfg+"rewake_after: 200ms\n")
 	e.send(t, bus.TypeQuery, "")
 	f := &fakeAdapter{}
 	h := e.open(t, f)
-	runFor(t, h, 150*time.Millisecond)
+	if err := h.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.store.Recv(context.Background(), e.worker, bus.RecvOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +499,7 @@ func TestStaleStateIsReset(t *testing.T) {
 	}
 	e.send(t, bus.TypeQuery, "")
 	f := &fakeAdapter{}
-	runFor(t, e.open(t, f), 300*time.Millisecond)
+	runUntilAudit(t, e.open(t, f), e, "wake_ok", 1)
 	if len(f.got()) != 1 {
 		t.Fatalf("mensagem nova ignorada por estado velho: %d", len(f.got()))
 	}
@@ -489,7 +556,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"sessi
 		t.Fatal(err)
 	}
 	defer h.Close()
-	runFor(t, h, 1500*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	probe, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatalf("claude do PATH não rodou: %v\n%s", err, readAudit(t, e))
@@ -530,7 +597,7 @@ func TestWakeTopicsFalseIgnoresTopics(t *testing.T) {
 		t.Fatalf("topic acordou: %+v", f.got())
 	}
 	e.send(t, bus.TypeQuery, "")
-	runFor(t, h, 250*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	if got := f.got(); len(got) != 1 || got[0].Count != 1 {
 		t.Fatalf("mensagem direta: %+v", got)
 	}
@@ -545,7 +612,8 @@ func TestExpiredChannelSuspendsWakesUntilExtend(t *testing.T) {
 	}
 	f := &fakeAdapter{}
 	h := e.open(t, f)
-	runFor(t, h, 300*time.Millisecond)
+	runUntilAudit(t, h, e, "channel_expired", 1)
+	runFor(t, h, 100*time.Millisecond)
 	if len(f.got()) != 0 {
 		t.Fatalf("acordou com canal expirado: %+v", f.got())
 	}
@@ -555,7 +623,7 @@ func TestExpiredChannelSuspendsWakesUntilExtend(t *testing.T) {
 	if _, err := e.store.ExtendChannel("ch", 0); err != nil {
 		t.Fatal(err)
 	}
-	runFor(t, h, 300*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	if got := f.got(); len(got) != 1 || got[0].Count != 1 {
 		t.Fatalf("após extend: %+v", got)
 	}
@@ -645,7 +713,7 @@ func TestBlockedTaskAssignDoesNotWakeUntilDepCompletes(t *testing.T) {
 	if _, err := e.store.Complete(e.owner, "T-1", c1.Epoch, nil); err != nil {
 		t.Fatal(err)
 	}
-	runFor(t, h, 300*time.Millisecond)
+	runUntilAudit(t, h, e, "wake_ok", 1)
 	if got := f.got(); len(got) != 1 || got[0].Count != 1 {
 		t.Fatalf("unblocked task.assign should wake worker once: %+v", got)
 	}
@@ -660,7 +728,8 @@ func TestClosedChannelSuspendsWakesAndFailsOnce(t *testing.T) {
 	}
 	f := &fakeAdapter{}
 	h := e.open(t, f)
-	runFor(t, h, 250*time.Millisecond)
+	runUntilAudit(t, h, e, "channel_closed", 1)
+	runFor(t, h, 100*time.Millisecond)
 	if len(f.got()) != 0 {
 		t.Fatalf("woke on closed channel: %+v", f.got())
 	}
