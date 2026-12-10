@@ -14,7 +14,8 @@ import (
 type parsedImport struct {
 	stmt     string
 	sortKey  string
-	bindings []string
+	bindings []string // direct local bindings (conflict with any other stmt binding the same name)
+	pkgRoots []string // dotted Python package roots (e.g. "foo" from "import foo.bar"; compatible with other dotted imports of "foo.*", conflict with direct bindings of "foo")
 }
 
 type langImportSpec struct {
@@ -58,29 +59,16 @@ func langImportSpecFor(filePath string) (langImportSpec, bool) {
 // imports or conflicting local bindings.
 func (st *fileState) langImports(rg *region) (lines []string, rule string, ok bool) {
 	spec, found := langImportSpecFor(st.path)
-	if !found {
-		return nil, "", false
-	}
-	if len(rg.Ours) == 0 && len(rg.Theirs) == 0 {
+	if !found || (len(rg.Ours) == 0 && len(rg.Theirs) == 0) {
 		return nil, "", false
 	}
 	indent, ok := uniformIndent(rg, spec.requireTopLevel)
 	if !ok {
 		return nil, "", false
 	}
-	parsed := map[string]parsedImport{}
-	for _, side := range [][]string{rg.Base, rg.Ours, rg.Theirs} {
-		for _, raw := range side {
-			stmt := strings.TrimSpace(strings.TrimRight(raw, "\r\n"))
-			if stmt == "" {
-				return nil, "", false
-			}
-			p, valid := spec.parse(stmt)
-			if !valid {
-				return nil, "", false
-			}
-			parsed[stmt] = p
-		}
+	parsed, ok := parseRegionImports(rg, spec.parse)
+	if !ok {
+		return nil, "", false
 	}
 	kept := mergeStatementSet(rg)
 	if hasConflictingBindings(kept, parsed) {
@@ -99,6 +87,24 @@ func (st *fileState) langImports(rg *region) (lines []string, rule string, ok bo
 		out[i] = indent + k + eol
 	}
 	return out, spec.rule, true
+}
+
+func parseRegionImports(rg *region, parse func(string) (parsedImport, bool)) (map[string]parsedImport, bool) {
+	parsed := map[string]parsedImport{}
+	for _, side := range [][]string{rg.Base, rg.Ours, rg.Theirs} {
+		for _, raw := range side {
+			stmt := strings.TrimSpace(strings.TrimRight(raw, "\r\n"))
+			if stmt == "" {
+				return nil, false
+			}
+			p, valid := parse(stmt)
+			if !valid {
+				return nil, false
+			}
+			parsed[stmt] = p
+		}
+	}
+	return parsed, true
 }
 
 // uniformIndent verifies that every line across base/ours/theirs shares the
@@ -156,13 +162,20 @@ func mergeStatementSet(rg *region) []string {
 }
 
 func hasConflictingBindings(kept []string, parsed map[string]parsedImport) bool {
-	seen := map[string]string{}
+	direct := map[string]string{}
 	for _, stmt := range kept {
 		for _, b := range parsed[stmt].bindings {
-			if prev, dup := seen[b]; dup && prev != stmt {
+			if prev, dup := direct[b]; dup && prev != stmt {
 				return true
 			}
-			seen[b] = stmt
+			direct[b] = stmt
+		}
+	}
+	for _, stmt := range kept {
+		for _, root := range parsed[stmt].pkgRoots {
+			if owner, conflict := direct[root]; conflict && owner != stmt {
+				return true
+			}
 		}
 	}
 	return false
@@ -297,49 +310,58 @@ func parsePyImport(stmt string) (parsedImport, bool) {
 		return parsedImport{}, false
 	}
 	if m := rePyImportLine.FindStringSubmatch(stmt); len(m) == 2 {
-		parts := strings.Split(m[1], ",")
-		var bindings []string
-		firstMod := ""
-		for _, part := range parts {
-			item := strings.TrimSpace(part)
-			im := rePyModItem.FindStringSubmatch(item)
-			if len(im) != 3 {
-				return parsedImport{}, false
-			}
-			if firstMod == "" {
-				firstMod = im[1]
-			}
-			switch {
-			case im[2] != "":
-				bindings = append(bindings, im[2])
-			case !strings.Contains(im[1], "."):
-				bindings = append(bindings, im[1])
-			}
-		}
-		return parsedImport{stmt: stmt, sortKey: "0\x00" + firstMod, bindings: bindings}, firstMod != ""
+		return parsePyImportLine(stmt, m[1])
 	}
 	if m := rePyFromLine.FindStringSubmatch(stmt); len(m) == 3 {
-		mod := m[1]
-		if mod == "__future__" {
-			return parsedImport{}, false
-		}
-		parts := strings.Split(m[2], ",")
-		var bindings []string
-		for _, part := range parts {
-			item := strings.TrimSpace(part)
-			im := rePyNameItem.FindStringSubmatch(item)
-			if len(im) != 3 {
-				return parsedImport{}, false
-			}
-			if im[2] != "" {
-				bindings = append(bindings, im[2])
-			} else {
-				bindings = append(bindings, im[1])
-			}
-		}
-		return parsedImport{stmt: stmt, sortKey: "1\x00" + mod, bindings: bindings}, len(bindings) > 0
+		return parsePyFromLine(stmt, m[1], m[2])
 	}
 	return parsedImport{}, false
+}
+
+func parsePyImportLine(stmt, items string) (parsedImport, bool) {
+	var bindings, pkgRoots []string
+	firstMod := ""
+	for _, part := range strings.Split(items, ",") {
+		im := rePyModItem.FindStringSubmatch(strings.TrimSpace(part))
+		if len(im) != 3 {
+			return parsedImport{}, false
+		}
+		if firstMod == "" {
+			firstMod = im[1]
+		}
+		switch {
+		case im[2] != "":
+			bindings = append(bindings, im[2])
+		case strings.Contains(im[1], "."):
+			root, _, _ := strings.Cut(im[1], ".")
+			pkgRoots = append(pkgRoots, root)
+		default:
+			bindings = append(bindings, im[1])
+		}
+	}
+	if firstMod == "" {
+		return parsedImport{}, false
+	}
+	return parsedImport{stmt: stmt, sortKey: "0\x00" + firstMod, bindings: bindings, pkgRoots: pkgRoots}, true
+}
+
+func parsePyFromLine(stmt, mod, items string) (parsedImport, bool) {
+	if mod == "__future__" {
+		return parsedImport{}, false
+	}
+	var bindings []string
+	for _, part := range strings.Split(items, ",") {
+		im := rePyNameItem.FindStringSubmatch(strings.TrimSpace(part))
+		if len(im) != 3 {
+			return parsedImport{}, false
+		}
+		if im[2] != "" {
+			bindings = append(bindings, im[2])
+		} else {
+			bindings = append(bindings, im[1])
+		}
+	}
+	return parsedImport{stmt: stmt, sortKey: "1\x00" + mod, bindings: bindings}, len(bindings) > 0
 }
 
 func parseRustImport(stmt string) (parsedImport, bool) {
@@ -381,7 +403,10 @@ func parseRustUsePath(usePath string) ([]string, bool) {
 		return nil, false
 	}
 	segs := strings.Split(prefix, "::")
-	parentName := segs[len(segs)-1]
+	return parseRustGroupList(inner, segs[len(segs)-1])
+}
+
+func parseRustGroupList(inner, parentName string) ([]string, bool) {
 	parts := strings.Split(inner, ",")
 	var bindings []string
 	for i, part := range parts {
@@ -420,8 +445,7 @@ func parseRustSingleUse(usePath string) ([]string, bool) {
 		return []string{alias}, true
 	}
 	segs := strings.Split(mainPath, "::")
-	last := segs[len(segs)-1]
-	return []string{last}, true
+	return []string{segs[len(segs)-1]}, true
 }
 
 func parseRustGroupItem(item, parentName string) (string, bool) {
@@ -487,40 +511,36 @@ func isAppendOnlyPath(filePath string, configured []string) bool {
 // globs). If either side modified or removed existing base lines, it fails
 // closed.
 func (st *fileState) appendBoth(rg *region) ([]string, bool) {
-	if !isAppendOnlyPath(st.path, st.appendOnly) {
-		return nil, false
-	}
-	if len(rg.Ours) == 0 || len(rg.Theirs) == 0 {
+	if !isAppendOnlyPath(st.path, st.appendOnly) || len(rg.Ours) == 0 || len(rg.Theirs) == 0 {
 		return nil, false
 	}
 	eol := detectRegionEOL(rg)
 	if basePrefixMatch(rg.Base, rg.Ours) && basePrefixMatch(rg.Base, rg.Theirs) {
-		oursAdded := rg.Ours[len(rg.Base):]
-		theirsAdded := rg.Theirs[len(rg.Base):]
-		if len(oursAdded) == 0 || len(theirsAdded) == 0 {
+		combined, ok := combineAddedSides(rg.Ours[len(rg.Base):], rg.Theirs[len(rg.Base):], eol)
+		if !ok {
 			return nil, false
 		}
-		out := append([]string{}, rg.Ours[:len(rg.Base)]...)
-		out = appendLinesWithSep(out, oursAdded, eol)
-		if !slices.Equal(oursAdded, theirsAdded) {
-			out = appendLinesWithSep(out, theirsAdded, eol)
-		}
-		return out, true
+		return appendLinesWithSep(append([]string{}, rg.Ours[:len(rg.Base)]...), combined, eol), true
 	}
 	if len(rg.Base) > 0 && baseSuffixMatch(rg.Base, rg.Ours) && baseSuffixMatch(rg.Base, rg.Theirs) {
-		oursAdded := rg.Ours[:len(rg.Ours)-len(rg.Base)]
-		theirsAdded := rg.Theirs[:len(rg.Theirs)-len(rg.Base)]
-		if len(oursAdded) == 0 || len(theirsAdded) == 0 {
+		combined, ok := combineAddedSides(rg.Ours[:len(rg.Ours)-len(rg.Base)], rg.Theirs[:len(rg.Theirs)-len(rg.Base)], eol)
+		if !ok {
 			return nil, false
 		}
-		out := append([]string{}, oursAdded...)
-		if !slices.Equal(oursAdded, theirsAdded) {
-			out = appendLinesWithSep(out, theirsAdded, eol)
-		}
-		out = appendLinesWithSep(out, rg.Base, eol)
-		return out, true
+		return appendLinesWithSep(combined, rg.Base, eol), true
 	}
 	return nil, false
+}
+
+func combineAddedSides(oursAdded, theirsAdded []string, eol string) ([]string, bool) {
+	if len(oursAdded) == 0 || len(theirsAdded) == 0 {
+		return nil, false
+	}
+	out := append([]string{}, oursAdded...)
+	if !slices.Equal(oursAdded, theirsAdded) {
+		out = appendLinesWithSep(out, theirsAdded, eol)
+	}
+	return out, true
 }
 
 func basePrefixMatch(base, side []string) bool {

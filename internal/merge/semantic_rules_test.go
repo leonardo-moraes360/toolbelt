@@ -24,54 +24,57 @@ func runSemanticPair(t *testing.T, file, base, ours, theirs, cfgPath string) (*R
 	return res, dir, err
 }
 
-func TestSemanticLangImportsResolve(t *testing.T) {
-	cases := []struct {
-		name     string
-		file     string
-		base     string
-		ours     string
-		theirs   string
-		wantRule string
-		want     string
-	}{
-		{
-			name:     "ts_imports_sort_and_dedupe",
-			file:     "app.ts",
-			base:     "import { base } from './base';\n\nexport const x = base;\n",
-			ours:     "import { base } from './base';\nimport { zebra } from './zebra';\nimport type { Shared } from './shared';\n\nexport const x = base;\n",
-			theirs:   "import { base } from './base';\nimport alpha from './alpha';\nimport type { Shared } from './shared';\n\nexport const x = base;\n",
-			wantRule: ruleJSImports,
-			want:     "import { base } from './base';\nimport alpha from './alpha';\nimport type { Shared } from './shared';\nimport { zebra } from './zebra';\n\nexport const x = base;\n",
-		},
-		{
-			name:     "js_imports_removal_and_namespace",
-			file:     "index.mjs",
-			base:     "import a from './a';\nimport drop from './drop';\n\nconsole.log(a);\n",
-			ours:     "import a from './a';\nimport * as ns from './ns';\n\nconsole.log(a);\n",
-			theirs:   "import a from './a';\nimport def, { b as b2 } from './b';\n\nconsole.log(a);\n",
-			wantRule: ruleJSImports,
-			want:     "import a from './a';\nimport def, { b as b2 } from './b';\nimport * as ns from './ns';\n\nconsole.log(a);\n",
-		},
-		{
-			name:     "python_imports_import_before_from",
-			file:     "service.py",
-			base:     "import os\n\ndef run():\n    return os.getcwd()\n",
-			ours:     "import os\nfrom zmod import zfn\nimport sys\n\ndef run():\n    return os.getcwd()\n",
-			theirs:   "import os\nfrom amod import afn as a_alias\nimport json\n\ndef run():\n    return os.getcwd()\n",
-			wantRule: rulePyImports,
-			want:     "import os\nimport json\nimport sys\nfrom amod import afn as a_alias\nfrom zmod import zfn\n\ndef run():\n    return os.getcwd()\n",
-		},
-		{
-			name:     "rust_use_blocks",
-			file:     "lib.rs",
-			base:     "use std::fmt;\n\npub fn hi() {}\n",
-			ours:     "use std::fmt;\nuse std::path::PathBuf;\nuse std::io::{Read, Write};\n\npub fn hi() {}\n",
-			theirs:   "use std::fmt;\nuse std::collections::HashMap;\nuse std::io::{Read, Write};\n\npub fn hi() {}\n",
-			wantRule: ruleRustImports,
-			want:     "use std::fmt;\nuse std::collections::HashMap;\nuse std::io::{Read, Write};\nuse std::path::PathBuf;\n\npub fn hi() {}\n",
-		},
-	}
+// langFile wraps an import block with a language-appropriate trailing body so
+// git merge-file places the conflict strictly inside the import header.
+func langFile(header, body string) string { return header + "\n" + body + "\n" }
 
+type importCase struct {
+	name, file, base, ours, theirs, wantRule, want string
+}
+
+func makeImportCase(name, file, baseHdr, oursHdr, theirsHdr, body, rule, wantHdr string) importCase {
+	return importCase{
+		name: name, file: file, wantRule: rule,
+		base:   langFile(baseHdr, body),
+		ours:   langFile(oursHdr, body),
+		theirs: langFile(theirsHdr, body),
+		want:   langFile(wantHdr, body),
+	}
+}
+
+func TestSemanticLangImportsResolve(t *testing.T) {
+	cases := []importCase{
+		makeImportCase("ts_sort_dedupe", "app.ts",
+			"import { base } from './base';\n",
+			"import { base } from './base';\nimport { zebra } from './zebra';\nimport type { Shared } from './shared';\n",
+			"import { base } from './base';\nimport alpha from './alpha';\nimport type { Shared } from './shared';\n",
+			"export const x = base;", ruleJSImports,
+			"import { base } from './base';\nimport alpha from './alpha';\nimport type { Shared } from './shared';\nimport { zebra } from './zebra';\n"),
+		makeImportCase("js_removal_ns", "index.mjs",
+			"import a from './a';\nimport drop from './drop';\n",
+			"import a from './a';\nimport * as ns from './ns';\n",
+			"import a from './a';\nimport def, { b as b2 } from './b';\n",
+			"console.log(a);", ruleJSImports,
+			"import a from './a';\nimport def, { b as b2 } from './b';\nimport * as ns from './ns';\n"),
+		makeImportCase("py_import_before_from", "service.py",
+			"import os\n",
+			"import os\nfrom zmod import zfn\nimport sys\n",
+			"import os\nfrom amod import afn as a_alias\nimport json\n",
+			"x = os.getcwd()", rulePyImports,
+			"import os\nimport json\nimport sys\nfrom amod import afn as a_alias\nfrom zmod import zfn\n"),
+		makeImportCase("py_dotted_same_root", "dotted.py",
+			"import os\n",
+			"import os\nimport foo.baz\n",
+			"import os\nimport foo.bar\n",
+			"x = os.getcwd()", rulePyImports,
+			"import os\nimport foo.bar\nimport foo.baz\n"),
+		makeImportCase("rust_use_blocks", "lib.rs",
+			"use std::fmt;\n",
+			"use std::fmt;\nuse std::path::PathBuf;\nuse std::io::{Read, Write};\n",
+			"use std::fmt;\nuse std::collections::HashMap;\nuse std::io::{Read, Write};\n",
+			"pub fn hi() {}", ruleRustImports,
+			"use std::fmt;\nuse std::collections::HashMap;\nuse std::io::{Read, Write};\nuse std::path::PathBuf;\n"),
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			res, dir, err := runSemanticPair(t, tc.file, tc.base, tc.ours, tc.theirs, "")
@@ -89,92 +92,29 @@ func TestSemanticLangImportsResolve(t *testing.T) {
 }
 
 func TestSemanticLangImportsFailClosed(t *testing.T) {
-	cases := []struct {
-		name   string
-		file   string
-		base   string
-		ours   string
-		theirs string
-	}{
-		{
-			name:   "js_side_effect_import",
-			file:   "app.ts",
-			base:   "import { a } from './a';\n\nexport const x = a;\n",
-			ours:   "import { a } from './a';\nimport './polyfill-a';\n\nexport const x = a;\n",
-			theirs: "import { a } from './a';\nimport './polyfill-b';\n\nexport const x = a;\n",
-		},
-		{
-			name:   "js_multiline_import",
-			file:   "app.ts",
-			base:   "import { a } from './a';\n\nexport const x = a;\n",
-			ours:   "import { a } from './a';\nimport {\n  b,\n} from './b';\n\nexport const x = a;\n",
-			theirs: "import { a } from './a';\nimport { c } from './c';\n\nexport const x = a;\n",
-		},
-		{
-			name:   "js_conflicting_binding",
-			file:   "app.ts",
-			base:   "import { a } from './a';\n\nexport const x = a;\n",
-			ours:   "import { a } from './a';\nimport Foo from './one';\n\nexport const x = a;\n",
-			theirs: "import { a } from './a';\nimport Foo from './two';\n\nexport const x = a;\n",
-		},
-		{
-			name:   "js_comment_directive",
-			file:   "app.ts",
-			base:   "import { a } from './a';\n\nexport const x = a;\n",
-			ours:   "import { a } from './a';\nimport { b } from './b'; // eslint-disable\n\nexport const x = a;\n",
-			theirs: "import { a } from './a';\nimport { c } from './c';\n\nexport const x = a;\n",
-		},
-		{
-			name:   "py_multiline_parens",
-			file:   "mod.py",
-			base:   "import os\n\nx = 1\n",
-			ours:   "import os\nfrom pkg import (\n    a,\n)\n\nx = 1\n",
-			theirs: "import os\nimport sys\n\nx = 1\n",
-		},
-		{
-			name:   "py_wildcard_and_future",
-			file:   "mod.py",
-			base:   "import os\n\nx = 1\n",
-			ours:   "import os\nfrom pkg import *\n\nx = 1\n",
-			theirs: "import os\nimport sys\n\nx = 1\n",
-		},
-		{
-			name:   "py_indented_conditional_import",
-			file:   "mod.py",
-			base:   "if True:\n    import os\n",
-			ours:   "if True:\n    import os\n    import sys\n",
-			theirs: "if True:\n    import os\n    import json\n",
-		},
-		{
-			name:   "py_conflicting_binding",
-			file:   "mod.py",
-			base:   "import os\n\nx = 1\n",
-			ours:   "import os\nfrom pkg1 import helper\n\nx = 1\n",
-			theirs: "import os\nfrom pkg2 import helper\n\nx = 1\n",
-		},
-		{
-			name:   "rust_glob_import",
-			file:   "lib.rs",
-			base:   "use std::fmt;\n\npub fn f() {}\n",
-			ours:   "use std::fmt;\nuse std::io::*;\n\npub fn f() {}\n",
-			theirs: "use std::fmt;\nuse std::fs;\n\npub fn f() {}\n",
-		},
-		{
-			name:   "rust_conflicting_binding",
-			file:   "lib.rs",
-			base:   "use std::fmt;\n\npub fn f() {}\n",
-			ours:   "use std::fmt;\nuse a::Item;\n\npub fn f() {}\n",
-			theirs: "use std::fmt;\nuse b::Item;\n\npub fn f() {}\n",
-		},
-		{
-			name:   "rust_nested_braces",
-			file:   "lib.rs",
-			base:   "use std::fmt;\n\npub fn f() {}\n",
-			ours:   "use std::fmt;\nuse std::{io::{Read, Write}};\n\npub fn f() {}\n",
-			theirs: "use std::fmt;\nuse std::fs;\n\npub fn f() {}\n",
-		},
+	const (
+		jsBase = "import { a } from './a';\n"
+		jsBody = "export const x = a;"
+		pyBase = "import os\n"
+		pyBody = "x = 1"
+		rsBase = "use std::fmt;\n"
+		rsBody = "pub fn f() {}"
+	)
+	cases := []importCase{
+		makeImportCase("js_side_effect", "app.ts", jsBase, jsBase+"import './polyfill-a';\n", jsBase+"import './polyfill-b';\n", jsBody, "", ""),
+		makeImportCase("js_multiline", "app.ts", jsBase, jsBase+"import {\n  b,\n} from './b';\n", jsBase+"import { c } from './c';\n", jsBody, "", ""),
+		makeImportCase("js_conflicting_binding", "app.ts", jsBase, jsBase+"import Foo from './one';\n", jsBase+"import Foo from './two';\n", jsBody, "", ""),
+		makeImportCase("js_comment", "app.ts", jsBase, jsBase+"import { b } from './b'; // eslint-disable\n", jsBase+"import { c } from './c';\n", jsBody, "", ""),
+		makeImportCase("py_multiline", "mod.py", pyBase, pyBase+"from pkg import (\n    a,\n)\n", pyBase+"import sys\n", pyBody, "", ""),
+		makeImportCase("py_wildcard", "mod.py", pyBase, pyBase+"from pkg import *\n", pyBase+"import sys\n", pyBody, "", ""),
+		makeImportCase("py_indented", "mod.py", "if True:\n    import os\n", "if True:\n    import os\n    import sys\n", "if True:\n    import os\n    import json\n", pyBody, "", ""),
+		makeImportCase("py_conflicting_binding", "mod.py", pyBase, pyBase+"from pkg1 import helper\n", pyBase+"from pkg2 import helper\n", pyBody, "", ""),
+		makeImportCase("py_dotted_vs_from_root", "mod.py", pyBase, pyBase+"import foo.bar\n", pyBase+"from other import foo\n", pyBody, "", ""),
+		makeImportCase("py_dotted_vs_alias_root", "mod.py", pyBase, pyBase+"import foo.bar\n", pyBase+"import other as foo\n", pyBody, "", ""),
+		makeImportCase("rust_glob", "lib.rs", rsBase, rsBase+"use std::io::*;\n", rsBase+"use std::fs;\n", rsBody, "", ""),
+		makeImportCase("rust_conflicting_binding", "lib.rs", rsBase, rsBase+"use a::Item;\n", rsBase+"use b::Item;\n", rsBody, "", ""),
+		makeImportCase("rust_nested_braces", "lib.rs", rsBase, rsBase+"use std::{io::{Read, Write}};\n", rsBase+"use std::fs;\n", rsBody, "", ""),
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			res, _, err := runSemanticPair(t, tc.file, tc.base, tc.ours, tc.theirs, "")
@@ -212,21 +152,14 @@ func TestSemanticAppendBoth(t *testing.T) {
 
 	t.Run("jsonl_append_eof_no_trailing_newline", func(t *testing.T) {
 		assertAppendBothPass(t, "events.jsonl",
-			"{\"id\":1}",
-			"{\"id\":1}\n{\"id\":2}",
-			"{\"id\":1}\n{\"id\":3}",
-			"",
+			"{\"id\":1}", "{\"id\":1}\n{\"id\":2}", "{\"id\":1}\n{\"id\":3}", "",
 			"{\"id\":1}\n{\"id\":2}\n{\"id\":3}",
 		)
 	})
 
 	t.Run("changelog_modify_existing_fails_closed", func(t *testing.T) {
 		_, _, err := runSemanticPair(t, "CHANGELOG.md",
-			"# Changelog\n\n- Old entry\n",
-			"# Changelog\n\n- Edited A\n",
-			"# Changelog\n\n- Edited B\n",
-			"",
-		)
+			"# Changelog\n\n- Old entry\n", "# Changelog\n\n- Edited A\n", "# Changelog\n\n- Edited B\n", "")
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected ErrConflict when modifying existing base line, got %v", err)
 		}

@@ -192,27 +192,12 @@ func loadReceipt(top, id string) (*Receipt, error) {
 	if !reReceiptID.MatchString(id) {
 		return nil, fmt.Errorf("invalid receipt id %q (16 hex characters)", id)
 	}
-	dir, err := receiptDir(top)
-	if err != nil {
-		return nil, err
-	}
-	resolvedDir, exists, err := inspectStateDirReadOnly(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, fmt.Errorf("receipt %s not found for this repository (run the prompt proposal first)", id)
-	}
-	_, b, err := readSafeReceiptFile(resolvedDir, id)
+	_, rc, err := openVerifiedReceipt(top, id)
 	if err != nil {
 		var me *Error
 		if errors.As(err, &me) && me.Reason == "receipt_not_found" {
 			return nil, fmt.Errorf("receipt %s not found for this repository (run the prompt proposal first)", id)
 		}
-		return nil, err
-	}
-	rc, err := parseVerifiedReceipt(id, b)
-	if err != nil {
 		return nil, err
 	}
 	if rc.Strategy != string(StrategyPrompt) {

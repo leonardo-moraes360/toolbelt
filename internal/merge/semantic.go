@@ -808,27 +808,7 @@ func (st *fileState) goImports(rg *region) ([]string, bool) {
 // mergeImportSpecs is ours ∪ theirs minus the specs either side removed from
 // base, sorted by import path.
 func mergeImportSpecs(rg *region) []string {
-	keep := map[string]bool{}
-	for _, side := range [][]string{rg.Ours, rg.Theirs} {
-		for _, l := range side {
-			keep[importKey(l)] = true
-		}
-	}
-	for _, side := range [][]string{rg.Ours, rg.Theirs} {
-		have := map[string]bool{}
-		for _, l := range side {
-			have[importKey(l)] = true
-		}
-		for _, b := range rg.Base {
-			if !have[importKey(b)] {
-				delete(keep, importKey(b))
-			}
-		}
-	}
-	specs := make([]string, 0, len(keep))
-	for k := range keep {
-		specs = append(specs, k)
-	}
+	specs := mergeStatementSet(rg)
 	sort.Slice(specs, func(i, j int) bool {
 		if pi, pj := importPath(specs[i]), importPath(specs[j]); pi != pj {
 			return pi < pj

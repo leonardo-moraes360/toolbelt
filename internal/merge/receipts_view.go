@@ -123,22 +123,7 @@ func ShowReceipt(repoDir, id string) (*ReceiptDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := receiptDir(top)
-	if err != nil {
-		return nil, err
-	}
-	resolvedDir, exists, err := inspectStateDirReadOnly(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, reasonErr("receipt_not_found", "receipt %s not found for this repository", id)
-	}
-	resolvedPath, data, err := readSafeReceiptFile(resolvedDir, id)
-	if err != nil {
-		return nil, err
-	}
-	rc, err := parseVerifiedReceipt(id, data)
+	resolvedPath, rc, err := openVerifiedReceipt(top, id)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +136,31 @@ func ShowReceipt(repoDir, id string) (*ReceiptDetail, error) {
 		Redacted:   redacted || pathRedacted,
 		Receipt:    rc,
 	}, nil
+}
+
+// openVerifiedReceipt resolves the repo's state directory read-only, validates
+// path containment and symlink safety, reads id.json and checks its sha256.
+func openVerifiedReceipt(top, id string) (string, *Receipt, error) {
+	dir, err := receiptDir(top)
+	if err != nil {
+		return "", nil, err
+	}
+	resolvedDir, exists, err := inspectStateDirReadOnly(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	if !exists {
+		return "", nil, reasonErr("receipt_not_found", "receipt %s not found for this repository", id)
+	}
+	resolvedPath, data, err := readSafeReceiptFile(resolvedDir, id)
+	if err != nil {
+		return "", nil, err
+	}
+	rc, err := parseVerifiedReceipt(id, data)
+	if err != nil {
+		return "", nil, err
+	}
+	return resolvedPath, rc, nil
 }
 
 func inspectStateDirReadOnly(dir string) (resolvedDir string, exists bool, err error) {
@@ -312,42 +322,27 @@ func redactReceipt(rc *Receipt) bool {
 		&rc.CreatedAt, &rc.Target, &rc.StartSHA, &rc.Strategy, &rc.ResultTree,
 		&rc.Agent.Vendor, &rc.Agent.Output, &rc.Agent.ArgvSHA256, &rc.Agent.TB,
 	)
-	if redactReceiptEntries(rc) {
-		found = true
-	}
-	if redactVerifyOutcome(rc.Verify) {
-		found = true
-	}
-	return found
+	found = redactReceiptEntries(rc) || found
+	return redactVerifyOutcome(rc.Verify) || found
 }
 
 func redactReceiptEntries(rc *Receipt) bool {
 	found := false
 	for i := range rc.Tickets {
-		if redactFields(&rc.Tickets[i].ID, &rc.Tickets[i].Base, &rc.Tickets[i].Head) {
-			found = true
-		}
+		found = redactFields(&rc.Tickets[i].ID, &rc.Tickets[i].Base, &rc.Tickets[i].Head) || found
 	}
 	for i := range rc.Runs {
-		if redactFields(&rc.Runs[i].File, &rc.Runs[i].Reason, &rc.Runs[i].PromptSHA256, &rc.Runs[i].PayloadSHA256) {
-			found = true
-		}
+		found = redactFields(&rc.Runs[i].File, &rc.Runs[i].Reason, &rc.Runs[i].PromptSHA256, &rc.Runs[i].PayloadSHA256) || found
 	}
 	for i := range rc.Resolutions {
 		r := &rc.Resolutions[i]
-		if redactFields(&r.File, &r.Ticket, &r.Commit, &r.Rule, &r.Text) {
-			found = true
-		}
+		found = redactFields(&r.File, &r.Ticket, &r.Commit, &r.Rule, &r.Text) || found
 	}
 	for i := range rc.Unresolved {
 		u := &rc.Unresolved[i]
-		if redactFields(&u.File, &u.Ticket, &u.Commit, &u.Reason) {
-			found = true
-		}
+		found = redactFields(&u.File, &u.Ticket, &u.Commit, &u.Reason) || found
 		for j := range u.Hunks {
-			if redactFields(&u.Hunks[j].Reason, &u.Hunks[j].Rule) {
-				found = true
-			}
+			found = redactFields(&u.Hunks[j].Reason, &u.Hunks[j].Rule) || found
 		}
 	}
 	return found
@@ -359,14 +354,10 @@ func redactVerifyOutcome(v *VerifyOutcome) bool {
 	}
 	found := redactFields(&v.Verdict, &v.ConfigSource, &v.Reason)
 	for i := range v.Warnings {
-		if redactField(&v.Warnings[i]) {
-			found = true
-		}
+		found = redactField(&v.Warnings[i]) || found
 	}
 	for i := range v.Checks {
-		if redactFields(&v.Checks[i].Name, &v.Checks[i].Reason) {
-			found = true
-		}
+		found = redactFields(&v.Checks[i].Name, &v.Checks[i].Reason) || found
 	}
 	return found
 }
