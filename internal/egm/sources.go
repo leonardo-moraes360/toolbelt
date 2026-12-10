@@ -196,6 +196,10 @@ func (c *sourceCtx) filterFS(rels []string) []string {
 			c.skip(rel, "excluded")
 			continue
 		}
+		if isLivingPath(rel, c.doc, c.set) {
+			c.skip(rel, livingReason)
+			continue
+		}
 		fi, why, missing := lstatChain(c.repo.Root, rel)
 		switch {
 		case missing:
@@ -243,11 +247,19 @@ func (c *sourceCtx) checkIndex(ctx context.Context, files []string, ignored map[
 	if len(versioned) == 0 {
 		return nil
 	}
+	return c.includeVersioned(ctx, versioned, idx)
+}
+
+func (c *sourceCtx) includeVersioned(ctx context.Context, versioned []string, idx map[string]IndexEntry) error {
 	hashes, err := c.repo.HashObject(ctx, versioned...)
 	if err != nil {
 		return err
 	}
 	for i, f := range versioned {
+		if isLivingWorktreeFile(c.repo.Root, f, c.doc, c.set.DocGlobs) {
+			c.skip(f, livingReason)
+			continue
+		}
 		if i < len(hashes) && hashes[i] != idx[f].Object {
 			c.out.Unstaged = true
 			c.out.Warnings = append(c.out.Warnings, Warning{Code: "unstaged_source", Path: f, Message: msgUnstaged})
@@ -279,8 +291,12 @@ func (c *sourceCtx) include(f string) {
 	c.addBytes(f, b)
 }
 
-// addBytes applies the redaction and packet rules to a source's bytes.
+// addBytes applies the living-doc, redaction and packet rules to a source's bytes.
 func (c *sourceCtx) addBytes(f string, b []byte) {
+	if isLivingMarkdown(f, c.doc, c.set.DocGlobs, b) {
+		c.skip(f, livingReason)
+		return
+	}
 	red, secret := Redact(string(b))
 	if secret {
 		c.skip(f, "secret_like")

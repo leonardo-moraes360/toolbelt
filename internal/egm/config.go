@@ -62,11 +62,13 @@ type repoEgm struct {
 
 	DocTypes       any `yaml:"doc_types"`
 	RefsIgnore     any `yaml:"refs_ignore"`
+	LivingDocs     any `yaml:"living_docs"`
 	DetailHeadings any `yaml:"detail_headings"`
 
 	DocGlobs            []string `yaml:"doc_globs"`
 	RequireFullCoverage *bool    `yaml:"require_full_coverage"`
 	CleanRounds         *int     `yaml:"clean_rounds"`
+	PostRound1          *string  `yaml:"post_round_1"`
 	Attest              *struct {
 		MinQuotes *int `yaml:"min_quotes"`
 	} `yaml:"attest"`
@@ -135,7 +137,7 @@ func (s *Settings) applyUserOnly(r *repoEgm) {
 		"agent_cmd": r.AgentCmd, "path": r.Path, "env": r.Env, "home": r.Home, "vendor": r.Vendor,
 		"output": r.Output, "tools_disabled": r.ToolsDisabled, "tools_check": r.ToolsCheck,
 		"forbidden_flags": r.ForbiddenFlags, "doc_types": r.DocTypes, "refs_ignore": r.RefsIgnore,
-		"detail_headings": r.DetailHeadings, "receipt": r.Receipt,
+		"living_docs": r.LivingDocs, "detail_headings": r.DetailHeadings, "receipt": r.Receipt,
 	}
 	var present []string
 	for k, v := range keys {
@@ -225,6 +227,7 @@ func (s *Settings) applyPolicy(r *repoEgm) {
 			s.CleanRounds = *r.CleanRounds
 		}
 	}
+	s.applyPostRound1(r)
 	if r.RequireFullCoverage != nil {
 		if *r.RequireFullCoverage {
 			s.RequireFullCoverage = true
@@ -355,5 +358,23 @@ func (s *Settings) applyDriftPolicy(r *repoEgm) {
 		}
 	default:
 		s.untrusted(fmt.Sprintf("egm.drift.ci %q invalid (warn or fail); ignored", *r.Drift.CI))
+	}
+}
+
+// applyPostRound1: egm.post_round_1 is a policy key; the repository can only
+// harden focused -> all, never loosen all -> focused.
+func (s *Settings) applyPostRound1(r *repoEgm) {
+	if r.PostRound1 == nil {
+		return
+	}
+	switch *r.PostRound1 {
+	case PostRound1All:
+		s.PostRound1 = PostRound1All
+	case PostRound1Focused:
+		if s.PostRound1 != PostRound1Focused {
+			s.untrusted("egm.post_round_1 can only harden to all; ignored")
+		}
+	default:
+		s.untrusted(fmt.Sprintf("egm.post_round_1 %q invalid (all or focused); ignored", *r.PostRound1))
 	}
 }

@@ -48,40 +48,60 @@ func colIndex(header []string, names ...string) int {
 	return -1
 }
 
-// ParsePlan returns the rows of the first DetailedRange table with a
+// ParsePlan returns the rows of every DetailedRange table with a
 // File/Arquivo and an Action/Ação column (R13 steps 1–3).
 func ParsePlan(d *Doc) []PlanRow {
 	if !d.HasDetailed() {
 		return nil
 	}
-	for n := d.Detailed[0]; n < d.Detailed[1]; n++ {
-		if d.InFence(n) || !strings.HasPrefix(strings.TrimSpace(d.Lines[n-1]), "|") {
+	return parsePlanRange(d, d.Detailed[0], d.Detailed[1])
+}
+
+// parsePlanRange parses all File/Arquivo + Action/Ação markdown tables within
+// the 1-based inclusive line range [start, end].
+func parsePlanRange(d *Doc, start, end int) []PlanRow {
+	if start < 1 || end < start || start > len(d.Lines) {
+		return nil
+	}
+	if end > len(d.Lines) {
+		end = len(d.Lines)
+	}
+	var out []PlanRow
+	for n := start; n < end; n++ {
+		if d.InFence(n) || d.InFence(n+1) || !strings.HasPrefix(strings.TrimSpace(d.Lines[n-1]), "|") {
 			continue
 		}
 		header := splitRow(d.Lines[n-1])
-		fc, ac := colIndex(header, "File", "Arquivo"), colIndex(header, "Action", "Ação")
+		fc := colIndex(header, "File", "Files", "Arquivo", "Arquivos")
+		ac := colIndex(header, "Action", "Ação")
 		if fc < 0 || ac < 0 || !reTableSep.MatchString(strings.TrimSpace(d.Lines[n])) {
 			continue
 		}
-		return planRows(d, n+2, fc, ac)
+		rows, last := planRows(d, n+2, end, fc, ac)
+		out = append(out, rows...)
+		n = last
 	}
-	return nil
+	return out
 }
 
-func planRows(d *Doc, start, fc, ac int) []PlanRow {
-	var rows []PlanRow
-	for n := start; n <= d.Detailed[1]; n++ {
+func planRows(d *Doc, start, end, fc, ac int) (rows []PlanRow, last int) {
+	last = start - 1
+	for n := start; n <= end; n++ {
+		if d.InFence(n) {
+			break
+		}
 		l := strings.TrimSpace(d.Lines[n-1])
 		if !strings.HasPrefix(l, "|") {
 			break
 		}
+		last = n
 		cells := splitRow(l)
 		if fc >= len(cells) || ac >= len(cells) {
 			continue
 		}
 		rows = append(rows, planRow(n, cells[fc], cells[ac]))
 	}
-	return rows
+	return rows, last
 }
 
 func planRow(line int, cell, action string) PlanRow {
@@ -142,27 +162,98 @@ func expandBraces(s string) (paths []string, problem string) {
 	}
 }
 
-// createExempt returns the paths and directories a refs-exist reference may
-// point at without existing yet: the plan's Create paths and their parents
-// (for a glob, the prefix before the first *).
-func createExempt(rows []PlanRow) map[string]bool {
-	ex := map[string]bool{}
+// planExempt tracks paths planned for creation by Create rows in plan tables:
+// exact paths and their parent directories, created directory subtrees (trailing
+// "/"), glob patterns, and testdata/ subtrees under packages being created.
+type planExempt struct {
+	exact   map[string]bool
+	dirs    []string
+	globs   []string
+	pkgDirs map[string]bool
+}
+
+func newPlanExempt(rows []PlanRow) *planExempt {
+	pe := &planExempt{exact: map[string]bool{}, pkgDirs: map[string]bool{}}
 	for _, r := range rows {
 		if !strings.EqualFold(r.Action, "Create") {
 			continue
 		}
 		for _, p := range r.Paths {
-			if i := strings.Index(p, "*"); i >= 0 {
-				p = p[:i]
-			}
-			p = strings.TrimSuffix(p, "/")
-			for p != "." && p != "" {
-				ex[p] = true
-				p = path.Dir(p)
-			}
+			pe.add(p)
 		}
 	}
-	return ex
+	return pe
+}
+
+func (e *planExempt) add(p string) {
+	if strings.Contains(p, "**") {
+		return
+	}
+	isDir := strings.HasSuffix(p, "/")
+	rel, why := cleanRel("", p)
+	if why != "" {
+		return
+	}
+	if i := strings.Index(rel, "*"); i >= 0 {
+		if path.Dir(rel[:i+1]) == "." {
+			return // reject root-level globs like "*" or "*.go"
+		}
+		e.globs = append(e.globs, rel)
+		e.addAncestors(strings.TrimSuffix(rel[:i], "/"))
+		return
+	}
+	clean := strings.TrimSuffix(rel, "/")
+	if clean == "" || clean == "." {
+		return
+	}
+	e.addAncestors(clean)
+	if isDir {
+		e.dirs = append(e.dirs, clean)
+		return
+	}
+	if parent := path.Dir(clean); parent != "." && parent != "" {
+		e.pkgDirs[parent] = true
+	}
+}
+
+func (e *planExempt) addAncestors(p string) {
+	for p != "." && p != "" && p != "/" {
+		e.exact[p] = true
+		p = path.Dir(p)
+	}
+}
+
+func (e *planExempt) matches(rel string) bool {
+	if e == nil {
+		return false
+	}
+	p := strings.TrimSuffix(rel, "/")
+	if e.exact[p] {
+		return true
+	}
+	for _, dir := range e.dirs {
+		if p == dir || strings.HasPrefix(p, dir+"/") {
+			return true
+		}
+	}
+	for _, g := range e.globs {
+		if MatchGlob(g, p) {
+			return true
+		}
+	}
+	for pd := range e.pkgDirs {
+		td := pd + "/testdata"
+		if p == td || strings.HasPrefix(p, td+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// createExempt returns the exact paths and ancestor directories a refs-exist
+// reference may point at without existing yet.
+func createExempt(rows []PlanRow) map[string]bool {
+	return newPlanExempt(rows).exact
 }
 
 type planCheck struct {

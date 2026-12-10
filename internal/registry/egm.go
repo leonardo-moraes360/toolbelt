@@ -16,10 +16,11 @@ func registerEgmTools() {
 		InputSchema: &InputSchema{
 			Type: "object",
 			Properties: map[string]Property{
-				"cwd":    {Type: "string", Description: "Absolute directory; doc resolves against it (default: the server's working directory)"},
-				"doc":    {Type: "string", Description: "Document path"},
-				"at":     {Type: "string", Description: "Gate mode: evaluates the document, sources and config at this commit"},
-				"strict": {Type: "boolean", Description: "PASS_PARTIAL gives exit_code 1", Default: false},
+				"cwd":          {Type: "string", Description: "Absolute directory; doc resolves against it (default: the server's working directory)"},
+				"doc":          {Type: "string", Description: "Document path"},
+				"at":           {Type: "string", Description: "Gate mode: evaluates the document, sources and config at this commit"},
+				"strict":       {Type: "boolean", Description: "PASS_PARTIAL gives exit_code 1", Default: false},
+				"clean_rounds": {Type: "integer", Description: "Consecutive clean rounds required to converge (0 uses egm.clean_rounds)"},
 			},
 			Required: []string{"doc"},
 		},
@@ -31,8 +32,9 @@ func registerEgmTools() {
 		InputSchema: &InputSchema{
 			Type: "object",
 			Properties: map[string]Property{
-				"cwd": {Type: "string", Description: "Absolute directory; doc resolves against it (default: the server's working directory)"},
-				"doc": {Type: "string", Description: "Document path"},
+				"cwd":          {Type: "string", Description: "Absolute directory; doc resolves against it (default: the server's working directory)"},
+				"doc":          {Type: "string", Description: "Document path"},
+				"clean_rounds": {Type: "integer", Description: "Consecutive clean rounds required to converge (0 uses egm.clean_rounds)"},
 			},
 			Required: []string{"doc"},
 		},
@@ -76,7 +78,7 @@ func handleEgmStatus(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.At, o.Strict = StringArg(args, "at"), BoolArg(args, "strict", false)
+	o.At, o.Strict, o.CleanRounds = StringArg(args, "at"), BoolArg(args, "strict", false), IntArg(args, "clean_rounds", 0)
 	return egm.Status(ctx, &o)
 }
 
@@ -101,5 +103,6 @@ func handleEgmReceipt(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	o.CleanRounds = IntArg(args, "clean_rounds", 0)
 	return egm.WriteReceipt(ctx, &o)
 }

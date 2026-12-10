@@ -1024,6 +1024,11 @@
       "tier": "experimental",
       "flags": [
         {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
+        },
+        {
           "name": "dry-run",
           "type": "bool",
           "default": "false"
@@ -1042,7 +1047,14 @@
     },
     {
       "path": "tb egm receipt",
-      "tier": "experimental"
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
+        }
+      ]
     },
     {
       "path": "tb egm resolve",
@@ -1085,6 +1097,11 @@
       "tier": "experimental",
       "flags": [
         {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
+        },
+        {
           "name": "dry-run",
           "type": "bool",
           "default": "false"
@@ -1114,6 +1131,11 @@
           "name": "at",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
         },
         {
           "name": "strict",

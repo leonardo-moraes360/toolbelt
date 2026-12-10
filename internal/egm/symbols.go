@@ -47,6 +47,35 @@ func DocCites(docRel, text string) (cites []SymbolCite, plain map[string]bool) {
 	return docCitesWith(docRel, text, nil)
 }
 
+type citeCollector struct {
+	docRel string
+	doc    *Doc
+	set    *Settings
+	plain  map[string]bool
+	seen   map[string]bool
+	cites  []SymbolCite
+}
+
+func (cc *citeCollector) visit(base, raw string, line int, cur markerState) {
+	raw, frag, _ := strings.Cut(raw, "#")
+	rel, why := cleanRel(base, raw)
+	if why != "" || rel == cc.docRel || !strings.HasSuffix(rel, ".go") {
+		return
+	}
+	if refExemption(cc.doc.Lines[line-1], rel, cc.set, nil, cur) != "" {
+		return
+	}
+	if !symbolFrag(frag) {
+		cc.plain[rel] = true
+		return
+	}
+	c := SymbolCite{Path: rel, Name: frag, Line: line}
+	if !cc.seen[c.Key()] {
+		cc.seen[c.Key()] = true
+		cc.cites = append(cc.cites, c)
+	}
+}
+
 // docCitesWith is DocCites without the citations the refs checker exempts
 // (the example marker on the line, egm.refs_ignore): they are not verified,
 // hashed or scoped. A nil set applies only the marker.
@@ -54,39 +83,30 @@ func docCitesWith(docRel, text string, set *Settings) (cites []SymbolCite, plain
 	if set == nil {
 		set = &Settings{}
 	}
-	plain = map[string]bool{}
-	seen := map[string]bool{}
-	lines := strings.Split(text, "\n")
-	visit := func(base, raw string, line int) {
-		raw, frag, _ := strings.Cut(raw, "#")
-		rel, why := cleanRel(base, raw)
-		if why != "" || rel == docRel || !strings.HasSuffix(rel, ".go") {
-			return
-		}
-		if refExemption(lines[line-1], rel, set, nil) != "" {
-			return
-		}
-		if !symbolFrag(frag) {
-			plain[rel] = true
-			return
-		}
-		c := SymbolCite{Path: rel, Name: frag, Line: line}
-		if !seen[c.Key()] {
-			seen[c.Key()] = true
-			cites = append(cites, c)
-		}
+	cc := &citeCollector{
+		docRel: docRel,
+		doc:    ParseDoc(text, nil),
+		set:    set,
+		plain:  map[string]bool{},
+		seen:   map[string]bool{},
 	}
-	for i, l := range lines {
+	docDir := path.Dir(docRel)
+	var ms markerState
+	for i, l := range cc.doc.Lines {
+		n := i + 1
+		if !cc.doc.InFence(n) {
+			ms.update(l)
+		}
 		for _, h := range graph.CollectMDLinks(l) {
-			visit(path.Dir(docRel), h, i+1)
+			cc.visit(docDir, h, n, ms)
 		}
 		for _, s := range SpanCandidates(l) {
 			if !strings.HasSuffix(s, "/") {
-				visit("", s, i+1)
+				cc.visit("", s, n, ms)
 			}
 		}
 	}
-	return cites, plain
+	return cc.cites, cc.plain
 }
 
 // symbolLookup is the outcome of resolving a name in a file's symbols.

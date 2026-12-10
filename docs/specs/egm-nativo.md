@@ -346,7 +346,7 @@ The result goes in `docs/campo/dogfood.md` (PT and EN).
 
   | Checker | Partially covers (`deterministic` engine) | Severity | Checks |
   |---------|-------------------------------------------|----------|--------|
-  | `refs-exist` | codebase-details | `major` | Each R7 candidate (b) that contains `/` goes through steps 1 to 5 of `resolveSource`. Those that leave the root or cross a symlink are ignored, without saying whether they exist. The rest must exist **in the index** (interactive mode) or **in the `<rev>` tree** (gate mode), as a file or as a directory that contains versioned files. Ignores: paths under `.toolbelt/` or `.git/`; the plan's `Create` paths, after expanding `{a,b}`, and the directories that contain them (on a line with a glob, the prefix before the first `*`); whatever matches `egm.refs_ignore` (default `refs/**`); lines with `<!-- tb:egm-example -->`. Each exemption (marker or `Create`) is listed in `report.json` under `exemptions`. |
+  | `refs-exist` | codebase-details | `major` | Each R7 candidate (b) that contains `/` goes through steps 1 to 5 of `resolveSource`. Those that leave the root or cross a symlink are ignored, without saying whether they exist. The rest must exist **in the index** (interactive mode) or **in the `<rev>` tree** (gate mode), as a file or as a directory that contains versioned files. Ignores: paths under `.toolbelt/`, `.git/` or vault internal directories (`.obsidian/`, `.trash/`); the plan's `Create` paths (across every `File`/`Action` table in DetailedRange, after expanding `{a,b}`, rejecting `**`, root globs and invalid paths, including created directory subtrees, glob matches, parent directories and sibling `testdata/` under planned packages); whatever matches `egm.refs_ignore` (default `refs/**`); lines with `<!-- tb:egm-example -->` or `<!-- tb:egm-planned -->` (and `:start`/`:end` blocks outside inline code and code fences). Each exemption (marker or `Create`) is listed in `report.json` under `exemptions`. |
   | `required-sections` | structural | `major` | Headings required by the structural standard; either of the two languages is enough |
   | `plan-files-listed` | implementation-readiness | `major` | The parsing described below; only with DetailedRange |
 
@@ -358,7 +358,7 @@ The result goes in `docs/campo/dogfood.md` (PT and EN).
   | `adr` | `## Status`; `## Contexto` ou `## Context`; `## Decisão` ou `## Decision`; `## Consequências` ou `## Consequences`; `## Alternativas Consideradas` ou `## Alternatives Considered` |
 
   `plan-files-listed` parsing:
-  1. Uses the first table of the DetailedRange that has an `Arquivo`/`File` column and an `Ação`/`Action` column.
+  1. Reads every table in DetailedRange (outside code fences) that has a `File`/`Files`/`Arquivo`/`Arquivos` column and an `Action`/`Ação` column.
   2. Reads only the `Arquivo`/`File` column, and only the single-backtick spans.
   3. The text `(+ docs/pt-BR/)` outside backticks, in a cell, is a directive: it generates the `docs/pt-BR/…` mirror of each `docs/…` path in that cell.
   4. Every path in the column, before and after the expansions, goes through steps 1 to 5 of `resolveSource`. An absolute path or one outside the root becomes a `major` finding, without querying the filesystem. The per-component `Lstat` stops at the first nonexistent component, which is accepted. `{a,b}` expands to at most 64 paths per cell, and `**` is not accepted. With `Modify`, a `*` must match some versioned file under the prefix directory before the `*`, with `ls-files` in interactive mode and `ls-tree -r` in gate mode (R4c), with at most 1000 entries. With `Create`, the path cannot already exist in the index (or in the tree, in gate mode); if it does, it becomes a `nit` finding.
@@ -415,10 +415,10 @@ The result goes in `docs/campo/dogfood.md` (PT and EN).
 
 **Matching, lineage and state**
 
-- R18 (comparison functions): `normalize(msg)` lowercases, strips accents and punctuation, collapses whitespace, removes the stopwords in `internal/egm/stopwords.txt` and cuts each token to its first `egm.match.stem` runes (default 4; 0 keeps whole words).
-  - `sim(a,b)` is the Jaccard of the `normalize` tokens.
+- R18 (comparison functions): `normalize(msg)` splits CamelCase boundaries, lowercases, strips accents and punctuation, collapses whitespace, removes the stopwords in `internal/egm/stopwords.txt` and single-rune tokens, and cuts each token to its first `egm.match.stem` runes (default 4; 0 keeps whole words). `ExtractEntities(msg)` extracts code identifiers (backtick spans, `snake_case`, `CamelCase`, dotted symbols and their leaves) and structured IDs (`R10`, `T-G1`, `CUJ-7`).
+  - `sim(a,b)` is the Jaccard of the unified normalized tokens and extracted entities.
   - `region(a,b)` holds when both have the same `heading` and, if both have `lines`, the gap between the ranges, `max(0, max(a₁,b₁) − min(a₂,b₂))`, is at most `egm.match.gap` (default 3). The scope of an existing lineage is mapped to the current snapshot first (R20).
-  - Defaults calibrated in R0 over `internal/egm/testdata/paraphrases.json` (dogfood #31): `sim` 0.23 with `stem` 4 gives about 3% wrong merges and 24% missed matches on the corpus (20% from the wording alone; 4 of the 87 paraphrased pairs sit under different headings, which `region` never merges, dogfood #34), and, tuned on one document and tested on the other, 22–24% missed and 4–7% wrong merges, both above the targets. A line-overlap threshold had no effect and was dropped. Missed matches show up as duplicate lineages, which cost rounds but never hide a finding.
+  - Defaults calibrated over `internal/egm/testdata/paraphrases.json` (dogfood #31, #34): with `sim` 0.23 and `stem` 4, the entity-augmented Jaccard achieves 3.1% wrong merges (<= 5%) and 17.2% missed matches (< 20%) across all 87 paraphrased pairs (5 of which sit under different headings that `region` never merges). Missed matches show up as duplicate lineages, which cost rounds but never hide a finding.
   - A link declared by the reviewer (`same_as`) and a list of other reviewers' lineages in the prompt were tried in R0 and dropped: reviewers never used them (dogfood #33).
 - R19 (merge): lineages of another owner with a lower severity than the finding are not candidates. A new finding is an occurrence of the first candidate, in `F-<k>` order, with `sim ≥ egm.match.sim` and `region`; otherwise it merges with new findings of the same round that meet the same conditions; otherwise it is new.
 
@@ -530,10 +530,10 @@ The result goes in `docs/campo/dogfood.md` (PT and EN).
 
   | Command | Flags |
   |---------|-------|
-  | `tb egm review <doc>` | `--engine`, `--reviewers`, `--dry-run`, `--restart` |
-  | `tb egm loop next <doc>` | `--engine`, `--reviewers`, `--dry-run` |
+  | `tb egm review <doc>` | `--engine`, `--reviewers`, `--dry-run`, `--restart`, `--clean-rounds` |
+  | `tb egm loop next <doc>` | `--engine`, `--reviewers`, `--dry-run`, `--clean-rounds` |
   | `tb egm resolve <doc>` | those of R28 |
-  | `tb egm status <doc>` | `--at <rev>`, `--strict` |
+  | `tb egm status <doc>` | `--at <rev>`, `--strict`, `--clean-rounds` |
 
   - **`review`:** creates round 1 of the first cycle. If state already exists, it suggests `loop next` or `--restart`.
   - **`--restart`:** opens a new cycle, keeping the lineages, with cap and budget reset, and downgrades that cycle. It always requires the `content` to have changed since the last round, so each restart costs an edit. The budget stays bounded per content version.
@@ -577,10 +577,10 @@ The result goes in `docs/campo/dogfood.md` (PT and EN).
   **Limit keys:** `max_agent_runs`, `max_rounds`, `max_parallel`, `timeout_per_reviewer`, `max_source_bytes`, `max_packet_bytes` and `max_stdout_bytes`. The repository can only **lower** these values. A repository value above the user config value (or the default) is capped to it, and tb emits `config_untrusted`.
 
   **Policy keys:** the repository can only **harden**.
-  - `clean_rounds`, `attest.min_quotes`, `match.sim`, and `match.stem` (with 0, whole words, counting as above any other value) only go up; `match.gap` only goes down.
+  - `clean_rounds`, `attest.min_quotes`, `match.sim`, and `match.stem` (with 0, whole words, counting as above any other value) only go up; `match.gap` only goes down; `post_round_1` only hardens `focused` → `all`.
   - `require_full_coverage` only becomes `true`.
   - `doc_globs` only gains items, and the repository's items apply only to the gate selection (R33), not to the source exclusion (R7).
-  - `doc_types`, `refs_ignore` and `detail_headings` come only from the user config.
+  - `doc_types`, `refs_ignore`, `living_docs` and `detail_headings` come only from the user config.
   - Values that loosen are ignored with `config_untrusted`.
   - In gate mode, the repository config comes from the `head` blob, under this same rule.
 
@@ -611,11 +611,13 @@ egm:
   doc_types: {"docs/adr/**": adr}   # rest → spec
   detail_headings: ["## Detailed Implementation Plan", "## Plano de Implementação Detalhado", "## Implementation Plan"]
   refs_ignore: ["refs/**"]
+  living_docs: ["docs/campo/**", "CHANGELOG.md"]   # user-only; excluded from content hash and drift (dogfood #39)
   match: {sim: 0.23, stem: 4, gap: 3}   # 0 < sim ≤ 1; stem ≥ 0; gap ≥ 0 (lines)
   attest: {min_quotes: 3}    # ≥ 1
   require_full_coverage: false
   max_rounds: 8              # ≥ 1, per cycle
   clean_rounds: 2            # 1 ≤ clean_rounds ≤ max_rounds
+  post_round_1: all          # all | focused (repo can only harden focused → all)
   max_agent_runs: 120        # ≥ 1, per cycle
   max_source_bytes: 65536
   max_packet_bytes: 409600
