@@ -409,6 +409,8 @@ Subcommands:
   search    Searches invariants
   check     Checks the integrity of the invariants file
   init      Creates default anti-cheat invariants
+  snapshot  (experimental) Extracts mechanical pre-compaction state snapshot (ADR-010)
+  retention (experimental) Measures post-compaction invariant retention in a summary (ADR-010)
 ```
 
 Notas que não são invariantes ficam no vault Markdown: ver [`tb vault`](#tb-vault--vault-markdown-fase-ab). As invariantes nunca são espelhadas lá ([ADR-016](adr/016-vault-fase-a.md)).
@@ -466,7 +468,34 @@ Flags:
 
 `mem check` **falha fechado**: arquivo ausente/ilegível/corrompido, SHA divergente, IDs ausentes ou regra não avaliável (id/categoria/regra vazios) → exit ≠ 0. Não cria defaults automaticamente (use `tb mem init`).
 
-**Redação:** `show`/`list`/`search` (texto e `--json`) e payloads MCP equivalentes mascaram padrões comuns (`ghp_`/`gho_`/`github_pat_`, `AKIA…`, PEM private key, `Bearer`, `xox*`, `*_TOKEN=`) com `[REDACTED]`.
+**`tb mem snapshot` (experimental, ADR-010 §2):**
+
+```bash
+tb mem snapshot [flags]
+
+Flags:
+  --save <path>       Write snapshot output to a file path instead of stdout
+  --expect-sha <sha>  Expected SHA256 of .toolbelt/invariants.yaml
+  --max-files <n>     Maximum changed git file paths to include (default: 100)
+```
+
+Extrai um snapshot compacto, determinístico e com segredos redatados diretamente do disco e do git (zero LLM): invariantes ativas fixadas (verificando integridade antes — falha fechado se ausente/corrompido/adulterado), branch git + SHA curto de `HEAD` + arquivos staged/unstaged/untracked (limitados por `--max-files`), tickets ativos/abertos em `.toolbelt/tickets/` quando presentes, e notas `decision` ativas do Vault cujos `refs:` tocam arquivos alterados quando `.toolbelt/vault/` existe. Emite Markdown compacto por padrão ou envelope JSON `mem-snapshot/1.0` com `--json`.
+
+**`tb mem retention` (experimental, ADR-010 / Compact-Bench):**
+
+```bash
+tb mem retention [flags]
+
+Flags:
+  --file <path>       Path to compacted summary or handoff document
+  --text <string>     Inline compacted summary text to check
+  --min-rate <float>  Minimum retention rate in [0, 1] (default: 1.0; 0 for informational)
+  --expect-sha <sha>  Expected SHA256 of .toolbelt/invariants.yaml
+```
+
+Mede deterministicamente a retenção de restrições pós-compactação das invariantes ativas (não aposentadas) em `.toolbelt/invariants.yaml` contra um resumo compactado ou documento de handoff (fornecido via `--file`, `--text` ou stdin; `--file` e `--text` são mutuamente exclusivos). Classifica cada invariante ativa como `retained` (match limitado por ID, match exato de regra ou sobreposição normalizada de tokens) vs `missing`, redige segredos antes do matching e sai com `0` quando `retention_rate >= --min-rate` ou `1` quando abaixo (imprimindo o relatório ou envelope JSON `mem-retention/1.0` uma única vez).
+
+**Redação:** `show`/`list`/`search`/`snapshot`/`retention` (texto e `--json`) e payloads MCP equivalentes mascaram segredos (`ghp_`/`gho_`/`github_pat_`, `AKIA…`, `sk-ant-`/`sk-`, PEM private key, `Bearer`, `xox*`, `*_TOKEN=`/`*_KEY=`/`*_SECRET=`/`*_PASSWORD=`) com `[REDACTED]`.
 
 **Histórico:** mudanças forçadas em protegidas são append-only em `.toolbelt/invariants_history.jsonl` (quem, quando, motivo, valor antigo).
 
@@ -492,6 +521,11 @@ tb mem retire inv-123 --force --reason "substituída por ADR"
 tb mem check
 tb mem init
 tb mem init --json
+tb mem snapshot
+tb mem snapshot --json --max-files 50
+tb mem snapshot --save /tmp/pre-compact.md
+tb mem retention --file /tmp/handoff.md --min-rate 1.0
+tb mem retention --text "Pinned inv-123" --min-rate 0 --json
 ```
 
 > Soft-retire mantém a entrada no YAML; `list`/`search`/`check` omitem retired a menos que `--all`.
@@ -2169,6 +2203,7 @@ Transporte unix/tcp e flags `--socket`/`--port`/`--tls-*` são planejados; hoje 
 | `tb_version` | `tb version` | |
 | `tb_run` | — | `sh -c` com timeout dentro do sandbox Landlock (ver [sandbox do `tb_run` no MCP](#sandbox-do-tb_run-no-mcp)); env filtrado; args `env`/`pass_env` (arrays); `cwd` precisa estar dentro do repositório |
 | `tb_mem_add` / `tb_mem_list` / `tb_mem_show` / `tb_mem_edit` / `tb_mem_retire` / `tb_mem_search` / `tb_mem_check` / `tb_mem_init` | `tb mem …` | arg opcional `cwd`; `ref`/`all` (boolean; strings legadas ok) onde aplicável |
+| `tb_mem_snapshot` / `tb_mem_retention` | `tb mem snapshot` / `tb mem retention` | `[experimental]`, somente leitura (`annReadOnly`); snapshot aceita `cwd`/`expect_sha`/`max_files` (`mem-snapshot/1.0`); retention aceita `text` ou `file`, `min_rate`, `expect_sha`, `cwd` (`mem-retention/1.0`) |
 | `tb_verify_run` | `tb verify run` | `ruler` (lista separada por vírgulas: `tests`, `coverage`, `visual`); args espelham flags + `env`/`pass_env`, incluindo `coverage_cmd`, `coverage_pattern`, `min_coverage` (número), `typecheck_cmd`, `no_typecheck` (boolean), `checks` (array de `{name, cmd}`), `skip_checks` (array de nomes), `no_checks` (boolean) |
 | `tb_review` | `tb review` | ticket/base/head/approved_sha/approved_base/require_approved_sha/reviewers/standards |
 | `tb_drift` | `tb drift` | retorna `{drift, has_drift, pinned_approval}` (`checked` explícito); `approved_sha`/`approved_base` |
@@ -2485,7 +2520,7 @@ Todo documento JSON que o `tb` imprime no stdout com `--json`, e todo corpo de r
 | `workspace/1.0` | `tb workspace *` (uma lista é `{"v", "workspaces": [...]}`) |
 | `merge/1.0` | `tb merge`, `tb_merge` |
 
-Os comandos experimentais carimbam `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0` e `watchdog-alerts/1.0` pela mesma regra (não congelados; `tb watchdog alerts` e `tb_watchdog_alerts` são `{"v", "alerts": [...]}`; `tb_router_status` é `router-status/1.0`); as saídas de bus, egm, vault, red, blue, lab e bench ainda não são carimbadas. Envelopes que já tinham `v` o mantêm na própria versão (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
+Os comandos experimentais carimbam `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `mem-snapshot/1.0` e `mem-retention/1.0` pela mesma regra (não congelados; `tb watchdog alerts` e `tb_watchdog_alerts` são `{"v", "alerts": [...]}`; `tb_router_status` é `router-status/1.0`); as saídas de bus, egm, vault, red, blue, lab e bench ainda não são carimbadas. Envelopes que já tinham `v` o mantêm na própria versão (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
 
 Arquivos em disco usam um `version` inteiro: `.toolbelt/graph.json` (cache derivado: um arquivo sem `version` ou com outra é descartado e reconstruído pelo próximo `tb graph index`, ou aparece como `stale: true` via MCP) e `.toolbelt/tickets/TKT-*.yaml` (`version: 1` opcional, ausente vale 1; uma versão mais nova é recusada, nunca reescrita: como os tickets são carregados juntos, um ticket com versão mais nova faz todo comando de ticket que varre o diretório falhar, com um erro que nomeia o arquivo e a versão, até o `tb` ser atualizado).
 

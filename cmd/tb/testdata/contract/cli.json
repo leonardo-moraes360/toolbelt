@@ -1475,6 +1475,32 @@
       ]
     },
     {
+      "path": "tb mem retention",
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "expect-sha",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "min-rate",
+          "type": "float64",
+          "default": "1"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
       "path": "tb mem retire",
       "tier": "stable",
       "flags": [
@@ -1504,6 +1530,27 @@
     {
       "path": "tb mem show",
       "tier": "stable"
+    },
+    {
+      "path": "tb mem snapshot",
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "expect-sha",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "max-files",
+          "type": "int",
+          "default": "100"
+        },
+        {
+          "name": "save",
+          "type": "string",
+          "default": ""
+        }
+      ]
     },
     {
       "path": "tb merge",

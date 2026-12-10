@@ -4,7 +4,7 @@
 
 ## Status
 
-accepted (entregue: `tb mem`, `.toolbelt/invariants.yaml`, `tb mem check` fail-closed; a compactação híbrida segue em aberto)
+accepted (entregue: `tb mem`, `.toolbelt/invariants.yaml`, `tb mem check` fail-closed; compactação híbrida experimental entregue via `tb mem snapshot` / `tb_mem_snapshot` e `tb mem retention` / `tb_mem_retention`)
 
 ## Contexto
 
@@ -87,6 +87,10 @@ retenção_invariantes = (invariantes preservados após N compactações) / (inv
 ```
 
 **Meta**: 100% de retenção (por design, já que invariantes não passam pela compactação).
+
+**Superfície CLI e MCP (experimental):**
+- `tb mem snapshot` (`tb_mem_snapshot`, envelope `mem-snapshot/1.0`): extrator mecânico determinístico com redação de segredos que verifica a integridade de `.toolbelt/invariants.yaml` (fail-closed) e agrupa invariantes ativas, estado da árvore git (branch, SHA curto de `HEAD`, caminhos staged/unstaged/untracked limitados), tickets abertos e notas `decision` ativas do Vault compatíveis.
+- `tb mem retention` (`tb_mem_retention`, envelope `mem-retention/1.0`): verificador determinístico de retenção Compact-Bench que avalia um resumo compactado ou documento de handoff contra todas as invariantes ativas (ID, regra exata ou sobreposição normalizada de tokens) com redação de segredos e enforcement de `--min-rate` (padrão `1.0`).
 
 ## Consequências
 
