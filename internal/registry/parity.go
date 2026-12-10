@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/config"
+	tbgit "github.com/leonardo-moraes360/toolbelt/internal/git"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
@@ -204,7 +205,7 @@ func registerVerifyTools() {
 				"dry_run":          {Type: "boolean", Description: "Shows the plan without running", Default: false},
 				"max_iter":         {Type: "integer", Description: "Maximum iterations", Default: 0},
 				"timeout":          {Type: "string", Description: "Timeout", Default: "10m"},
-				"ruler":            {Type: "string", Description: "Rulers, comma-separated: tests|coverage|visual (visual runs alone; an unknown name is an error)", Default: "tests"},
+				"ruler":            {Type: "string", Description: "Rulers, comma-separated: tests|coverage|visual (composable; an unknown name is an error)", Default: "tests"},
 				"typecheck_cmd":    {Type: "string", Description: "Typecheck command (empty to skip)"},
 				"no_typecheck":     {Type: "boolean", Description: "Skips typecheck_cmd", Default: false},
 				"checks":           checksProperty,
@@ -213,8 +214,9 @@ func registerVerifyTools() {
 				"coverage_cmd":     coverageCmdProperty,
 				"coverage_pattern": coveragePatternProperty,
 				"min_coverage":     minCoverageProperty,
-				"manifest":         {Type: "string", Description: "Visual manifest"},
-				"threshold":        {Type: "number", Description: "Threshold visual", Default: 0.95},
+				"manifest":         {Type: "string", Description: "Visual manifest (.toolbelt/screens.yaml)"},
+				"determinism":      {Type: "string", Description: "Visual determinism config (.toolbelt/determinism.yaml or .toolbelt/visual/determinism.yaml)"},
+				"threshold":        {Type: "number", Description: "Visual similarity threshold", Default: 0.95},
 				"skip_unavailable": {Type: "boolean", Description: "Graceful skip if ruler is unavailable", Default: true},
 				"env": {
 					Type:        "array",
@@ -324,7 +326,7 @@ func registerStackTools() {
 				"lint_cmd":             {Type: "string", Description: "verify: lint command (empty to skip)"},
 				"no_build":             {Type: "boolean", Description: "verify: skips build_cmd", Default: false},
 				"no_lint":              {Type: "boolean", Description: "verify: skips lint_cmd", Default: false},
-				"ruler":                {Type: "string", Description: "verify: rulers, comma-separated (tests|coverage; visual is refused here)", Default: "tests"},
+				"ruler":                {Type: "string", Description: "verify: rulers, comma-separated (tests|coverage|visual; opt-in composable)", Default: "tests"},
 				"typecheck_cmd":        {Type: "string", Description: "verify: typecheck command (empty to skip)"},
 				"no_typecheck":         {Type: "boolean", Description: "verify: skips typecheck_cmd", Default: false},
 				"checks":               checksProperty,
@@ -333,6 +335,10 @@ func registerStackTools() {
 				"coverage_cmd":         coverageCmdProperty,
 				"coverage_pattern":     coveragePatternProperty,
 				"min_coverage":         minCoverageProperty,
+				"manifest":             {Type: "string", Description: "verify: visual screens manifest (.toolbelt/screens.yaml)"},
+				"determinism":          {Type: "string", Description: "verify: visual determinism config (.toolbelt/determinism.yaml or .toolbelt/visual/determinism.yaml)"},
+				"threshold":            {Type: "number", Description: "verify: visual similarity threshold", Default: 0.95},
+				"skip_unavailable":     {Type: "boolean", Description: "verify: graceful skip if visual browser/refs/screens are unavailable", Default: true},
 				"dry_run":              {Type: "boolean", Description: "verify: shows the plan without running", Default: false},
 				"max_iter":             {Type: "integer", Description: "verify: maximum iterations", Default: 0},
 				"timeout":              {Type: "string", Description: "verify: timeout", Default: "10m"},
@@ -618,12 +624,61 @@ func verifyConfigFromArgs(cwd string, args map[string]any) (verify.Config, error
 		return cfg, err
 	}
 	cfg.EnvPass = append(cfg.EnvPass, pass...)
+	manifest, determinism, err := visualPathsFromArgs(cwd, args)
+	if err != nil {
+		return cfg, err
+	}
 	cfg.Visual = &verify.VisualConfig{
-		Manifest:  StringArg(args, "manifest"),
-		Threshold: FloatArg(args, "threshold", 0.95),
-		SkipOK:    BoolArg(args, "skip_unavailable", true),
+		Manifest:    manifest,
+		Determinism: determinism,
+		Threshold:   FloatArg(args, "threshold", 0.95),
+		SkipOK:      BoolArg(args, "skip_unavailable", true),
 	}
 	return cfg, nil
+}
+
+func visualPathsFromArgs(cwd string, args map[string]any) (manifest, determinism string, err error) {
+	manifest = StringArg(args, "manifest")
+	determinism = StringArg(args, "determinism")
+	if err := validateVisualRepoPath(cwd, "manifest", manifest); err != nil {
+		return "", "", err
+	}
+	if err := validateVisualRepoPath(cwd, "determinism", determinism); err != nil {
+		return "", "", err
+	}
+	return manifest, determinism, nil
+}
+
+// validateVisualRepoPath ensures MCP visual config arguments cannot point
+// outside the repository root to bypass base-ref anchoring.
+func validateVisualRepoPath(cwd, argName, raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	root := tbgit.Toplevel(cwd)
+	top, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(top); err == nil {
+		top = resolved
+	}
+	target := raw
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(cwd, target)
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(absTarget)); err == nil {
+		absTarget = filepath.Join(parent, filepath.Base(absTarget))
+	}
+	rel, err := filepath.Rel(top, absTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("%s path %q must stay inside the repository", argName, raw)
+	}
+	return nil
 }
 
 // verifyOverridesFromArgs reads the command arguments shared by
@@ -920,13 +975,7 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ticket := StringArg(args, "ticket")
-	if ticket == "" {
-		ticket = "rd.md"
-	}
-	if !filepath.IsAbs(ticket) {
-		ticket = filepath.Join(cwd, ticket)
-	}
+	ticket := resolveStackTicketArg(cwd, args)
 	vo, err := verifyOverridesFromArgs(args)
 	if err != nil {
 		return nil, err
@@ -935,55 +984,75 @@ func handleStack(ctx context.Context, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	visualManifest, visualDeterminism, err := visualPathsFromArgs(cwd, args)
+	if err != nil {
+		return nil, err
+	}
 	opts := &stack.Options{
-		RepoDir:            cwd,
-		Base:               base,
-		Head:               head,
-		Worktree:           worktree,
-		Ops:                ops,
-		FailFast:           BoolArg(args, "fail_fast", false),
-		Jobs:               IntArg(args, "jobs", 0),
-		Ticket:             ticket,
-		ApprovedSHA:        StringArg(args, "approved_sha"),
-		ApprovedBase:       StringArg(args, "approved_base"),
-		RequireApprovedSHA: requireApprovedSHAArg(args),
-		WarnOnly:           BoolArg(args, "warn_only", false),
-		TestCmd:            StringArg(args, "test_cmd"),
-		HiddenTestCmd:      StringArg(args, "hidden_test_cmd"),
-		BuildCmd:           StringArg(args, "build_cmd"),
-		LintCmd:            StringArg(args, "lint_cmd"),
-		BuildCmdSet:        HasArg(args, "build_cmd"),
-		LintCmdSet:         HasArg(args, "lint_cmd"),
-		NoBuild:            BoolArg(args, "no_build", false),
-		NoLint:             BoolArg(args, "no_lint", false),
-		Ruler:              StringArg(args, "ruler"),
-		TypecheckCmd:       vo.TypecheckCmd.Cmd,
-		TypecheckCmdSet:    vo.TypecheckCmd.Set,
-		NoTypecheck:        vo.NoTypecheck,
-		Checks:             vo.Checks,
-		SkipChecks:         vo.SkipChecks,
-		NoChecks:           vo.NoChecks,
-		CoverageCmd:        vo.CoverageCmd.Cmd,
-		CoverageCmdSet:     vo.CoverageCmd.Set,
-		CoveragePattern:    vo.CoveragePattern.Cmd,
-		CoveragePatternSet: vo.CoveragePattern.Set,
-		MinCoverage:        vo.MinCoverage,
-		DryRun:             BoolArg(args, "dry_run", false),
-		MaxIter:            IntArg(args, "max_iter", 0),
-		Timeout:            timeout,
-		Reviewers:          IntArg(args, "reviewers", 0),
-		Standards:          StringSliceArg(args, "standards", nil),
-		EnvAllow:           StringSliceArg(args, "env", nil),
-		EnvPass:            pass,
-		EgmDocs:            StringSliceArg(args, "egm_docs", nil),
-		Strict:             BoolArg(args, "strict", false),
-		EgmMode:            StringArg(args, "egm_mode"),
-		EgmConfig:          StringArg(args, "egm_config"),
-		EgmAllowOffline:    BoolArg(args, "egm_allow_offline", false),
-		VerifySandbox:      verifySandbox,
-		TrustedEnvPassOnly: true,
+		RepoDir:                  cwd,
+		Base:                     base,
+		Head:                     head,
+		Worktree:                 worktree,
+		Ops:                      ops,
+		FailFast:                 BoolArg(args, "fail_fast", false),
+		Jobs:                     IntArg(args, "jobs", 0),
+		Ticket:                   ticket,
+		ApprovedSHA:              StringArg(args, "approved_sha"),
+		ApprovedBase:             StringArg(args, "approved_base"),
+		RequireApprovedSHA:       requireApprovedSHAArg(args),
+		WarnOnly:                 BoolArg(args, "warn_only", false),
+		TestCmd:                  StringArg(args, "test_cmd"),
+		HiddenTestCmd:            StringArg(args, "hidden_test_cmd"),
+		BuildCmd:                 StringArg(args, "build_cmd"),
+		LintCmd:                  StringArg(args, "lint_cmd"),
+		BuildCmdSet:              HasArg(args, "build_cmd"),
+		LintCmdSet:               HasArg(args, "lint_cmd"),
+		NoBuild:                  BoolArg(args, "no_build", false),
+		NoLint:                   BoolArg(args, "no_lint", false),
+		Ruler:                    StringArg(args, "ruler"),
+		TypecheckCmd:             vo.TypecheckCmd.Cmd,
+		TypecheckCmdSet:          vo.TypecheckCmd.Set,
+		NoTypecheck:              vo.NoTypecheck,
+		Checks:                   vo.Checks,
+		SkipChecks:               vo.SkipChecks,
+		NoChecks:                 vo.NoChecks,
+		CoverageCmd:              vo.CoverageCmd.Cmd,
+		CoverageCmdSet:           vo.CoverageCmd.Set,
+		CoveragePattern:          vo.CoveragePattern.Cmd,
+		CoveragePatternSet:       vo.CoveragePattern.Set,
+		MinCoverage:              vo.MinCoverage,
+		VisualManifest:           visualManifest,
+		VisualDeterminism:        visualDeterminism,
+		VisualThreshold:          FloatArg(args, "threshold", 0.95),
+		VisualSkipUnavailable:    BoolArg(args, "skip_unavailable", true),
+		VisualSkipUnavailableSet: HasArg(args, "skip_unavailable"),
+		DryRun:                   BoolArg(args, "dry_run", false),
+		MaxIter:                  IntArg(args, "max_iter", 0),
+		Timeout:                  timeout,
+		Reviewers:                IntArg(args, "reviewers", 0),
+		Standards:                StringSliceArg(args, "standards", nil),
+		EnvAllow:                 StringSliceArg(args, "env", nil),
+		EnvPass:                  pass,
+		EgmDocs:                  StringSliceArg(args, "egm_docs", nil),
+		Strict:                   BoolArg(args, "strict", false),
+		EgmMode:                  StringArg(args, "egm_mode"),
+		EgmConfig:                StringArg(args, "egm_config"),
+		EgmAllowOffline:          BoolArg(args, "egm_allow_offline", false),
+		VerifySandbox:            verifySandbox,
+		TrustedEnvPassOnly:       true,
 	}
 	return stack.Run(ctx, opts)
+}
+
+func resolveStackTicketArg(cwd string, args map[string]any) string {
+	ticket := StringArg(args, "ticket")
+	if ticket == "" {
+		ticket = "rd.md"
+	}
+	if !filepath.IsAbs(ticket) {
+		return filepath.Join(cwd, ticket)
+	}
+	return ticket
 }
 
 func resolveStackRefsArg(args map[string]any) (base, head string, worktree bool, err error) {

@@ -1685,6 +1685,10 @@
             "type": "string",
             "description": "Repository directory"
           },
+          "determinism": {
+            "type": "string",
+            "description": "verify: visual determinism config (.toolbelt/determinism.yaml or .toolbelt/visual/determinism.yaml)"
+          },
           "dry_run": {
             "type": "boolean",
             "description": "verify: shows the plan without running",
@@ -1739,6 +1743,10 @@
           "lint_cmd": {
             "type": "string",
             "description": "verify: lint command (empty to skip)"
+          },
+          "manifest": {
+            "type": "string",
+            "description": "verify: visual screens manifest (.toolbelt/screens.yaml)"
           },
           "max_iter": {
             "type": "integer",
@@ -1804,7 +1812,7 @@
           },
           "ruler": {
             "type": "string",
-            "description": "verify: rulers, comma-separated (tests|coverage; visual is refused here)",
+            "description": "verify: rulers, comma-separated (tests|coverage|visual; opt-in composable)",
             "default": "tests"
           },
           "skip_checks": {
@@ -1813,6 +1821,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "skip_unavailable": {
+            "type": "boolean",
+            "description": "verify: graceful skip if visual browser/refs/screens are unavailable",
+            "default": true
           },
           "standards": {
             "type": "array",
@@ -1829,6 +1842,11 @@
           "test_cmd": {
             "type": "string",
             "description": "verify: visible tests"
+          },
+          "threshold": {
+            "type": "number",
+            "description": "verify: visual similarity threshold",
+            "default": 0.95
           },
           "ticket": {
             "type": "string",
@@ -2359,6 +2377,10 @@
             "type": "string",
             "description": "Repository directory"
           },
+          "determinism": {
+            "type": "string",
+            "description": "Visual determinism config (.toolbelt/determinism.yaml or .toolbelt/visual/determinism.yaml)"
+          },
           "dry_run": {
             "type": "boolean",
             "description": "Shows the plan without running",
@@ -2385,7 +2407,7 @@
           },
           "manifest": {
             "type": "string",
-            "description": "Visual manifest"
+            "description": "Visual manifest (.toolbelt/screens.yaml)"
           },
           "max_iter": {
             "type": "integer",
@@ -2434,7 +2456,7 @@
           },
           "ruler": {
             "type": "string",
-            "description": "Rulers, comma-separated: tests|coverage|visual (visual runs alone; an unknown name is an error)",
+            "description": "Rulers, comma-separated: tests|coverage|visual (composable; an unknown name is an error)",
             "default": "tests"
           },
           "skip_checks": {
@@ -2455,7 +2477,7 @@
           },
           "threshold": {
             "type": "number",
-            "description": "Threshold visual",
+            "description": "Visual similarity threshold",
             "default": 0.95
           },
           "timeout": {

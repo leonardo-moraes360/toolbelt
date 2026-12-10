@@ -205,10 +205,11 @@ func TestParseRulers(t *testing.T) {
 		{"coverage", []string{"coverage"}, false},
 		{"coverage,tests", []string{"tests", "coverage"}, false},
 		{"tests,coverage,tests", []string{"tests", "coverage"}, false},
-		{"coverage,visual", nil, true},
+		{"coverage,visual", []string{"coverage", "visual"}, false},
 		{"tests,", nil, true},
-		{"visual,tests", nil, true},
-		{"tests,visual", nil, true},
+		{"visual,tests", []string{"tests", "visual"}, false},
+		{"tests,visual", []string{"tests", "visual"}, false},
+		{"visual,coverage,tests", []string{"tests", "coverage", "visual"}, false},
 	}
 	for _, c := range cases {
 		got, err := ParseRulers(c.in)

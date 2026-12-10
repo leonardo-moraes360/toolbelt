@@ -14,7 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"github.com/leonardo-moraes360/toolbelt/internal/git"
+	"github.com/leonardo-moraes360/toolbelt/internal/gitref"
+	"github.com/leonardo-moraes360/toolbelt/internal/guard"
+	"github.com/leonardo-moraes360/toolbelt/internal/sandbox"
 )
 
 const (
@@ -23,19 +26,31 @@ const (
 )
 
 type VisualConfig struct {
-	Manifest   string
-	Threshold  float64
-	CaptureDir string
-	SkipOK     bool
+	Manifest    string
+	Determinism string
+	Threshold   float64
+	CaptureDir  string
+	SkipOK      bool
+	BaseRef     string
+	HeadRef     string
+	Worktree    bool
+	DryRun      bool
+	EnvAllow    []string
+	EnvPass     []string
+	Sandbox     *SandboxOptions
 }
 
 type ScreenSpec struct {
-	Name       string            `yaml:"name"`
-	Route      string            `yaml:"route"`
-	Modes      []string          `yaml:"modes"`
-	Viewport   []int             `yaml:"viewport"`
-	References map[string]string `yaml:"references"`
-	URL        string            `yaml:"url"`
+	Name           string            `yaml:"name"`
+	Route          string            `yaml:"route"`
+	Modes          []string          `yaml:"modes"`
+	Viewport       []int             `yaml:"viewport"`
+	References     map[string]string `yaml:"references"`
+	URL            string            `yaml:"url"`
+	Masks          []MaskSpec        `yaml:"masks,omitempty"`
+	WCAG           *WCAGScreenConfig `yaml:"wcag,omitempty"`
+	ExpectedHeight int               `yaml:"expected_height,omitempty"`
+	AllowOverflow  bool              `yaml:"allow_overflow,omitempty"`
 }
 
 type ScreensManifest struct {
@@ -48,24 +63,37 @@ type ScreensManifest struct {
 }
 
 type ScreenResult struct {
-	Screen     string  `json:"screen"`
-	Mode       string  `json:"mode"`
-	Similarity float64 `json:"similarity"`
-	SizeMatch  bool    `json:"size_match"`
-	Passed     bool    `json:"passed"`
-	Skipped    bool    `json:"skipped,omitempty"`
-	SkipReason string  `json:"skip_reason,omitempty"`
-	Capture    string  `json:"capture,omitempty"`
-	Reference  string  `json:"reference,omitempty"`
+	Screen         string          `json:"screen"`
+	Mode           string          `json:"mode"`
+	Similarity     float64         `json:"similarity"`
+	SizeMatch      bool            `json:"size_match"`
+	Passed         bool            `json:"passed"`
+	Skipped        bool            `json:"skipped,omitempty"`
+	SkipReason     string          `json:"skip_reason,omitempty"`
+	Capture        string          `json:"capture,omitempty"`
+	Reference      string          `json:"reference,omitempty"`
+	MaskedPixels   int             `json:"masked_pixels,omitempty"`
+	MaskCoverage   float64         `json:"mask_coverage,omitempty"`
+	WCAGViolations []WCAGViolation `json:"wcag_violations,omitempty"`
 }
 
 type VisualReport struct {
-	Verdict    Verdict        `json:"verdict"`
-	Skipped    bool           `json:"skipped"`
-	SkipReason string         `json:"skip_reason,omitempty"`
-	Threshold  float64        `json:"threshold"`
-	Screens    []ScreenResult `json:"screens"`
-	Browser    string         `json:"browser,omitempty"`
+	Verdict        Verdict                   `json:"verdict"`
+	Skipped        bool                      `json:"skipped"`
+	SkipReason     string                    `json:"skip_reason,omitempty"`
+	Reason         string                    `json:"reason,omitempty"`
+	Threshold      float64                   `json:"threshold"`
+	Screens        []ScreenResult            `json:"screens"`
+	Browser        string                    `json:"browser,omitempty"`
+	Determinism    *VisualDeterminismSummary `json:"determinism,omitempty"`
+	Findings       []VisualFinding           `json:"findings,omitempty"`
+	WCAGViolations []WCAGViolation           `json:"wcag_violations,omitempty"`
+	Guard          *guard.CheckResult        `json:"guard,omitempty"`
+	HeadSHA        string                    `json:"head_sha,omitempty"`
+	WorkDir        string                    `json:"workdir,omitempty"`
+	DryRun         bool                      `json:"dry_run,omitempty"`
+	Plan           *Plan                     `json:"plan,omitempty"`
+	Warnings       []string                  `json:"warnings,omitempty"`
 }
 
 func LoadScreensManifest(path string) (*ScreensManifest, error) {
@@ -73,14 +101,7 @@ func LoadScreensManifest(path string) (*ScreensManifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	var m ScreensManifest
-	if err := yaml.Unmarshal(data, &m); err != nil {
-		return nil, err
-	}
-	if m.Thresholds.MinSimilarity == 0 {
-		m.Thresholds.MinSimilarity = DefaultSimilarityThreshold
-	}
-	return &m, nil
+	return parseScreensManifest(data)
 }
 
 func FindHeadlessBrowser() (string, error) {
@@ -104,41 +125,195 @@ func FindHeadlessBrowser() (string, error) {
 	return "", fmt.Errorf("headless browser unavailable")
 }
 
-func RunVisual(ctx context.Context, repo string, cfg VisualConfig) (*VisualReport, error) {
-	cfg = normalizeVisualConfig(repo, cfg)
+func RunVisual(ctx context.Context, repo string, cfg VisualConfig) (*VisualReport, error) { //nolint:gocritic // value signature kept for API compatibility
+	normalizeVisualConfig(repo, &cfg)
 	report := &VisualReport{
 		Threshold: cfg.Threshold,
 		Verdict:   VerdictFail,
 		Screens:   []ScreenResult{},
 	}
 
+	baseSHA, headSHA, err := resolveVisualRefs(repo, &cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	det, detFindings, err := LoadVisualDeterminism(repo, baseSHA, headSHA, cfg.Determinism, cfg.Worktree)
+	if err != nil {
+		return nil, err
+	}
+	report.Determinism = det.Summary()
+	report.Findings = append(report.Findings, detFindings...)
+
+	manifest, manifestMissing, manifestFindings, err := loadAndVerifyManifest(repo, baseSHA, headSHA, &cfg, det)
+	if err != nil {
+		return nil, err
+	}
+	report.Findings = deduplicateFindings(append(report.Findings, manifestFindings...))
+
+	// Anti-cheat and mask-policy findings always fail closed before browser
+	// availability or dry-run can turn them into SKIPPED.
+	if len(report.Findings) > 0 {
+		report.Verdict = VerdictFail
+		report.Skipped = false
+		report.Reason = report.Findings[0].Message
+		return report, nil
+	}
+
+	if manifest != nil && manifest.Thresholds.MinSimilarity > 0 {
+		report.Threshold = manifest.Thresholds.MinSimilarity
+	}
+	if cfg.DryRun {
+		return visualDryRunReport(repo, &cfg, det, manifest, report), nil
+	}
+	return executeVisualCapture(ctx, repo, &cfg, det, manifest, manifestMissing, report)
+}
+
+func executeVisualCapture(
+	ctx context.Context,
+	repo string,
+	cfg *VisualConfig,
+	det *VisualDeterminism,
+	manifest *ScreensManifest,
+	manifestMissing bool,
+	report *VisualReport,
+) (*VisualReport, error) {
+	if cfg.Sandbox != nil {
+		if err := ValidateSandbox(repo, cfg.Sandbox); err != nil {
+			return nil, err
+		}
+	}
 	browser, err := FindHeadlessBrowser()
 	if err != nil {
 		return skipVisual(report, err.Error(), cfg.SkipOK), nil
 	}
 	report.Browser = browser
 
-	manifest, err := LoadScreensManifest(cfg.Manifest)
-	if err != nil {
-		if os.IsNotExist(err) && cfg.SkipOK {
+	if manifestMissing {
+		if cfg.SkipOK {
 			return skipVisual(report, "screen manifest missing", true), nil
 		}
-		return nil, err
-	}
-	if manifest.Thresholds.MinSimilarity > 0 {
-		report.Threshold = manifest.Thresholds.MinSimilarity
+		return nil, os.ErrNotExist
 	}
 	if err := os.MkdirAll(cfg.CaptureDir, 0o755); err != nil {
 		return nil, err
 	}
 
-	allPass, err := runVisualScreens(ctx, browser, repo, cfg, manifest, report)
+	allPass, err := runVisualScreens(ctx, browser, repo, cfg, det, manifest, report)
 	if err != nil {
 		return nil, err
 	}
-	aggregateVisualSkipped(report)
-	report.Verdict = visualVerdict(report.Skipped, allPass, cfg.SkipOK)
+	finalizeVisualReport(report, allPass, cfg.SkipOK)
 	return report, nil
+}
+
+func resolveVisualRefs(repo string, cfg *VisualConfig) (baseSHA, headSHA string, err error) {
+	if cfg.BaseRef != "" {
+		baseSHA, err = gitref.ResolveBase(repo, cfg.BaseRef)
+		if err != nil {
+			return "", "", err
+		}
+	} else if isGitRepoWithCommits(repo) {
+		baseSHA, err = gitref.Resolve(repo, "HEAD")
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if cfg.HeadRef != "" && cfg.HeadRef != guard.WorktreeRef && baseSHA != "" {
+		headSHA, err = gitref.Resolve(repo, cfg.HeadRef)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	return baseSHA, headSHA, nil
+}
+
+func isGitRepoWithCommits(dir string) bool {
+	if _, err := git.Output(dir, "rev-parse", "--git-dir"); err != nil {
+		return false
+	}
+	_, err := git.Output(dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	return err == nil
+}
+
+func loadAndVerifyManifest(repo, baseSHA, headSHA string, cfg *VisualConfig, det *VisualDeterminism) (*ScreensManifest, bool, []VisualFinding, error) {
+	wtManifest, err := LoadScreensManifest(cfg.Manifest)
+	missing := false
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, false, nil, err
+		}
+		missing = true
+	}
+	effective, findings, err := CheckBaseManifestIntegrity(repo, baseSHA, headSHA, cfg.Manifest, cfg.Worktree, wtManifest)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	if effective != nil {
+		for i := range effective.Screens {
+			s := &effective.Screens[i]
+			if len(s.Masks) == 0 {
+				continue
+			}
+			vw, vh := screenViewport(s, det)
+			_, _, _, mFindings := ValidateMasks(s.Name, s.Masks, vw, vh, det.MaxMaskCoverage)
+			findings = append(findings, mFindings...)
+		}
+	}
+	return effective, missing, findings, nil
+}
+
+func visualDryRunReport(repo string, cfg *VisualConfig, det *VisualDeterminism, manifest *ScreensManifest, report *VisualReport) *VisualReport {
+	report.DryRun = true
+	report.Verdict = VerdictSkipped
+	report.Skipped = true
+	report.Reason = "dry-run: plan generated without executing"
+	cmds := map[string]string{
+		"visual_manifest": cfg.Manifest,
+	}
+	if det != nil && det.SourcePath != "" {
+		cmds["visual_determinism"] = det.SourcePath
+	}
+	if manifest != nil {
+		cmds["visual_screens"] = fmt.Sprintf("%d", len(manifest.Screens))
+	}
+	report.Plan = &Plan{Dir: repo, Commands: cmds}
+	return report
+}
+
+func finalizeVisualReport(report *VisualReport, allPass, skipOK bool) {
+	report.Findings = deduplicateFindings(report.Findings)
+	if len(report.Findings) > 0 || len(report.WCAGViolations) > 0 {
+		allPass = false
+	}
+	aggregateVisualSkipped(report)
+	if len(report.Findings) > 0 || len(report.WCAGViolations) > 0 {
+		report.Skipped = false
+	}
+	report.Verdict = visualVerdict(report.Skipped, allPass, skipOK)
+	if report.Verdict != VerdictPass && report.Verdict != VerdictSkipped && report.Reason == "" {
+		report.Reason = visualFailureReason(report)
+	}
+}
+
+func visualFailureReason(rep *VisualReport) string {
+	if len(rep.Findings) > 0 {
+		return rep.Findings[0].Message
+	}
+	if len(rep.WCAGViolations) > 0 {
+		return rep.WCAGViolations[0].Message
+	}
+	for i := range rep.Screens {
+		s := &rep.Screens[i]
+		if !s.Skipped && !s.Passed {
+			return fmt.Sprintf("visual screen %s/%s similarity %.2f%% below threshold %.2f%%",
+				s.Screen, s.Mode, s.Similarity*100, rep.Threshold*100)
+		}
+	}
+	if rep.SkipReason != "" {
+		return rep.SkipReason
+	}
+	return "visual verification failed"
 }
 
 func aggregateVisualSkipped(report *VisualReport) {
@@ -149,8 +324,8 @@ func aggregateVisualSkipped(report *VisualReport) {
 		}
 		return
 	}
-	for _, s := range report.Screens {
-		if !s.Skipped {
+	for i := range report.Screens {
+		if !report.Screens[i].Skipped {
 			return
 		}
 	}
@@ -173,17 +348,17 @@ func visualVerdict(skipped, allPass, skipOK bool) Verdict {
 	return VerdictFail
 }
 
-func normalizeVisualConfig(repo string, cfg VisualConfig) VisualConfig {
+func normalizeVisualConfig(repo string, cfg *VisualConfig) {
 	if cfg.Threshold <= 0 {
 		cfg.Threshold = DefaultSimilarityThreshold
 	}
+	baseDir := repoToplevel(repo)
 	if cfg.Manifest == "" {
-		cfg.Manifest = filepath.Join(repo, ".toolbelt", "screens.yaml")
+		cfg.Manifest = filepath.Join(baseDir, ".toolbelt", "screens.yaml")
 	}
 	if cfg.CaptureDir == "" {
-		cfg.CaptureDir = filepath.Join(repo, ".toolbelt", "captures")
+		cfg.CaptureDir = filepath.Join(baseDir, ".toolbelt", "captures")
 	}
-	return cfg
 }
 
 func skipVisual(report *VisualReport, reason string, skipOK bool) *VisualReport {
@@ -196,14 +371,26 @@ func skipVisual(report *VisualReport, reason string, skipOK bool) *VisualReport 
 		report.Verdict = VerdictSkipped
 	} else {
 		report.Verdict = VerdictFail
+		report.Reason = reason
 	}
 	return report
+}
+
+func screenViewport(screen *ScreenSpec, det *VisualDeterminism) (width, height int) {
+	if screen != nil && len(screen.Viewport) >= 2 && screen.Viewport[0] > 0 && screen.Viewport[1] > 0 {
+		return screen.Viewport[0], screen.Viewport[1]
+	}
+	if det != nil && det.Viewport[0] > 0 && det.Viewport[1] > 0 {
+		return det.Viewport[0], det.Viewport[1]
+	}
+	return defaultVisualWidth, defaultVisualHeight
 }
 
 func runVisualScreens(
 	ctx context.Context,
 	browser, repo string,
-	cfg VisualConfig,
+	cfg *VisualConfig,
+	det *VisualDeterminism,
 	manifest *ScreensManifest,
 	report *VisualReport,
 ) (bool, error) {
@@ -215,11 +402,13 @@ func runVisualScreens(
 			modes = []string{"light"}
 		}
 		for _, mode := range modes {
-			sr, err := checkScreen(ctx, browser, repo, cfg.CaptureDir, manifest.BaseURL, screen, mode, report.Threshold)
+			sr, screenFindings, err := checkScreen(ctx, browser, repo, cfg, det, manifest.BaseURL, screen, mode, report.Threshold)
 			if err != nil {
 				return false, err
 			}
 			report.Screens = append(report.Screens, *sr)
+			report.Findings = append(report.Findings, screenFindings...)
+			report.WCAGViolations = append(report.WCAGViolations, sr.WCAGViolations...)
 			if !sr.Skipped && !sr.Passed {
 				allPass = false
 			}
@@ -230,28 +419,21 @@ func runVisualScreens(
 
 func checkScreen(
 	ctx context.Context,
-	browser, repo, captureDir, baseURL string,
+	browser, repo string,
+	cfg *VisualConfig,
+	det *VisualDeterminism,
+	baseURL string,
 	screen *ScreenSpec,
 	mode string,
 	threshold float64,
-) (*ScreenResult, error) {
-	refPath := ""
-	if screen.References != nil {
-		refPath = screen.References[mode]
-	}
-	if refPath == "" {
-		refPath = filepath.Join("references", screen.Name+"-"+mode+".png")
-	}
-	if !filepath.IsAbs(refPath) {
-		refPath = filepath.Join(repo, refPath)
-	}
-
+) (*ScreenResult, []VisualFinding, error) {
+	refPath := resolveScreenReference(repo, screen, mode)
 	res := &ScreenResult{Screen: screen.Name, Mode: mode, Reference: refPath}
 	if _, err := os.Stat(refPath); err != nil {
 		res.Skipped = true
 		res.SkipReason = "reference missing"
 		res.Passed = true
-		return res, nil
+		return res, nil, nil
 	}
 
 	url := screen.URL
@@ -262,45 +444,97 @@ func checkScreen(
 		res.Skipped = true
 		res.SkipReason = "URL/base_url missing for capture"
 		res.Passed = true
-		return res, nil
+		return res, nil, nil
 	}
 
-	capturePath := filepath.Join(captureDir, screen.Name+"-"+mode+".png")
-	vw, vh := 1280, 720
-	if len(screen.Viewport) >= 2 {
-		vw, vh = screen.Viewport[0], screen.Viewport[1]
-	}
-	if err := captureScreenshot(ctx, browser, url, capturePath, vw, vh); err != nil {
+	capturePath := filepath.Join(cfg.CaptureDir, screen.Name+"-"+mode+".png")
+	vw, vh := screenViewport(screen, det)
+	if err := captureScreenshot(ctx, repo, browser, url, capturePath, vw, vh, cfg, det); err != nil {
+		if IsSandboxError(err) {
+			return nil, nil, err
+		}
 		res.Skipped = true
 		res.SkipReason = "capture failed: " + err.Error()
 		res.Passed = true
-		return res, nil
+		return res, nil, nil
 	}
 	res.Capture = capturePath
 
-	sim, sizeMatch, err := ComparePNG(refPath, capturePath)
-	if err != nil {
-		return nil, err
-	}
-	res.Similarity = sim
-	res.SizeMatch = sizeMatch
-	res.Passed = sim >= threshold
-	return res, nil
+	return evaluateCapturedScreen(res, screen, mode, refPath, capturePath, threshold, det)
 }
 
-func captureScreenshot(ctx context.Context, browser, url, outPath string, width, height int) error {
+func resolveScreenReference(repo string, screen *ScreenSpec, mode string) string {
+	refPath := ""
+	if screen.References != nil {
+		refPath = screen.References[mode]
+	}
+	if refPath == "" {
+		refPath = filepath.Join("references", screen.Name+"-"+mode+".png")
+	}
+	if !filepath.IsAbs(refPath) {
+		refPath = filepath.Join(repoToplevel(repo), refPath)
+	}
+	return refPath
+}
+
+func evaluateCapturedScreen(
+	res *ScreenResult,
+	screen *ScreenSpec,
+	mode, refPath, capturePath string,
+	threshold float64,
+	det *VisualDeterminism,
+) (*ScreenResult, []VisualFinding, error) {
+	maxCov := DefaultMaxMaskCoverage
+	if det != nil && det.MaxMaskCoverage > 0 {
+		maxCov = det.MaxMaskCoverage
+	}
+	cmp, maskFindings, err := ComparePNGWithMasks(refPath, capturePath, screen.Masks, maxCov)
+	if err != nil {
+		return nil, nil, err
+	}
+	res.Similarity = cmp.Similarity
+	res.SizeMatch = cmp.SizeMatch
+	res.MaskedPixels = cmp.MaskedPixels
+	res.MaskCoverage = cmp.MaskCoverage
+
+	var findings []VisualFinding
+	for _, f := range maskFindings {
+		f.Screen = screen.Name
+		f.Mode = mode
+		findings = append(findings, f)
+	}
+
+	if screen.WCAG != nil && len(screen.WCAG.Regions) > 0 {
+		_, violations, werr := AuditPNGContrast(capturePath, screen.Name, mode, screen.WCAG)
+		if werr != nil {
+			return nil, nil, werr
+		}
+		res.WCAGViolations = violations
+		for i := range violations {
+			findings = append(findings, VisualFinding{
+				Type:     VisualFindingWCAGContrast,
+				Severity: "error",
+				Screen:   screen.Name,
+				Mode:     mode,
+				Message:  violations[i].Message,
+			})
+		}
+	}
+
+	res.Passed = cmp.Similarity >= threshold && len(findings) == 0
+	return res, findings, nil
+}
+
+func captureScreenshot(ctx context.Context, repo, browser, url, outPath string, width, height int, cfg *VisualConfig, det *VisualDeterminism) error {
+	args := BuildBrowserArgs(det, url, outPath, width, height)
+	env := BuildVisualEnv(os.Environ(), cfg.EnvAllow, cfg.EnvPass, det)
+	if cfg.Sandbox != nil {
+		return captureScreenshotInSandbox(ctx, repo, browser, args, env, outPath, cfg.Sandbox)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	args := []string{
-		"--headless=new",
-		"--disable-gpu",
-		"--no-sandbox",
-		"--hide-scrollbars",
-		fmt.Sprintf("--window-size=%d,%d", width, height),
-		"--screenshot=" + outPath,
-		url,
-	}
 	cmd := exec.CommandContext(ctx, browser, args...) //nolint:gosec // locally detected browser
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, truncate(string(out), 200))
@@ -311,38 +545,64 @@ func captureScreenshot(ctx context.Context, browser, url, outPath string, width,
 	return nil
 }
 
-func ComparePNG(refPath, capturePath string) (similarity float64, sizeMatch bool, err error) {
-	ref, err := decodePNG(refPath)
+func captureScreenshotInSandbox(ctx context.Context, repo, browser string, args, env []string, outPath string, sbOpts *SandboxOptions) error {
+	root, dir, err := sandboxRootAndDir(repo)
 	if err != nil {
-		return 0, false, err
+		return &SandboxError{Err: err}
 	}
-	capImg, err := decodePNG(capturePath)
+	tmp, err := os.MkdirTemp("", "tb-visual-tmp-")
 	if err != nil {
-		return 0, false, err
+		return &SandboxError{Err: err}
 	}
-	rb := ref.Bounds()
-	cb := capImg.Bounds()
-	sizeMatch = rb.Dx() == cb.Dx() && rb.Dy() == cb.Dy()
-
-	w := maxInt(rb.Dx(), cb.Dx())
-	h := maxInt(rb.Dy(), cb.Dy())
-	refRGBA := padTo(ref, w, h)
-	capRGBA := padTo(capImg, w, h)
-
-	var diff, total int
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			total++
-			if !colorsClose(refRGBA.RGBAAt(x, y), capRGBA.RGBAAt(x, y)) {
-				diff++
-			}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	resolvedTmp, err := sandbox.RealPath(tmp)
+	if err != nil {
+		return &SandboxError{Err: err}
+	}
+	env = sandbox.SetTempEnv(env, resolvedTmp)
+	paths, err := buildVerifySandboxPaths(root, dir, resolvedTmp, sbOpts, env, []string{filepath.Dir(outPath)})
+	if err != nil {
+		return &SandboxError{Err: err}
+	}
+	if resolvedBrowser, berr := sandbox.RealPath(browser); berr == nil {
+		bdir := filepath.Dir(resolvedBrowser)
+		if bdir != string(filepath.Separator) && bdir != root && !isBelow(bdir, root) {
+			paths = append(paths, sandbox.PathAccess{Path: bdir, ReadOnly: true})
 		}
 	}
-	if total == 0 {
-		return 0, sizeMatch, nil
+	sb, err := sandbox.New(sandbox.Config{
+		WorkDir:          root,
+		AllowedPaths:     paths,
+		Timeout:          30 * time.Second,
+		AllowUnsandboxed: sbOpts.AllowUnsandboxed,
+		Env:              env,
+		ProcessGroup:     true,
+	})
+	if err != nil {
+		return sandboxRefusalErr(sbOpts, err)
 	}
-	similarity = RoundSimilarity(1.0 - float64(diff)/float64(total))
-	return similarity, sizeMatch, nil
+	res, runErr := sb.Run(ctx, browser, args...)
+	if runErr != nil {
+		return fmt.Errorf("%w", runErr)
+	}
+	if strings.Contains(res.Output, landlockTrampolineErrPrefix) {
+		return &SandboxError{Err: fmt.Errorf("sandbox failed: %s", strings.TrimSpace(res.Output))}
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("exit status %d: %s", res.ExitCode, truncate(res.Output, 200))
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		return fmt.Errorf("screenshot not generated")
+	}
+	return nil
+}
+
+func ComparePNG(refPath, capturePath string) (similarity float64, sizeMatch bool, err error) {
+	res, _, err := ComparePNGWithMasks(refPath, capturePath, nil, DefaultMaxMaskCoverage)
+	if err != nil {
+		return 0, false, err
+	}
+	return res.Similarity, res.SizeMatch, nil
 }
 
 func decodePNG(path string) (image.Image, error) {

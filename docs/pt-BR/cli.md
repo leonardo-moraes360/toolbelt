@@ -628,10 +628,14 @@ Flags:
   --lint-cmd <cmd>       verify: lint command (empty + explicit flag or --no-lint to skip)
   --no-build             verify: skips build_cmd
   --no-lint              verify: skips lint_cmd
-  --ruler <list>         verify: comma-separated rulers (tests, coverage; visual is refused here)
+  --ruler <list>         verify: comma-separated rulers (tests, coverage, visual; opt-in composable)
   --coverage-cmd <cmd>   verify: coverage command
   --coverage-pattern <re> verify: regexp with one capture group for the coverage percentage
   --min-coverage <n>     verify: coverage floor in [0, 100] (only raises the base threshold)
+  --manifest <path>      verify: visual screens manifest (default: .toolbelt/screens.yaml)
+  --determinism <path>   verify: visual determinism config (.toolbelt/determinism.yaml or .toolbelt/visual/determinism.yaml)
+  --threshold <float>    verify: visual similarity threshold (default: 0.95)
+  --skip-unavailable     verify: graceful skip if visual browser/refs/screens are unavailable (default: true)
   --typecheck-cmd <cmd>  verify: typecheck command (gate step after build)
   --no-typecheck         verify: skips typecheck_cmd
   --check <name=cmd>     verify: adds or overrides a named check (repeatable)
@@ -1055,7 +1059,7 @@ Executa o loop gerador→discriminador com rulers plugáveis.
 tb verify run [flags]
 
 Flags:
-  --ruler <list>           Comma-separated rulers (default: tests): tests, coverage, visual; visual cannot be combined; unknown name → exit 2
+  --ruler <list>           Comma-separated rulers (default: tests): tests, coverage, visual (composable); unknown name → exit 2
   --coverage-cmd <cmd>     Coverage command (verify.coverage_cmd; default with go.mod: go test -coverprofile)
   --coverage-pattern <re>  Regexp with one capture group; its last match in the coverage command's output is the percentage (verify.coverage_pattern; required with a non-Go coverage_cmd)
   --min-coverage <n>       Coverage floor in [0, 100]; only raises the base ref's .toolbelt/thresholds.yaml
@@ -1075,6 +1079,7 @@ Flags:
   --timeout <dur>          Timeout (default: 10m)
   --threshold <float>      Visual similarity threshold (default: 0.95)
   --manifest <path>        Screens manifest (default: .toolbelt/screens.yaml)
+  --determinism <path>     Visual determinism config (.toolbelt/determinism.yaml or .toolbelt/visual/determinism.yaml)
   --skip-unavailable       Graceful skip (SKIPPED verdict) if browser/refs/screens are unavailable (default: true)
   --base <ref>             Base ref
   --head <ref>             Head ref (build/lint/test run at this commit)
@@ -1306,7 +1311,9 @@ tb verify run --ruler coverage --coverage-cmd "pytest --cov" --coverage-pattern 
 
 # Verificação visual (threshold é fração 0–1, não porcentagem inteira)
 tb verify run --ruler visual --threshold 0.95
-tb verify run --ruler visual --manifest .toolbelt/screens.yaml --json -o verify-result.json
+tb verify run --ruler visual --manifest .toolbelt/screens.yaml --determinism .toolbelt/determinism.yaml --json -o verify-result.json
+tb verify run --ruler tests,visual --test-cmd "go test ./..."
+tb stack verify --ruler tests,coverage,visual --test-cmd "go test ./..."
 
 # Skip gracioso (default): browser/refs ausentes, screens: [] ou todas as telas skipped
 # → relatório top-level skipped=true e veredicto SKIPPED (não PASS)
@@ -1317,15 +1324,13 @@ tb verify run --ruler visual --skip-unavailable
 
 | Ruler | Métrica | Threshold Default | Trapaça Específica |
 |-------|---------|-------------------|-------------------|
-| `visual` | Similaridade pixel | 0.95 | Edição de refs |
+| `visual` | Similaridade pixel + contraste WCAG 2.2 em Go puro | 0.95 (AA 4.5:1 / 3.0:1, AAA 7.0:1) | Adulterar `determinism.yaml`, editar máscaras fora da ref base, cobertura excessiva de máscaras (>10% padrão / 25% teto rígido), baixar `min_similarity`, enfraquecer config WCAG |
 | `tests` | Etapas de gate (build → typecheck → lint → checks nomeados) passam, depois testes visíveis e ocultos passam | 100% | Modificação de testes; reescrever comandos `verify.*` (bloqueado: lidos do base, `verify_config_changed`) |
 | `coverage` | Percentual de cobertura (statements no Go, o que a ferramenta reportar nos demais) | `coverage.min_percent` no `.toolbelt/thresholds.yaml` do base | Baixar o threshold (lido do base) |
 
-`--ruler` aceita uma lista separada por vírgulas. Um nome desconhecido falha antes de
+`--ruler` aceita uma lista separada por vírgulas (`tests`, `coverage`, `visual`). Um nome desconhecido falha antes de
 qualquer coisa rodar, com exit **2** (`invalid ruler "x": …`); antes rodava `tests` em
-silêncio. `visual` ainda não pode ser combinada com outra régua. `--ruler tests,coverage` roda as
-duas com um só guard, uma só resolução de refs e um só worktree do head; o veredito é o
-pior dos dois.
+silêncio. As réguas se compõem em ordem fixa (`tests` → `coverage` → `visual`) com um só guard, uma só resolução de refs e um só worktree do head (`--ruler tests,visual`, `--ruler tests,coverage,visual`, e opt-in em `tb stack verify`); o veredito é o pior entre elas.
 
 **A régua `coverage`.** Roda o comando de cobertura no worktree do head e lê um
 percentual total:
@@ -2228,11 +2233,11 @@ Transporte unix/tcp e flags `--socket`/`--port`/`--tls-*` são planejados; hoje 
 | `tb_run` | — | `sh -c` com timeout dentro do sandbox Landlock (ver [sandbox do `tb_run` no MCP](#sandbox-do-tb_run-no-mcp)); env filtrado; args `env`/`pass_env` (arrays); `cwd` precisa estar dentro do repositório |
 | `tb_mem_add` / `tb_mem_list` / `tb_mem_show` / `tb_mem_edit` / `tb_mem_retire` / `tb_mem_search` / `tb_mem_check` / `tb_mem_init` | `tb mem …` | arg opcional `cwd`; `ref`/`all` (boolean; strings legadas ok) onde aplicável |
 | `tb_mem_snapshot` / `tb_mem_retention` | `tb mem snapshot` / `tb mem retention` | `[experimental]`, somente leitura (`annReadOnly`); snapshot aceita `cwd`/`expect_sha`/`max_files` (`mem-snapshot/1.0`); retention aceita `text` ou `file`, `min_rate`, `expect_sha`, `cwd` (`mem-retention/1.0`) |
-| `tb_verify_run` | `tb verify run` | `ruler` (lista separada por vírgulas: `tests`, `coverage`, `visual`); args espelham flags + `env`/`pass_env`, incluindo `coverage_cmd`, `coverage_pattern`, `min_coverage` (número), `typecheck_cmd`, `no_typecheck` (boolean), `checks` (array de `{name, cmd}`), `skip_checks` (array de nomes), `no_checks` (boolean) |
+| `tb_verify_run` | `tb verify run` | `ruler` (lista separada por vírgulas: `tests`, `coverage`, `visual`, combináveis); args espelham flags + `env`/`pass_env`, incluindo `coverage_cmd`, `coverage_pattern`, `min_coverage` (número), `manifest`, `determinism`, `threshold`, `skip_unavailable`, `typecheck_cmd`, `no_typecheck` (boolean), `checks` (array de `{name, cmd}`), `skip_checks` (array de nomes), `no_checks` (boolean) |
 | `tb_review` | `tb review` | ticket/base/head/approved_sha/approved_base/require_approved_sha/reviewers/standards |
 | `tb_drift` | `tb drift` | retorna `{drift, has_drift, pinned_approval}` (`checked` explícito); `approved_sha`/`approved_base` |
 | `tb_guard_check` | `tb guard check` | `base`/`head` ou `range=A..B`; `strict_fail` por default em SeverityError; `warn_only=true` opt-out |
-| `tb_stack` | `tb stack` | `ops` (array, inclui `egm`, sempre movida para o fim), `base`/`head`, `fail_fast` (boolean), `jobs` (integer), `approved_sha`/`approved_base`/`require_approved_sha`, `env`/`pass_env`, `egm_docs` (array), `strict` (boolean), `egm_mode` (`local`/`ci`), `egm_config` (caminho absoluto, exigido por `ci`), `egm_allow_offline` (boolean); campos do verify `ruler` (`visual` recusada), `coverage_cmd`, `coverage_pattern`, `min_coverage`, `typecheck_cmd`, `no_typecheck`, `checks`, `skip_checks`, `no_checks`; retorna JSON agregado com `warn` |
+| `tb_stack` | `tb stack` | `ops` (array, inclui `egm`, sempre movida para o fim), `base`/`head`, `fail_fast` (boolean), `jobs` (integer), `approved_sha`/`approved_base`/`require_approved_sha`, `env`/`pass_env`, `egm_docs` (array), `strict` (boolean), `egm_mode` (`local`/`ci`), `egm_config` (caminho absoluto, exigido por `ci`), `egm_allow_offline` (boolean); campos do verify `ruler` (`tests`, `coverage`, `visual`, combináveis opt-in), `manifest`, `determinism`, `threshold`, `skip_unavailable`, `coverage_cmd`, `coverage_pattern`, `min_coverage`, `typecheck_cmd`, `no_typecheck`, `checks`, `skip_checks`, `no_checks`; retorna JSON agregado com `warn` |
 | `tb_egm_status` / `tb_egm_resolve` / `tb_egm_receipt` | `tb egm status` / `tb egm resolve` / `tb egm receipt` | `cwd` opcional (absoluto) e `doc`; status aceita `at`/`strict`/`clean_rounds`, receipt aceita `clean_rounds`, resolve aceita `fix`/`decline` (arrays), `force_settle`/`reason`, `contest`/`evidence`; retorna `{report, exit_code}` (receipt acrescenta `receipt`, o caminho gravado) |
 | `tb_vault_list` / `tb_vault_show` / `tb_vault_search` / `tb_vault_links` / `tb_vault_backlinks` / `tb_vault_refs` / `tb_vault_check` / `tb_vault_new` | `tb vault …` | `cwd` opcional (absoluto); `note` em show/links/backlinks, `paths`/`type` em refs, `query`/`limit` em search, `type`/`tag`/`source` em list; new recebe `title`, `confidence` (obrigatório), `type`, `tags`, `refs`, `dir`, `body` e grava sempre `source: inferred`; o texto das notas volta dentro de `data` |
 | `tb_ticket_list` / `tb_ticket_show` | `tb ticket list` / `tb ticket show` | `status`, `deps` / `id`; arg opcional `cwd` |

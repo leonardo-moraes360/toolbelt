@@ -267,7 +267,10 @@ func TestTBVerifyAndStackFailsClosedWithoutLandlock(t *testing.T) {
 	}{
 		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "test_cmd": "touch " + marker, "max_iter": 1}},
 		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "ruler": "coverage", "coverage_cmd": "touch " + marker, "coverage_pattern": `(\d+)%`, "min_coverage": 10}},
+		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "ruler": "visual"}},
+		{"tb_verify_run", map[string]any{"cwd": repo, "base": "HEAD", "head": "HEAD", "ruler": "tests,visual", "test_cmd": "touch " + marker, "max_iter": 1}},
 		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "base": "HEAD", "head": "HEAD", "test_cmd": "touch " + marker, "max_iter": 1}},
+		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "base": "HEAD", "head": "HEAD", "ruler": "tests,visual", "test_cmd": "touch " + marker, "max_iter": 1}},
 		{"tb_stack", map[string]any{"cwd": repo, "ops": []any{"verify"}, "worktree": true, "test_cmd": "touch " + marker, "max_iter": 1}},
 	} {
 		_, errText := callToolMap(t, tc.tool, tc.args)

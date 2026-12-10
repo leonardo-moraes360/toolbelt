@@ -4,7 +4,11 @@
 
 Este documento especifica o ruler de verificação visual para o sistema `tb verify`. É uma instância do padrão de verificação adversarial aplicado a interfaces de usuário.
 
-**Status Fase 2**: implementado em `tb verify run --ruler visual`. Captura via Chromium/Chrome headless; comparação PNG pixel-a-pixel com padding magenta para tamanhos diferentes; skip gracioso quando browser ou referências estão indisponíveis (`--skip-unavailable`, default true). Quando o manifesto está ausente, `screens: []`, ou há telas e **todas** resultam `skipped` (ex.: referências ausentes), o relatório JSON agrega `skipped: true` no top-level e o veredicto é `SKIPPED` (não `PASS`).
+**Status (v1.1)**: implementado em `tb verify run --ruler visual` (combinável com `tests`/`coverage`, ex.: `--ruler tests,visual`, `--ruler tests,coverage,visual`, e opt-in em `tb stack verify`). Recursos:
+- Configuração de determinismo ancorada na ref base committed (`.toolbelt/determinism.yaml` ou `.toolbelt/visual/determinism.yaml`, override via `--determinism`): viewport, DPR (`--force-device-scale-factor`), timezone (`TZ`), locale (`LANG`/`LC_ALL`/`--lang`), relógio congelado (`TB_VISUAL_FROZEN_CLOCK`), freeze de animações (`--force-prefers-reduced-motion`), toggle de scrollbars, espera de idle e variáveis determinísticas não-secretas em `env` (filtradas via `execenv`; respeita `TrustedEnvPassOnly` e sandbox Landlock fail-closed no MCP). Edições não commitadas ou não aprovadas falham fechado com findings explícitos `determinism_tampered`.
+- Máscaras de região (`masks:` em `.toolbelt/screens.yaml`) com cálculo exato de área de união e anti-trapaça: máscaras, thresholds e regras WCAG são ancorados na ref base committed (`mask_tampered`, `threshold_tampered`, `wcag_config_tampered`), exigem `reason` e categoria válida (`dynamic_data`, `user_content`, `unpredictable_state`, `approved_deviation` com `decision`), e respeitam teto de cobertura `max_mask_coverage` (padrão `10%`, teto rígido `25%`; falha fechado com `mask_coverage_exceeded`).
+- Auditoria de contraste WCAG 2.2 em Go puro (`image/png`, sem cgo/rede): luminância relativa e razão de contraste (AA 4.5:1 texto normal / 3.0:1 texto grande e controles UI / gráficos, AAA 7.0:1 texto normal / 4.5:1 texto grande) sobre `wcag.regions` declaradas (extração automática resistente a anti-aliasing ou `foreground_region`/`background_region` explícitas), emitindo `wcag_violations` e findings `wcag_contrast`.
+- Skip gracioso quando browser ou referências estão indisponíveis (`--skip-unavailable`, default true) — findings de anti-trapaça sempre falham fechado antes do skip. Quando o manifesto está ausente, `screens: []`, ou todas as telas resultam `skipped`, o relatório JSON agrega `skipped: true` e veredicto `SKIPPED` (não `PASS`).
 
 ## Visão Geral
 
@@ -196,29 +200,39 @@ wcag_violations:
 
 ### Configuração de Determinismo
 
+Lida de `.toolbelt/determinism.yaml` (ou `.toolbelt/visual/determinism.yaml`, ou `--determinism <path>`), **ancorada na ref base committed**. Edições não commitadas, adições, remoções ou symlinks falham fechado com `determinism_tampered` / `determinism_symlink`. Chaves YAML desconhecidas são rejeitadas (`KnownFields`). `env:` aceita apenas variáveis não-secretas e não reservadas do runtime (nomes com padrão de segredo e variáveis de loader/proxy/toolbelt são recusados).
+
 ```yaml
-# .toolbelt/determinism.yaml
+# .toolbelt/determinism.yaml (ou .toolbelt/visual/determinism.yaml)
+version: 1
+viewport: [1280, 720]
+dpr: 1
+timezone: "UTC"
+locale: "en-US"
+frozen_clock: "2026-01-15T10:00:00Z"
+disable_animations: true
+hide_scrollbars: true
+seed: 42
+wait_for_idle: 500ms
+max_mask_coverage: 0.10 # padrão 0.10 (10%), teto rígido 0.25 (25%)
+env:
+  APP_VISUAL_MODE: "frozen"
+```
+
+O formato agrupado (`server:`, `visual:`, `database:`, `network:`, `reference_stability:`) também continua aceito por compatibilidade:
+
+```yaml
+# .toolbelt/determinism.yaml (formato agrupado)
 server:
   frozen_clock: "2026-01-15T10:00:00Z"
   timezone: "UTC"
 
-database:
-  per_agent: true
-  prefix: "test_{agent_id}_"
-  seed_file: "fixtures/seed.sql"
-
-network:
-  port_allocation: dynamic_per_agent
-  port_range: [3000, 4000]
-
 visual:
+  viewport: [1280, 720]
+  dpr: 1
   seed: 42
   disable_animations: true
   wait_for_idle: 500ms
-
-reference_stability:
-  runs: 2
-  max_diff: 0.1%  # referências devem ser idênticas entre runs
 ```
 
 ### Pipeline de Referência

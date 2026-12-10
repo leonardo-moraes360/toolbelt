@@ -39,10 +39,8 @@ func init() {
 	verifyRunCmd.Flags().Int("max-iter", 0, "maximum iterations")
 	verifyRunCmd.Flags().String("timeout", "10m", "timeout")
 	verifyRunCmd.Flags().StringP("output", "o", "", "JSON file")
-	verifyRunCmd.Flags().String("ruler", "tests", "rulers, comma-separated: tests|coverage|visual (visual runs alone; unknown names exit 2)")
-	verifyRunCmd.Flags().String("manifest", "", "screens manifest (.toolbelt/screens.yaml)")
-	verifyRunCmd.Flags().Float64("threshold", 0.95, "visual similarity threshold")
-	verifyRunCmd.Flags().Bool("skip-unavailable", true, "graceful skip (SKIPPED verdict) if browser/refs/screens are unavailable")
+	verifyRunCmd.Flags().String("ruler", "tests", "rulers, comma-separated: tests|coverage|visual (composable; unknown names exit 2)")
+	addVisualFlags(verifyRunCmd, "")
 	verifyCmd.AddCommand(verifyRunCmd)
 }
 
@@ -70,6 +68,14 @@ func addCoverageFlags(c *cobra.Command, prefix string) {
 	c.Flags().String("coverage-cmd", "", prefix+"coverage command (default with go.mod: go test -coverprofile)")
 	c.Flags().String("coverage-pattern", "", prefix+"regexp with one capture group; its last match in coverage-cmd's output is the percentage")
 	c.Flags().Float64("min-coverage", 0, prefix+"coverage floor in [0, 100]; only raises the base ref's .toolbelt/thresholds.yaml")
+}
+
+// addVisualFlags registers the visual ruler's flags on tb verify run and tb stack.
+func addVisualFlags(c *cobra.Command, prefix string) {
+	c.Flags().String("manifest", "", prefix+"screens manifest (.toolbelt/screens.yaml)")
+	c.Flags().String("determinism", "", prefix+"visual determinism config (.toolbelt/determinism.yaml or .toolbelt/visual/determinism.yaml)")
+	c.Flags().Float64("threshold", 0.95, prefix+"visual similarity threshold")
+	c.Flags().Bool("skip-unavailable", true, prefix+"graceful skip (SKIPPED verdict) if browser/refs/screens are unavailable")
 }
 
 func runVerify(cmd *cobra.Command, args []string) error {
@@ -125,9 +131,10 @@ func verifyRunConfig(cmd *cobra.Command) (verify.Config, error) {
 	timeout, _ := time.ParseDuration(mustStringFlag(cmd, "timeout", "10m"))
 	cfg.Timeout = timeout
 	manifest, _ := cmd.Flags().GetString("manifest")
+	determinism, _ := cmd.Flags().GetString("determinism")
 	threshold, _ := cmd.Flags().GetFloat64("threshold")
 	skipOK, _ := cmd.Flags().GetBool("skip-unavailable")
-	cfg.Visual = &verify.VisualConfig{Manifest: manifest, Threshold: threshold, SkipOK: skipOK}
+	cfg.Visual = &verify.VisualConfig{Manifest: manifest, Determinism: determinism, Threshold: threshold, SkipOK: skipOK}
 	return cfg, nil
 }
 
@@ -299,33 +306,68 @@ func printTestsSummary(payload any) {
 }
 
 func printVisualReport(rep *verify.VisualReport) {
+	if rep.DryRun && rep.Plan != nil {
+		printVisualDryRun(rep.Plan)
+		return
+	}
 	fmt.Println("═══════════════════════════════════════════════════════════")
 	fmt.Println(" VISUAL VERIFICATION")
 	fmt.Println("═══════════════════════════════════════════════════════════")
 	if rep.Skipped {
 		fmt.Printf("Graceful skip: %s\n", rep.SkipReason)
-		if len(rep.Screens) == 0 {
+		if len(rep.Screens) == 0 && len(rep.Findings) == 0 {
 			fmt.Printf("Verdict: %s\n", rep.Verdict)
 			return
 		}
 	}
+	printVisualHeader(rep)
+	for i := range rep.Screens {
+		printVisualScreenLine(&rep.Screens[i])
+	}
+	for i := range rep.Findings {
+		f := &rep.Findings[i]
+		fmt.Printf("  [%s] %s: %s\n", strings.ToUpper(f.Severity), f.Type, f.Message)
+	}
+	if rep.Reason != "" && rep.Verdict != verify.VerdictPass && len(rep.Findings) == 0 {
+		fmt.Printf("Reason: %s\n", rep.Reason)
+	}
+	fmt.Printf("Verdict: %s\n", rep.Verdict)
+}
+
+func printVisualDryRun(plan *verify.Plan) {
+	fmt.Printf("Dry-run (visual): dir=%s\n", plan.Dir)
+	for step, val := range plan.Commands {
+		fmt.Printf("  %s: %s\n", step, val)
+	}
+}
+
+func printVisualHeader(rep *verify.VisualReport) {
 	if rep.Browser != "" {
 		fmt.Printf("Browser: %s\n", rep.Browser)
 	}
-	fmt.Printf("Threshold: %.0f%%\n", rep.Threshold*100)
-	for _, s := range rep.Screens {
-		status := "FAIL"
-		if s.Passed {
-			status = "PASS"
-		}
-		if s.Skipped {
-			status = "SKIP"
-		}
-		fmt.Printf("  [%s] %s/%s similarity=%.1f%% size_match=%v", status, s.Screen, s.Mode, s.Similarity*100, s.SizeMatch)
-		if s.SkipReason != "" {
-			fmt.Printf(" (%s)", s.SkipReason)
-		}
-		fmt.Println()
+	if rep.Determinism != nil {
+		fmt.Printf("Determinism: %s (source=%s dpr=%.2g)\n", rep.Determinism.Path, rep.Determinism.Source, rep.Determinism.DPR)
 	}
-	fmt.Printf("Verdict: %s\n", rep.Verdict)
+	fmt.Printf("Threshold: %.0f%%\n", rep.Threshold*100)
+}
+
+func printVisualScreenLine(s *verify.ScreenResult) {
+	status := "FAIL"
+	switch {
+	case s.Skipped:
+		status = "SKIP"
+	case s.Passed:
+		status = "PASS"
+	}
+	fmt.Printf("  [%s] %s/%s similarity=%.1f%% size_match=%v", status, s.Screen, s.Mode, s.Similarity*100, s.SizeMatch)
+	if s.MaskedPixels > 0 {
+		fmt.Printf(" masked=%.1f%%", s.MaskCoverage*100)
+	}
+	if len(s.WCAGViolations) > 0 {
+		fmt.Printf(" wcag_violations=%d", len(s.WCAGViolations))
+	}
+	if s.SkipReason != "" {
+		fmt.Printf(" (%s)", s.SkipReason)
+	}
+	fmt.Println()
 }

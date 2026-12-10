@@ -21,6 +21,10 @@ func TestVerifyRulersSchemaFields(t *testing.T) {
 		"coverage_cmd":     "string",
 		"coverage_pattern": "string",
 		"min_coverage":     "number",
+		"manifest":         "string",
+		"determinism":      "string",
+		"threshold":        "number",
+		"skip_unavailable": "boolean",
 	}
 	for _, name := range []string{"tb_verify_run", "tb_stack"} {
 		tool, ok := Default().Get(name)
@@ -129,9 +133,40 @@ func TestStackToolVerifyRulerAndChecks(t *testing.T) {
 	if _, text, isErr = callJSON(t, "tb_stack", args); !isErr || !strings.Contains(text, "duplicate") {
 		t.Fatalf("stack duplicate check must be a tool error: %s", text)
 	}
+	args["checks"] = nil
 	args["ruler"] = "visual"
-	if _, text, isErr = callJSON(t, "tb_stack", args); !isErr || !strings.Contains(text, "visual") {
-		t.Fatalf("stack visual must be refused: %s", text)
+	if payload, text, isErr = callJSON(t, "tb_stack", args); isErr || payload["ok"] != true {
+		t.Fatalf("stack visual opt-in should succeed (skipping gracefully without browser/manifest): %s", text)
+	}
+	args["ruler"] = "tests,visual"
+	if payload, text, isErr = callJSON(t, "tb_stack", args); isErr || payload["ok"] != true {
+		t.Fatalf("stack tests,visual opt-in should succeed: %s", text)
+	}
+	args["ruler"] = "unknown-ruler"
+	if _, text, isErr = callJSON(t, "tb_stack", args); !isErr || !strings.Contains(text, "invalid ruler") {
+		t.Fatalf("stack unknown ruler must be refused: %s", text)
+	}
+}
+
+func TestVerifyAndStackToolRefuseOutsideVisualPaths(t *testing.T) {
+	dir := gitRepo(t)
+	outside := filepath.Join(t.TempDir(), "relaxed.yaml")
+	for _, tc := range []struct {
+		tool string
+		key  string
+	}{
+		{"tb_verify_run", "determinism"},
+		{"tb_verify_run", "manifest"},
+		{"tb_stack", "determinism"},
+		{"tb_stack", "manifest"},
+	} {
+		a := map[string]any{"cwd": dir, "ruler": "visual", tc.key: outside}
+		if tc.tool == "tb_stack" {
+			a["ops"] = []any{"verify"}
+		}
+		if _, text, isErr := callJSON(t, tc.tool, a); !isErr || !strings.Contains(text, "must stay inside the repository") {
+			t.Fatalf("%s outside %s must be refused: %s", tc.tool, tc.key, text)
+		}
 	}
 }
 

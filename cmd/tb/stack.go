@@ -65,13 +65,14 @@ func init() {
 	stackCmd.Flags().String("lint-cmd", "", "verify: lint command (empty + explicit flag or --no-lint to skip)")
 	stackCmd.Flags().Bool("no-build", false, "verify: skips build_cmd")
 	stackCmd.Flags().Bool("no-lint", false, "verify: skips lint_cmd")
-	stackCmd.Flags().String("ruler", "tests", "verify: rulers, comma-separated (tests|coverage; visual is refused here)")
+	stackCmd.Flags().String("ruler", "tests", "verify: rulers, comma-separated (tests|coverage|visual; opt-in composable)")
 	stackCmd.Flags().String("typecheck-cmd", "", "verify: typecheck command (empty + explicit flag or --no-typecheck to skip)")
 	stackCmd.Flags().Bool("no-typecheck", false, "verify: skips typecheck_cmd")
 	stackCmd.Flags().StringArray("check", nil, "verify: named check name=cmd (repeatable; adds one or overrides its cmd)")
 	addSkipCheckFlags(stackCmd, "verify: ")
 	stackCmd.Flags().Bool("no-checks", false, "verify: skips every verify.checks entry")
 	addCoverageFlags(stackCmd, "verify: ")
+	addVisualFlags(stackCmd, "verify: ")
 	stackCmd.Flags().Bool("dry-run", false, "verify: shows the plan (cmds/dir) without executing")
 	stackCmd.Flags().Int("max-iter", 0, "verify: maximum iterations")
 	stackCmd.Flags().String("timeout", "10m", "verify: timeout")
@@ -129,6 +130,11 @@ func runStack(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	ruler, _ := cmd.Flags().GetString("ruler")
+	visualManifest, _ := cmd.Flags().GetString("manifest")
+	visualDeterminism, _ := cmd.Flags().GetString("determinism")
+	visualThreshold, _ := cmd.Flags().GetFloat64("threshold")
+	visualSkipOK, _ := cmd.Flags().GetBool("skip-unavailable")
+	visualSkipSet := cmd.Flags().Changed("skip-unavailable")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	maxIter, _ := cmd.Flags().GetInt("max-iter")
 	reviewers, _ := cmd.Flags().GetInt("reviewers")
@@ -139,50 +145,55 @@ func runStack(cmd *cobra.Command, args []string) error {
 	egmOffline, _ := cmd.Flags().GetBool("egm-allow-offline")
 
 	opts := &stack.Options{
-		RepoDir:            cwd,
-		Base:               base,
-		Head:               head,
-		Worktree:           worktree,
-		Ops:                ops,
-		FailFast:           failFast,
-		Jobs:               jobs,
-		Ticket:             ticket,
-		ApprovedSHA:        approved,
-		ApprovedBase:       approvedBase,
-		RequireApprovedSHA: requireApprovedSHAFrom(cmd),
-		WarnOnly:           warnOnly,
-		TestCmd:            vo.TestCmd.Cmd,
-		HiddenTestCmd:      vo.HiddenTestCmd.Cmd,
-		BuildCmd:           vo.BuildCmd.Cmd,
-		LintCmd:            vo.LintCmd.Cmd,
-		BuildCmdSet:        vo.BuildCmd.Set,
-		LintCmdSet:         vo.LintCmd.Set,
-		NoBuild:            vo.NoBuild,
-		NoLint:             vo.NoLint,
-		Ruler:              ruler,
-		TypecheckCmd:       vo.TypecheckCmd.Cmd,
-		TypecheckCmdSet:    vo.TypecheckCmd.Set,
-		NoTypecheck:        vo.NoTypecheck,
-		Checks:             vo.Checks,
-		SkipChecks:         vo.SkipChecks,
-		NoChecks:           vo.NoChecks,
-		CoverageCmd:        vo.CoverageCmd.Cmd,
-		CoverageCmdSet:     vo.CoverageCmd.Set,
-		CoveragePattern:    vo.CoveragePattern.Cmd,
-		CoveragePatternSet: vo.CoveragePattern.Set,
-		MinCoverage:        vo.MinCoverage,
-		DryRun:             dryRun,
-		MaxIter:            maxIter,
-		Timeout:            timeout,
-		Reviewers:          reviewers,
-		Standards:          splitCSV(standardsCSV),
-		EnvAllow:           envAllow,
-		EnvPass:            envPass,
-		EgmDocs:            egmDocs,
-		Strict:             strict,
-		EgmMode:            egmMode,
-		EgmConfig:          cfgFile,
-		EgmAllowOffline:    egmOffline,
+		RepoDir:                  cwd,
+		Base:                     base,
+		Head:                     head,
+		Worktree:                 worktree,
+		Ops:                      ops,
+		FailFast:                 failFast,
+		Jobs:                     jobs,
+		Ticket:                   ticket,
+		ApprovedSHA:              approved,
+		ApprovedBase:             approvedBase,
+		RequireApprovedSHA:       requireApprovedSHAFrom(cmd),
+		WarnOnly:                 warnOnly,
+		TestCmd:                  vo.TestCmd.Cmd,
+		HiddenTestCmd:            vo.HiddenTestCmd.Cmd,
+		BuildCmd:                 vo.BuildCmd.Cmd,
+		LintCmd:                  vo.LintCmd.Cmd,
+		BuildCmdSet:              vo.BuildCmd.Set,
+		LintCmdSet:               vo.LintCmd.Set,
+		NoBuild:                  vo.NoBuild,
+		NoLint:                   vo.NoLint,
+		Ruler:                    ruler,
+		TypecheckCmd:             vo.TypecheckCmd.Cmd,
+		TypecheckCmdSet:          vo.TypecheckCmd.Set,
+		NoTypecheck:              vo.NoTypecheck,
+		Checks:                   vo.Checks,
+		SkipChecks:               vo.SkipChecks,
+		NoChecks:                 vo.NoChecks,
+		CoverageCmd:              vo.CoverageCmd.Cmd,
+		CoverageCmdSet:           vo.CoverageCmd.Set,
+		CoveragePattern:          vo.CoveragePattern.Cmd,
+		CoveragePatternSet:       vo.CoveragePattern.Set,
+		MinCoverage:              vo.MinCoverage,
+		VisualManifest:           visualManifest,
+		VisualDeterminism:        visualDeterminism,
+		VisualThreshold:          visualThreshold,
+		VisualSkipUnavailable:    visualSkipOK,
+		VisualSkipUnavailableSet: visualSkipSet,
+		DryRun:                   dryRun,
+		MaxIter:                  maxIter,
+		Timeout:                  timeout,
+		Reviewers:                reviewers,
+		Standards:                splitCSV(standardsCSV),
+		EnvAllow:                 envAllow,
+		EnvPass:                  envPass,
+		EgmDocs:                  egmDocs,
+		Strict:                   strict,
+		EgmMode:                  egmMode,
+		EgmConfig:                cfgFile,
+		EgmAllowOffline:          egmOffline,
 	}
 	res, err := stack.Run(context.Background(), opts)
 	if err != nil {
@@ -216,6 +227,8 @@ func printStackVerifyNotices(res *stack.Result) {
 			printVerifyNotices(p.Warnings, p.Overrides)
 		case *verify.MultiResult:
 			printVerifyNotices(p.Warnings, p.Overrides)
+		case *verify.VisualReport:
+			printVerifyNotices(p.Warnings, nil)
 		}
 	}
 }

@@ -113,7 +113,7 @@ func TestVerifyCLIUnknownRulerExit2(t *testing.T) {
 	tbBin := buildTB(t)
 	dir := rulersRepo(t, "")
 	marker := filepath.Join(dir, "ran.flag")
-	for _, ruler := range []string{"foo", "visual,tests", "coverage,visual"} {
+	for _, ruler := range []string{"foo", "tests,", "bar,visual"} {
 		_, stderr, code := runTBIsolated(t, tbBin, dir, "verify", "run", "--ruler", ruler, "--test-cmd", "touch "+marker, "--max-iter", "1")
 		if code != 2 {
 			t.Fatalf("--ruler %s: exit=%d want 2\n%s", ruler, code, stderr)
@@ -485,10 +485,11 @@ func TestStackCLIVerifyRulerAndTypecheck(t *testing.T) {
 		t.Fatalf("stack --check: exit=%d\n%s", code, out)
 	}
 
-	for _, ruler := range []string{"visual", "foo"} {
-		if _, stderr, code := runTBIsolated(t, tbBin, dir, append(stackArgs, "--ruler", ruler)...); code != 2 {
-			t.Fatalf("stack --ruler %s: exit=%d want 2\n%s", ruler, code, stderr)
-		}
+	if _, stderr, code := runTBIsolated(t, tbBin, dir, append(stackArgs, "--ruler", "foo")...); code != 2 {
+		t.Fatalf("stack --ruler foo: exit=%d want 2\n%s", code, stderr)
+	}
+	if out, stderr, code := runTBIsolated(t, tbBin, dir, append(stackArgs, "--ruler", "tests,visual", "--dry-run")...); code != 0 || !strings.Contains(out, `"visual"`) {
+		t.Fatalf("stack --ruler tests,visual --dry-run: exit=%d\n%s\n%s", code, out, stderr)
 	}
 	if _, stderr, code := runTBIsolated(t, tbBin, dir, append(stackArgs, "--check", "Bad_Name=true")...); code != 2 {
 		t.Fatalf("stack --check Bad_Name: exit=%d want 2\n%s", code, stderr)
