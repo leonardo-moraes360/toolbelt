@@ -2,7 +2,7 @@
 
 # `tb merge` strategies `semantic` and `prompt` — spec
 
-Status: **Phases A (`semantic`) and B (`prompt`) implemented**; Phase C is open. It closes the README roadmap item "`tb merge` `prompt` / `semantic` strategies".
+Status: **Phases A (`semantic`), B (`prompt`), and C (`--verify`, extra semantic rules, `tb merge receipts`) implemented**. It closes the README roadmap item "`tb merge` `prompt` / `semantic` strategies".
 
 ## Overview
 
@@ -136,6 +136,7 @@ Conflicts keep being found by the per-commit `cherry-pick` in the temporary work
 |-----|---------|---------|
 | `merge.semantic.max_region_lines` | `2000` | Above it a region is `region_too_large` |
 | `merge.semantic.max_file_bytes` | `1048576` | Above it a file is `too_large` |
+| `merge.semantic.append_only` | `[]` | Extra repo-relative globs eligible for deterministic `append_both` resolution (on top of built-in changelogs and `.jsonl`/`.ndjson`) |
 | `merge.prompt.max_files` | `10` | More conflicted files than this for the agent: refuse before any run (`prompt_budget`) |
 | `merge.prompt.context_lines` | `20` | Lines of ours before and after each region |
 | `merge.prompt.max_prompt_bytes` | `262144` | Per file; above it the file is unresolved (`prompt_budget`), never truncated |
@@ -238,11 +239,14 @@ Conflicts keep being found by the per-commit `cherry-pick` in the temporary work
 - CLI `--resolutions`; MCP `prompt_cli_only`.
 - If importing `internal/egm` from `internal/merge` creates a cycle or drags too much, extract the runner into `internal/agentrun` first, with egm's tests unchanged.
 
-### Phase C (optional, after use)
+### Phase C (implemented)
 
-- `--verify`: run `tb verify`'s build/lint (no hidden tests) in the temporary worktree before advancing. It runs repository commands outside the sandbox, so it is opt-in. See USER DECISION 6.
-- More deterministic rules (append-only regions, other import syntaxes), each with its own criteria.
-- MCP proposal-only `prompt`, if USER DECISION 3 allows it.
+- `--verify` (opt-in, fail-closed): materializes the integrated commit in a fresh isolated temporary worktree before advancing the target ref, anchors `verify` to the committed base ref's `.toolbelt/config.yaml` over the user config (or `-c`), disables hidden tests (`DisableHidden`), blocks branch config tampering via `guard`, cleans up the temporary worktree with `defer`, and records `verify` (`verdict`, `passed`, `duration_ms`, gate/check outcomes, secret-redacted `reason`/`warnings`) in the merge receipt (`Receipt.Verify`) and `Result.Verify`. A non-PASS verdict fails closed with `ErrVerify` without advancing refs.
+- Extra deterministic semantic rules in `internal/merge/semantic_rules.go`:
+  - `js_imports` (`.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts`), `py_imports` (`.py/.pyi`), `rust_imports` (`.rs`): single-line import deduplication + stable sort preserving syntax and honoring removals; fails closed on comments, blank lines, multi-line statements, side-effect/glob imports, `__future__`, indented Python imports, or conflicting local bindings.
+  - `append_both`: pure append (or prepend) resolution for built-in append-only files (`CHANGELOG.md`, `CHANGES.md`, `HISTORY.md`, `NEWS.md`, `*.jsonl`, `*.ndjson`) and user-configured `merge.semantic.append_only` globs; fails closed if either side modified or deleted existing base lines.
+- Read-only CLI inspection `tb merge receipts list [--limit N] [--json]` (`merge-receipts/1.0`) and `tb merge receipts show <id> [--json]` (`merge-receipt/1.0`) under `$XDG_STATE_HOME/toolbelt/merge/<repo-hash>/`, validating 16-hex receipt IDs, refusing path traversal and symlink escapes, verifying SHA-256 integrity, and redacting secrets via `internal/secrets.Redact`.
+- MCP proposal-only `prompt` remains refused (`prompt_cli_only`).
 
 ## Docs to update with the implementation
 

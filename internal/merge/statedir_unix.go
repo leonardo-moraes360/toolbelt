@@ -26,3 +26,12 @@ func secureStateDir(dir string) error {
 	}
 	return nil
 }
+
+// checkStateDirOwner verifies dir is owned by the current user without
+// modifying permissions (read-only inspection).
+func checkStateDirOwner(dir string, fi os.FileInfo) error {
+	if sys, ok := fi.Sys().(*syscall.Stat_t); ok && int(sys.Uid) != os.Getuid() {
+		return fmt.Errorf("merge state directory %s is owned by another user", dir)
+	}
+	return nil
+}

@@ -23,7 +23,9 @@ func init() {
 	mergeCmd.Flags().Bool("force", false, "Allows redoing the merge of already merged tickets")
 	mergeCmd.Flags().Bool("allow-sensitive", false, "Allows applying tickets that change hooks, .toolbelt, workflows, .gitmodules, gitlinks or .gitattributes")
 	mergeCmd.Flags().String("resolutions", "", "Replays a prompt receipt (ID printed by the proposal) instead of calling the agent; prompt only (experimental)")
+	mergeCmd.Flags().Bool("verify", false, "Runs pre-advance verification (anchored to base ref, no hidden tests) in an isolated temp worktree and records the outcome in a merge receipt")
 	mergeCmd.Flags().Bool("json", false, "JSON output")
+	mergeCmd.AddCommand(mergeReceiptsCmd)
 }
 
 var mergeCmd = &cobra.Command{
@@ -37,7 +39,8 @@ Strategies:
   fail       (default) aborts on the first conflict, without changing refs.
   last_wins  the last ticket's whole file wins on conflicting files.
   semantic   resolves git's remaining conflict hunks with deterministic rules
-             (disjoint edits; Go import blocks) and reports every resolved
+             (disjoint edits; Go, JS/TS, Python and Rust import blocks;
+             append_both for append-only files) and reports every resolved
              hunk. Binary, symlink, gitlink, delete/modify, add/add, mode and
              sensitive-path conflicts are never resolved. If any hunk stays
              unresolved it behaves like fail. Reads merge.semantic.* from the
@@ -46,6 +49,12 @@ Strategies:
              user config only) on the hunks left. Two steps: the proposal
              writes a receipt and never moves a ref; review it, then replay it
              with --resolutions <id> (no agent is started).
+
+With --verify (opt-in, fail-closed), the integrated tree is materialized in an
+isolated temporary worktree and verified against the base ref's trusted config
+(build/typecheck/lint/checks/visible tests; no hidden tests) before advancing
+any ref. The outcome is recorded in a merge receipt under
+$XDG_STATE_HOME/toolbelt/merge/ (inspect with 'tb merge receipts list|show').
 
 Every git call runs without hooks/fsmonitor/external diff. Tickets that change
 sensitive paths (hooks, .toolbelt/**, .github/workflows/**, .gitmodules, gitlinks,
@@ -61,7 +70,9 @@ changing refs, unless --allow-sensitive is used (dry-run only reports).`,
 		force, _ := f.GetBool("force")
 		allowSens, _ := f.GetBool("allow-sensitive")
 		resolutions, _ := f.GetString("resolutions")
+		verifyMerge, _ := f.GetBool("verify")
 		asJSON, _ := f.GetBool("json")
+		asJSON = asJSON || jsonOutput
 
 		strategy, err := merge.ParseStrategy(stratS)
 		if err != nil {
@@ -79,6 +90,7 @@ changing refs, unless --allow-sensitive is used (dry-run only reports).`,
 			Repo: cwd, Store: store, IDs: args, Strategy: strategy,
 			DryRun: dry, Output: output, Into: into, Force: force, AllowSensitive: allowSens,
 			Resolutions: resolutions, Config: cfgFile,
+			Verify: verifyMerge, EnvAllow: envAllow, EnvPass: envPass,
 		})
 		if res != nil {
 			if asJSON {
@@ -89,7 +101,7 @@ changing refs, unless --allow-sensitive is used (dry-run only reports).`,
 				printMergeTable(res)
 			}
 		}
-		if err != nil && (errors.Is(err, merge.ErrConflict) || errors.Is(err, merge.ErrSensitive)) {
+		if err != nil && (errors.Is(err, merge.ErrConflict) || errors.Is(err, merge.ErrSensitive) || errors.Is(err, merge.ErrVerify)) {
 			cmd.SilenceUsage = true
 		}
 		return err
@@ -129,8 +141,18 @@ func printMergeTable(r *merge.Result) {
 	for _, w := range r.Warnings {
 		fmt.Printf("warning: %s: %s\n", w.Code, w.Message)
 	}
+	printMergeFooter(r)
+}
+
+func printMergeFooter(r *merge.Result) {
 	if r.Receipt != nil {
 		fmt.Printf("receipt: %s (%s)\n", r.Receipt.ID, r.Receipt.Path)
+	}
+	if r.Verify != nil {
+		fmt.Printf("verify: %s (%dms)\n", r.Verify.Verdict, r.Verify.DurationMS)
+		if !r.Verify.Passed && r.Verify.Reason != "" {
+			fmt.Printf("  reason: %s\n", r.Verify.Reason)
+		}
 	}
 	for _, s := range r.Sensitive {
 		fmt.Printf("sensitive: %s (%s) - %s\n", s.Path, s.Ticket, s.Reason)

@@ -80,6 +80,13 @@ type Config struct {
 	// TrustedEnvPassOnly prevents base-ref .toolbelt/config.yaml from overlaying
 	// env.pass; only TrustedConfig's env.pass (global or -c) applies.
 	TrustedEnvPassOnly bool
+	// ExplicitConfig marks TrustedConfig as an explicit (-c) user config so R0
+	// skips the repository's .toolbelt/config.yaml without relying on package
+	// global config.File(). ExplicitConfigPath records its path for guard checks.
+	ExplicitConfig     bool
+	ExplicitConfigPath string
+	// DisableHidden skips hidden test detection and execution (used by tb merge --verify).
+	DisableHidden bool
 }
 
 type Result struct {
@@ -304,7 +311,11 @@ func applyGuard(cfg *Config) (gr *guard.CheckResult, abort bool, reason string, 
 	// read, so a change to its verify: section cannot affect the run; guard
 	// still reports it. A -c file inside the repository can be edited by the
 	// change itself, so it keeps the abort.
-	ignoreConfigChange := cfg.TrustedConfig != nil && configOutsideRepo(cfg.RepoDir, config.File())
+	cfgPath := cfg.ExplicitConfigPath
+	if cfgPath == "" {
+		cfgPath = config.File()
+	}
+	ignoreConfigChange := cfg.TrustedConfig != nil && configOutsideRepo(cfg.RepoDir, cfgPath)
 	for i := range gr.Violations {
 		if ignoreConfigChange && gr.Violations[i].Type == violationVerifyConfigChanged {
 			continue
@@ -410,6 +421,9 @@ func guardBlocksVerify(v *guard.Violation, scope []string) bool {
 }
 
 func resolveHiddenAvailable(cfg *Config) bool {
+	if cfg.DisableHidden {
+		return false
+	}
 	hiddenDir := filepath.Join(cfg.RepoDir, "tests", "hidden")
 	_, dirErr := os.Stat(hiddenDir)
 	dirExists := dirErr == nil

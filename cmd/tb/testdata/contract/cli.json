@@ -1605,8 +1605,32 @@
           "name": "strategy",
           "type": "string",
           "default": "fail"
+        },
+        {
+          "name": "verify",
+          "type": "bool",
+          "default": "false"
         }
       ]
+    },
+    {
+      "path": "tb merge receipts",
+      "tier": "experimental"
+    },
+    {
+      "path": "tb merge receipts list",
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "limit",
+          "type": "int",
+          "default": "20"
+        }
+      ]
+    },
+    {
+      "path": "tb merge receipts show",
+      "tier": "experimental"
     },
     {
       "path": "tb red",

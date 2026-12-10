@@ -27,7 +27,8 @@ func prepareSemantic(r runner, opts *Options, strategy Strategy, prep []prepared
 	}
 	rv := &resolver{
 		r: r, maxRegionLines: user.Merge.Semantic.MaxRegionLines, maxFileBytes: user.Merge.Semantic.MaxFileBytes,
-		sensitive: map[string]bool{},
+		appendOnly: append([]string(nil), user.Merge.Semantic.AppendOnly...),
+		sensitive:  map[string]bool{},
 	}
 	for _, s := range res.Sensitive {
 		rv.sensitive[s.Path] = true
