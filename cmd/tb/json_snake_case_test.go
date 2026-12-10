@@ -60,6 +60,18 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			Retention:   1,
 			CompactSafe: true,
 		},
+		mem.ImportAgentsResult{
+			Path:    ".toolbelt/invariants.yaml",
+			Sources: []string{"AGENTS.md"},
+			Added:   1,
+			Skipped: 0,
+			Rules: []mem.Invariant{{
+				ID:       "inv-2",
+				Category: "mandate",
+				Rule:     "NEVER skip review",
+				AddedAt:  time.Unix(0, 0).UTC(),
+			}},
+		},
 		&workspace.Workspace{
 			ID:        "ws-1",
 			Path:      "/tmp/ws",
@@ -168,6 +180,16 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			Package:    "example.com/app",
 			Source:     "extracted",
 			Confidence: 1,
+		},
+		graph.Node{
+			ID:          "skill:.agents/skills/demo/SKILL.md",
+			Type:        graph.NodeSkill,
+			Path:        ".agents/skills/demo/SKILL.md",
+			Title:       "demo",
+			Package:     "skills",
+			Source:      "extracted",
+			Confidence:  0.95,
+			ConceptMeta: &graph.ConceptMeta{Description: "Demo skill description"},
 		},
 		bus.TasksResult{
 			Channel: "fx",
