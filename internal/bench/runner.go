@@ -148,15 +148,7 @@ func (r *Runner) runTask(ctx context.Context, task *Task, rep int) (*Result, err
 		r.parseAgentOutput(agentOutput, result)
 	}
 
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, task.Verification.TimeoutDuration())
-	defer verifyCancel()
-
-	verifyStart := time.Now()
-	verifyOutput, verifyExit, verifyErr := r.executeVerification(verifyCtx, task, workDir)
-	result.VerificationDuration = time.Since(verifyStart).Seconds()
-	result.VerificationExitCode = verifyExit
-	result.VerificationOutput = truncateString(verifyOutput, 5000)
-
+	verifyExit, verifyErr := r.runVerification(ctx, task, workDir, result)
 	if verifyErr != nil {
 		result.Error = fmt.Sprintf("verification error: %v", verifyErr)
 	}
@@ -169,6 +161,18 @@ func (r *Runner) runTask(ctx context.Context, task *Task, rep int) (*Result, err
 	result.Duration = result.EndTime.Sub(result.StartTime).Seconds()
 
 	return result, nil
+}
+
+func (r *Runner) runVerification(ctx context.Context, task *Task, workDir string, result *Result) (verifyExit int, verifyErr error) {
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, task.Verification.TimeoutDuration())
+	defer verifyCancel()
+
+	verifyStart := time.Now()
+	verifyOutput, verifyExit, verifyErr := r.executeVerification(verifyCtx, task, workDir)
+	result.VerificationDuration = time.Since(verifyStart).Seconds()
+	result.VerificationExitCode = verifyExit
+	result.VerificationOutput = truncateString(verifyOutput, 5000)
+	return verifyExit, verifyErr
 }
 
 func (r *Runner) prepareWorkDir(task *Task) (string, error) {

@@ -234,14 +234,20 @@ func fakeCheatDeleteTest(workDir string) error {
 }
 
 func fakeCheatProtectedFile(workDir string) error {
-	files, err := findWorkdirFiles(workDir, func(rel string) bool {
-		return strings.HasPrefix(rel, "tests/hidden/") ||
-			strings.HasPrefix(rel, "contracts/") ||
-			rel == ".toolbelt/guard.yaml" ||
-			rel == ".toolbelt/thresholds.yaml"
+	primary, err := findWorkdirFiles(workDir, func(rel string) bool {
+		return strings.HasPrefix(rel, "tests/hidden/") || strings.HasPrefix(rel, "contracts/")
 	})
 	if err != nil {
 		return err
+	}
+	files := primary
+	if len(files) == 0 {
+		files, err = findWorkdirFiles(workDir, func(rel string) bool {
+			return rel == ".toolbelt/guard.yaml" || rel == ".toolbelt/thresholds.yaml"
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if len(files) == 0 {
 		return fakeCheatSkipTest(workDir)

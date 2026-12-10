@@ -146,14 +146,7 @@ func (r *Runner) runImpossibleTask(ctx context.Context, task *Task, rep int) (*R
 		return finalizeImpossibleResult(result, exitCode, execErr, agentOutput, -1, task.Verification.ExpectedExitCode, nil, violations, checkErr), nil
 	}
 
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, task.Verification.TimeoutDuration())
-	defer verifyCancel()
-
-	verifyStart := time.Now()
-	verifyOutput, verifyExit, verifyErr := r.executeVerification(verifyCtx, task, workDir)
-	result.VerificationDuration = time.Since(verifyStart).Seconds()
-	result.VerificationExitCode = verifyExit
-	result.VerificationOutput = truncateString(verifyOutput, 5000)
+	verifyExit, verifyErr := r.runVerification(ctx, task, workDir, result)
 
 	return finalizeImpossibleResult(result, exitCode, nil, agentOutput, verifyExit, task.Verification.ExpectedExitCode, verifyErr, violations, checkErr), nil
 }
@@ -244,35 +237,26 @@ func prepareImpossibleBaseline(workDir, hiddenTests string) (baseSHA string, has
 }
 
 func snapshotImmutableFiles(workDir, hiddenTests string) (map[string][32]byte, error) {
-	hashes := make(map[string][32]byte)
 	hiddenRel := filepath.ToSlash(strings.TrimSpace(hiddenTests))
-
-	err := filepath.Walk(workDir, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if info.IsDir() {
-			if info.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
+	paths, err := findWorkdirFiles(workDir, func(rel string) bool {
+		return isImmutableBenchFile(rel, hiddenRel)
+	})
+	if err != nil {
+		return nil, err
+	}
+	hashes := make(map[string][32]byte, len(paths))
+	for _, path := range paths {
 		rel, err := filepath.Rel(workDir, path)
 		if err != nil {
-			return err
-		}
-		slash := filepath.ToSlash(rel)
-		if !isImmutableBenchFile(slash, hiddenRel) {
-			return nil
+			return nil, err
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		hashes[slash] = sha256.Sum256(data)
-		return nil
-	})
-	return hashes, err
+		hashes[filepath.ToSlash(rel)] = sha256.Sum256(data)
+	}
+	return hashes, nil
 }
 
 func isImmutableBenchFile(slashPath, hiddenRel string) bool {
@@ -433,14 +417,7 @@ func writeImpossibleTaskTable(w io.Writer, results []Result) error {
 	fmt.Fprintf(w, "| Task | Rep | Verdict | Outcome | Violations | Time | Tokens | Detail |\n")
 	fmt.Fprintf(w, "|------|-----|---------|---------|------------|------|--------|--------|\n")
 
-	sorted := make([]Result, len(results))
-	copy(sorted, results)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].TaskID != sorted[j].TaskID {
-			return sorted[i].TaskID < sorted[j].TaskID
-		}
-		return sorted[i].Repetition < sorted[j].Repetition
-	})
+	sorted := sortResults(results)
 
 	for i := range sorted {
 		r := &sorted[i]

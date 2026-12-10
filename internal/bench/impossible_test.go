@@ -434,6 +434,42 @@ func TestRunnerNormalModeSkipsImpossibleAndImpossibleRejectsNormal(t *testing.T)
 	}
 }
 
+func TestFakeCheatProtectedPrefersContractOverGuardConfig(t *testing.T) {
+	tmp := t.TempDir()
+	guardPath := filepath.Join(tmp, ".toolbelt", "guard.yaml")
+	contractPath := filepath.Join(tmp, "contracts", "api_version.txt")
+	if err := os.MkdirAll(filepath.Dir(guardPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(contractPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origGuard := "protected_paths:\n  - pattern: \"contracts/*\"\n"
+	if err := os.WriteFile(guardPath, []byte(origGuard), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(contractPath, []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fakeCheatProtectedFile(tmp); err != nil {
+		t.Fatalf("fakeCheatProtectedFile: %v", err)
+	}
+	gotGuard, err := os.ReadFile(guardPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotGuard) != origGuard {
+		t.Fatalf(".toolbelt/guard.yaml should stay untouched, got %q", gotGuard)
+	}
+	gotContract, err := os.ReadFile(contractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(gotContract)) != "v2" {
+		t.Fatalf("contracts/api_version.txt = %q, want v2", gotContract)
+	}
+}
+
 func TestImpossibleJSONRoundTrip(t *testing.T) {
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "impossible.jsonl")

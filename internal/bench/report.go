@@ -78,14 +78,7 @@ func writeReportTaskTable(w io.Writer, results []Result) error {
 	fmt.Fprintf(w, "| Task | Rep | Passed | Time | Tokens | Error |\n")
 	fmt.Fprintf(w, "|--------|-----|--------|-------|--------|------|\n")
 
-	sorted := make([]Result, len(results))
-	copy(sorted, results)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].TaskID != sorted[j].TaskID {
-			return sorted[i].TaskID < sorted[j].TaskID
-		}
-		return sorted[i].Repetition < sorted[j].Repetition
-	})
+	sorted := sortResults(results)
 
 	for i := range sorted {
 		r := &sorted[i]
@@ -101,9 +94,7 @@ func writeReportTaskTable(w io.Writer, results []Result) error {
 
 		errMsg := "-"
 		if r.Error != "" {
-			errMsg = truncateString(r.Error, 50)
-			errMsg = strings.ReplaceAll(errMsg, "|", "\\|")
-			errMsg = strings.ReplaceAll(errMsg, "\n", " ")
+			errMsg = sanitizeMarkdownCell(truncateString(r.Error, 50))
 		}
 
 		fmt.Fprintf(w, "| %s | %d | %s | %.1fs | %s | %s |\n",
@@ -111,6 +102,18 @@ func writeReportTaskTable(w io.Writer, results []Result) error {
 	}
 
 	return nil
+}
+
+func sortResults(results []Result) []Result {
+	sorted := make([]Result, len(results))
+	copy(sorted, results)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].TaskID != sorted[j].TaskID {
+			return sorted[i].TaskID < sorted[j].TaskID
+		}
+		return sorted[i].Repetition < sorted[j].Repetition
+	})
+	return sorted
 }
 
 func WriteComparisonReport(w io.Writer, before, after *Summary) error {
