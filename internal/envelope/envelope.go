@@ -53,6 +53,8 @@ const (
 	WatchdogAlerts = "watchdog-alerts/1.0"
 	BenchReport    = "bench-report/1.0"
 	BenchCompare   = "bench-compare/1.0"
+	MemSnapshot    = "mem-snapshot/1.0"
+	MemRetention   = "mem-retention/1.0"
 	ToolsSearch    = "tools-search/1.0"
 )
 
@@ -69,6 +71,8 @@ var ToolKinds = map[string]string{
 	"tb_mem_show":        Mem,
 	"tb_mem_search":      Mem,
 	"tb_mem_check":       Mem,
+	"tb_mem_snapshot":    MemSnapshot,
+	"tb_mem_retention":   MemRetention,
 	"tb_verify_run":      Verify,
 	"tb_review":          Review,
 	"tb_drift":           Drift,

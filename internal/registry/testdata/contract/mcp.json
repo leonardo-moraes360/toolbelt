@@ -1180,6 +1180,44 @@
       "result_kind": "mem/1.0"
     },
     {
+      "name": "tb_mem_retention",
+      "tier": "experimental",
+      "description": "[experimental] Measures post-compaction invariant retention against a summary or handoff document (Compact-Bench, ADR-010; parity with tb mem retention)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Repository directory"
+          },
+          "expect_sha": {
+            "type": "string",
+            "description": "Expected SHA256 of .toolbelt/invariants.yaml"
+          },
+          "file": {
+            "type": "string",
+            "description": "Path to compacted summary or handoff document"
+          },
+          "min_rate": {
+            "type": "number",
+            "description": "Minimum retention rate in [0, 1]",
+            "default": 1
+          },
+          "text": {
+            "type": "string",
+            "description": "Inline compacted summary text to check"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "result_kind": "mem-retention/1.0"
+    },
+    {
       "name": "tb_mem_retire",
       "tier": "stable",
       "description": "Retires an invariant (soft-retire; parity with tb mem retire)",
@@ -1276,6 +1314,36 @@
         "openWorldHint": false
       },
       "result_kind": "mem/1.0"
+    },
+    {
+      "name": "tb_mem_snapshot",
+      "tier": "experimental",
+      "description": "[experimental] Extracts a mechanical pre-compaction state snapshot from disk and git (invariants, working tree, open tickets, matching Vault decisions; parity with tb mem snapshot)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Repository directory"
+          },
+          "expect_sha": {
+            "type": "string",
+            "description": "Expected SHA256 of .toolbelt/invariants.yaml"
+          },
+          "max_files": {
+            "type": "integer",
+            "description": "Maximum changed git file paths to include",
+            "default": 100
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "result_kind": "mem-snapshot/1.0"
     },
     {
       "name": "tb_merge",
@@ -2468,6 +2536,8 @@
     "Guard": "guard/1.0",
     "Init": "init/1.0",
     "Mem": "mem/1.0",
+    "MemRetention": "mem-retention/1.0",
+    "MemSnapshot": "mem-snapshot/1.0",
     "Merge": "merge/1.0",
     "Review": "review/1.0",
     "Router": "router/1.0",

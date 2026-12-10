@@ -418,6 +418,8 @@ Subcommands:
   search    Searches invariants
   check     Checks the integrity of the invariants file
   init      Creates default anti-cheat invariants
+  snapshot  (experimental) Extracts mechanical pre-compaction state snapshot (ADR-010)
+  retention (experimental) Measures post-compaction invariant retention in a summary (ADR-010)
 ```
 
 Notes that are not invariants live in the Markdown vault: see [`tb vault`](#tb-vault--markdown-vault-phase-ab). Invariants are never mirrored there ([ADR-016](adr/016-vault-fase-a.md)).
@@ -475,7 +477,34 @@ Flags:
 
 `mem check` **fails closed**: missing/unreadable/corrupt file, divergent SHA, missing IDs, or non-evaluable rule (empty id/category/rule) → exit ≠ 0. Does not auto-create defaults (use `tb mem init`).
 
-**Redaction:** `show`/`list`/`search` (text and `--json`) and equivalent MCP payloads mask common patterns (`ghp_`/`gho_`/`github_pat_`, `AKIA…`, PEM private key, `Bearer`, `xox*`, `*_TOKEN=`) with `[REDACTED]`.
+**`tb mem snapshot` (experimental, ADR-010 §2):**
+
+```bash
+tb mem snapshot [flags]
+
+Flags:
+  --save <path>       Write snapshot output to a file path instead of stdout
+  --expect-sha <sha>  Expected SHA256 of .toolbelt/invariants.yaml
+  --max-files <n>     Maximum changed git file paths to include (default: 100)
+```
+
+Extracts a compact, deterministic, secret-redacted pre-compaction state snapshot directly from disk and git (zero LLM): active pinned invariants (verifying integrity first — fails closed if missing/corrupt/tampered), git branch + `HEAD` short SHA + staged/unstaged/untracked paths (bounded by `--max-files`), active/open tickets from `.toolbelt/tickets/` when present, and matching active Vault `decision` notes whose `refs:` touch changed files when `.toolbelt/vault/` exists. Outputs compact Markdown by default or a `mem-snapshot/1.0` JSON envelope with `--json`.
+
+**`tb mem retention` (experimental, ADR-010 / Compact-Bench):**
+
+```bash
+tb mem retention [flags]
+
+Flags:
+  --file <path>       Path to compacted summary or handoff document
+  --text <string>     Inline compacted summary text to check
+  --min-rate <float>  Minimum retention rate in [0, 1] (default: 1.0; 0 for informational)
+  --expect-sha <sha>  Expected SHA256 of .toolbelt/invariants.yaml
+```
+
+Deterministically measures post-compaction constraint retention of active (non-retired) invariants in `.toolbelt/invariants.yaml` against a compacted summary or handoff document (supplied via `--file`, `--text`, or stdin; `--file` and `--text` are mutually exclusive). Classifies each active invariant as `retained` (bounded ID match, exact rule match, or normalized rule-token overlap) vs `missing`, redacts secrets before matching, and exits `0` when `retention_rate >= --min-rate` or `1` when below (printing the report or `mem-retention/1.0` JSON envelope once).
+
+**Redaction:** `show`/`list`/`search`/`snapshot`/`retention` (text and `--json`) and equivalent MCP payloads mask secrets (`ghp_`/`gho_`/`github_pat_`, `AKIA…`, `sk-ant-`/`sk-`, PEM private key, `Bearer`, `xox*`, `*_TOKEN=`/`*_KEY=`/`*_SECRET=`/`*_PASSWORD=`) with `[REDACTED]`.
 
 **History:** forced changes to protected invariants are append-only in `.toolbelt/invariants_history.jsonl` (who, when, reason, previous value).
 
@@ -501,6 +530,11 @@ tb mem retire inv-123 --force --reason "superseded by ADR"
 tb mem check
 tb mem init
 tb mem init --json
+tb mem snapshot
+tb mem snapshot --json --max-files 50
+tb mem snapshot --save /tmp/pre-compact.md
+tb mem retention --file /tmp/handoff.md --min-rate 1.0
+tb mem retention --text "Pinned inv-123" --min-rate 0 --json
 ```
 
 > Soft-retire keeps the entry in the YAML; `list`/`search`/`check` omit retired unless `--all`.
@@ -2152,13 +2186,14 @@ Unix/tcp transport and `--socket`/`--port`/`--tls-*` flags are planned; today on
 
 **Lean responses (`response_format`).** Read-heavy MCP tools (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`) accept an optional `response_format` string parameter (`"concise"` or `"detailed"`, default `"detailed"`). When omitted or `"detailed"`, the existing full JSON payload is preserved byte-for-byte. When `"concise"`, verbose metadata, raw logs, and redundant fields are stripped deterministically while preserving IDs, paths, line ranges, scores, verdicts, counts, top actionable findings, and the `v` envelope. Invalid values are rejected with a structured `error/1.0` usage error (`reason: "usage"`, `exit_code: 2`).
 
-**Tools exposed in `tools/list` / `tools/call`** (56; graph tools are listed, but calling them requires `TB_GRAPH=on`):
+**Tools exposed in `tools/list` / `tools/call`** (58; graph tools are listed, but calling them requires `TB_GRAPH=on`):
 
 | Tool | CLI parity | Notes |
 |------|------------|-------|
 | `tb_version` | `tb version` | |
 | `tb_run` | — | `sh -c` with timeout inside the Landlock sandbox (see [MCP `tb_run` sandbox](#mcp-tb_run-sandbox)); filtered env; `env`/`pass_env` args (arrays); `cwd` must be inside the repository |
 | `tb_mem_add` / `tb_mem_list` / `tb_mem_show` / `tb_mem_edit` / `tb_mem_retire` / `tb_mem_search` / `tb_mem_check` / `tb_mem_init` | `tb mem …` | optional `cwd` arg; `ref`/`all` (boolean; legacy strings ok) where applicable |
+| `tb_mem_snapshot` / `tb_mem_retention` | `tb mem snapshot` / `tb mem retention` | `[experimental]`, read-only (`annReadOnly`); snapshot takes `cwd`/`expect_sha`/`max_files` (`mem-snapshot/1.0`); retention takes `text` or `file`, `min_rate`, `expect_sha`, `cwd` (`mem-retention/1.0`) |
 | `tb_verify_run` | `tb verify run` | `ruler` (comma list: `tests`, `coverage`, `visual`); args mirror flags + `env`/`pass_env`, including `coverage_cmd`, `coverage_pattern`, `min_coverage` (number), `typecheck_cmd`, `no_typecheck` (boolean), `checks` (array of `{name, cmd}`), `skip_checks` (array of names), `no_checks` (boolean) |
 | `tb_review` | `tb review` | ticket/base/head/approved_sha/require_approved_sha/reviewers/standards |
 | `tb_drift` | `tb drift` | returns `{drift, has_drift, pinned_approval}` (`checked` explicit) |
@@ -2501,7 +2536,7 @@ Every JSON document `tb` prints on stdout with `--json`, and every MCP tool resu
 | `workspace/1.0` | `tb workspace *` (a list is `{"v", "workspaces": [...]}`) |
 | `merge/1.0` | `tb merge`, `tb_merge` |
 
-Experimental commands stamp `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `bench-report/1.0`, `bench-compare/1.0`, and `tools-search/1.0` by the same rule (not frozen; `tb watchdog alerts` and `tb_watchdog_alerts` are `{"v", "alerts": [...]}`; `tb_router_status` is `router-status/1.0`; `tb tools search` and `tb_tools_search` are `tools-search/1.0`); the bus, egm, vault, red, blue and lab outputs are not stamped yet. Envelopes that already carried a `v` keep it at their own version (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
+Experimental commands stamp `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `bench-report/1.0`, `bench-compare/1.0`, `mem-snapshot/1.0`, `mem-retention/1.0`, and `tools-search/1.0` by the same rule (not frozen; `tb watchdog alerts` and `tb_watchdog_alerts` are `{"v", "alerts": [...]}`; `tb_router_status` is `router-status/1.0`; `tb tools search` and `tb_tools_search` are `tools-search/1.0`); the bus, egm, vault, red, blue and lab outputs are not stamped yet. Envelopes that already carried a `v` keep it at their own version (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
 
 On-disk files use an integer `version` instead: `.toolbelt/graph.json` (derived cache: a file without `version` or with another one is discarded and rebuilt by the next `tb graph index`, or reported `stale: true` over MCP) and `.toolbelt/tickets/TKT-*.yaml` (optional `version: 1`, absent means 1; a newer version is refused, never rewritten: because tickets are loaded together, one ticket with a newer version makes every ticket command that scans the directory fail, with an error naming the file and its version, until `tb` is upgraded).
 

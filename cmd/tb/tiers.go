@@ -31,6 +31,13 @@ var commandTiers = map[string]string{
 	"bench": tierExperimental, "tools": tierExperimental,
 }
 
+// subcommandTiers overrides the inherited top-level tier for specific
+// subcommands (keyed by full CommandPath, e.g. "tb mem snapshot").
+var subcommandTiers = map[string]string{
+	"tb mem snapshot":  tierExperimental,
+	"tb mem retention": tierExperimental,
+}
+
 // builtinCommands are the Cobra-provided commands, outside the freeze.
 var builtinCommands = map[string]bool{"help": true, "completion": true}
 
@@ -50,6 +57,9 @@ func applyTiers(root *cobra.Command) {
 func stampTier(c *cobra.Command, tier string) {
 	if c.Hidden {
 		return
+	}
+	if override, ok := subcommandTiers[c.CommandPath()]; ok {
+		tier = override
 	}
 	if c.Annotations == nil {
 		c.Annotations = map[string]string{}

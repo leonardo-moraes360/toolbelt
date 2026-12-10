@@ -295,5 +295,7 @@ func init() {
 		memSearchCmd,
 		memCheckCmd,
 		memInitCmd,
+		memSnapshotCmd,
+		memRetentionCmd,
 	)
 }
