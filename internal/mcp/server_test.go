@@ -262,3 +262,69 @@ func TestSupportedProtocolVersionsNewestFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestToolsListDeferModeAndCallAfterDiscovery(t *testing.T) {
+	srv := NewServerWithOptions(registry.Default(), ServerOptions{Defer: true})
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tb_tools_search","arguments":{"query":"graph impact","limit":3}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tb_drift","arguments":{"ticket":"nonexistent-rd.md"}}}`,
+	}, "\n") + "\n"
+	out := &bytes.Buffer{}
+	if err := srv.Run(context.Background(), strings.NewReader(reqs), out); err != nil {
+		t.Fatalf("srv.Run: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 JSON-RPC responses, got %d:\n%s", len(lines), out.String())
+	}
+
+	var listResp struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Result.Tools) != len(DefaultCoreTools) {
+		t.Fatalf("deferred tools/list count = %d, want %d (%+v)", len(listResp.Result.Tools), len(DefaultCoreTools), listResp.Result.Tools)
+	}
+	for i, want := range DefaultCoreTools {
+		if listResp.Result.Tools[i].Name != want {
+			t.Errorf("deferred tools[%d] = %q, want %q", i, listResp.Result.Tools[i].Name, want)
+		}
+	}
+
+	// Second response: tb_tools_search finds non-core tool tb_graph_impact with schema.
+	if !strings.Contains(lines[1], "tb_graph_impact") || !strings.Contains(lines[1], "input_schema") {
+		t.Fatalf("tb_tools_search did not discover tb_graph_impact: %s", lines[1])
+	}
+
+	// Third response: non-core tool tb_drift is still callable (not tool_not_found!).
+	if strings.Contains(lines[2], "tool_not_found") {
+		t.Fatalf("non-core tool was blocked under defer mode: %s", lines[2])
+	}
+}
+
+func TestDeferEnabledFromEnv(t *testing.T) {
+	for val, want := range map[string]bool{
+		"":        false,
+		"0":       false,
+		"false":   false,
+		"off":     false,
+		"1":       true,
+		"true":    true,
+		"ON":      true,
+		"yes":     true,
+		"enabled": true,
+	} {
+		t.Setenv(EnvDefer, val)
+		if got := DeferEnabledFromEnv(); got != want {
+			t.Errorf("TB_MCP_DEFER=%q -> %v, want %v", val, got, want)
+		}
+	}
+}

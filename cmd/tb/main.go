@@ -98,6 +98,7 @@ func init() {
 	rootCmd.AddCommand(routerCmd)
 	rootCmd.AddCommand(watchdogCmd)
 	rootCmd.AddCommand(mcpCmd)
+	rootCmd.AddCommand(toolsCmd)
 }
 
 func rejectUnknownSubcommands(cmd *cobra.Command) {

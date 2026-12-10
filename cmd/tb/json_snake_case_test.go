@@ -14,6 +14,7 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
+	"github.com/leonardo-moraes360/toolbelt/internal/registry"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
 	"github.com/leonardo-moraes360/toolbelt/internal/router"
 	"github.com/leonardo-moraes360/toolbelt/internal/sandbox"
@@ -296,6 +297,24 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 				},
 			}),
 		}),
+		&registry.ToolSearchResult{
+			Query:      "graph",
+			Tier:       registry.TierAll,
+			TotalTools: 56,
+			Matched:    1,
+			Matches: []registry.ToolSearchMatch{{
+				Name:        "tb_graph_search",
+				Description: "Searches the code graph",
+				Category:    "graph",
+				Tier:        registry.TierStable,
+				Score:       12.5,
+				InputSchema: &registry.InputSchema{
+					Type:       "object",
+					Properties: map[string]registry.Property{"query": {Type: "string"}},
+					Required:   []string{"query"},
+				},
+			}},
+		},
 	}
 
 	for i, sample := range samples {

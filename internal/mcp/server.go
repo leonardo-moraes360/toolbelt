@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 	"sync"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/registry"
@@ -27,11 +29,45 @@ const ProtocolVersion = "2025-11-25"
 // lifecycle that is not implemented yet.
 var SupportedProtocolVersions = []string{"2025-11-25", "2025-06-18", "2024-11-05"}
 
+// EnvDefer enables deferred tool discovery in tools/list when set to a truthy
+// value (1, true, on, yes, enabled).
+const EnvDefer = "TB_MCP_DEFER"
+
+// DefaultCoreTools is the compact bootstrap set exposed by tools/list when
+// deferred tool discovery (--defer / TB_MCP_DEFER) is enabled. All registered
+// tools remain callable via tools/call after discovery with tb_tools_search.
+var DefaultCoreTools = []string{
+	"tb_guard_check",
+	"tb_mem_list",
+	"tb_stack",
+	"tb_tools_search",
+	"tb_verify_run",
+	"tb_version",
+}
+
+// ServerOptions configures optional MCP server behavior.
+type ServerOptions struct {
+	Defer     bool
+	CoreTools []string
+}
+
+// DeferEnabledFromEnv reports whether TB_MCP_DEFER requests deferred mode.
+func DeferEnabledFromEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvDefer))) {
+	case "1", "true", "on", "yes", "enabled":
+		return true
+	default:
+		return false
+	}
+}
+
 type Server struct {
-	reg    *registry.Registry
-	input  io.Reader
-	output io.Writer
-	mu     sync.Mutex
+	reg       *registry.Registry
+	input     io.Reader
+	output    io.Writer
+	mu        sync.Mutex
+	deferMode bool
+	coreTools map[string]bool
 	// negotiated is the version agreed in initialize ("" before it).
 	negotiated string
 }
@@ -86,10 +122,25 @@ const (
 )
 
 func NewServer(reg *registry.Registry) *Server {
+	return NewServerWithOptions(reg, ServerOptions{})
+}
+
+func NewServerWithOptions(reg *registry.Registry, opts ServerOptions) *Server {
+	var core map[string]bool
+	if opts.Defer {
+		names := opts.CoreTools
+		if len(names) == 0 {
+			names = DefaultCoreTools
+		}
+		core = make(map[string]bool, len(names))
+		for _, n := range names {
+			core[n] = true
+		}
+	}
 	return &Server{
-		reg:    reg,
-		input:  nil,
-		output: nil,
+		reg:       reg,
+		deferMode: opts.Defer,
+		coreTools: core,
 	}
 }
 
@@ -193,6 +244,9 @@ func (s *Server) handleToolsList(req *Request) error {
 	tools := s.reg.List()
 	list := make([]map[string]any, 0, len(tools))
 	for _, t := range tools {
+		if s.deferMode && !s.coreTools[t.Name] {
+			continue
+		}
 		item := map[string]any{
 			"name":        t.Name,
 			"description": t.Description,

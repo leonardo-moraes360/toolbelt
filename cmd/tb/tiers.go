@@ -28,7 +28,7 @@ var commandTiers = map[string]string{
 	"board": tierExperimental, "router": tierExperimental, "watchdog": tierExperimental,
 	"bus": tierExperimental, "egm": tierExperimental, "vault": tierExperimental,
 	"red": tierExperimental, "blue": tierExperimental, "lab": tierExperimental,
-	"bench": tierExperimental,
+	"bench": tierExperimental, "tools": tierExperimental,
 }
 
 // builtinCommands are the Cobra-provided commands, outside the freeze.

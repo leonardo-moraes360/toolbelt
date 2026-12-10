@@ -496,6 +496,15 @@
             "type": "string",
             "description": "Filter by claim owner (agent name or agent:<name>)"
           },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
+          },
           "state": {
             "type": "string",
             "description": "Filter by state (open|blocked|assigned|claimed|expired|released|completed|revoked)"
@@ -697,6 +706,15 @@
           "function": {
             "type": "string",
             "description": "Function name"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           }
         },
         "required": [
@@ -725,6 +743,15 @@
           "module": {
             "type": "string",
             "description": "Module or package"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           },
           "transitive": {
             "type": "boolean",
@@ -756,6 +783,15 @@
           "node": {
             "type": "string",
             "description": "ID (file:, section:, note:, tag:...), title, function, or file"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           }
         },
         "required": [
@@ -785,6 +821,15 @@
           "file": {
             "type": "string",
             "description": "Modified file"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           }
         },
         "required": [
@@ -885,6 +930,15 @@
           "query": {
             "type": "string",
             "description": "Query"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           }
         },
         "required": [
@@ -1105,6 +1159,15 @@
           "cwd": {
             "type": "string",
             "description": "Repository directory"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           }
         }
       },
@@ -1371,6 +1434,15 @@
             "type": "boolean",
             "description": "Fails if approved_sha is missing",
             "default": false
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           },
           "reviewers": {
             "type": "integer",
@@ -1640,6 +1712,15 @@
             "description": "Fails if approved_sha is missing",
             "default": false
           },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
+          },
           "reviewers": {
             "type": "integer",
             "description": "review: maximum goldfish",
@@ -1846,6 +1927,45 @@
       "result_kind": "ticket/1.0"
     },
     {
+      "name": "tb_tools_search",
+      "tier": "experimental",
+      "description": "[experimental] Searches the MCP tool catalog by name, description, category, stability tier, or parameter names and returns matching tools with input schemas on demand",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matching tools to return",
+            "default": 10
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query matching tool names, descriptions, categories, tiers, or parameter names"
+          },
+          "tier": {
+            "type": "string",
+            "description": "Filter by stability tier: all, stable, or experimental",
+            "default": "all",
+            "enum": [
+              "all",
+              "stable",
+              "experimental"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "result_kind": "tools-search/1.0"
+    },
+    {
       "name": "tb_vault_backlinks",
       "tier": "experimental",
       "description": "[experimental] Lists the notes that link to a note (parity with tb vault backlinks)",
@@ -1929,6 +2049,15 @@
           "cwd": {
             "type": "string",
             "description": "Absolute directory inside the repository; the vault is found from it (default: the server's working directory)"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           },
           "source": {
             "type": "string",
@@ -2027,6 +2156,15 @@
               "type": "string"
             }
           },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
+          },
           "type": {
             "type": "string",
             "description": "Only notes of this type (e.g. decision)"
@@ -2062,6 +2200,15 @@
           "query": {
             "type": "string",
             "description": "Text to find"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
           }
         },
         "required": [
@@ -2200,6 +2347,15 @@
               "type": "string"
             }
           },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
+          },
           "ruler": {
             "type": "string",
             "description": "Rulers, comma-separated: tests|coverage|visual (visual runs alone; an unknown name is an error)",
@@ -2321,6 +2477,7 @@
     "Stack": "stack/1.0",
     "Ticket": "ticket/1.0",
     "TicketList": "ticket-list/1.0",
+    "ToolsSearch": "tools-search/1.0",
     "Verify": "verify/1.0",
     "Version": "version/1.0",
     "Watchdog": "watchdog/1.0",
