@@ -67,13 +67,20 @@ func Export(root, name, destDir string) (*ExportResult, error) {
 	}
 
 	files := make([]string, 0, len(artifacts))
-	for fileName, body := range artifacts {
-		if err := writeExportFile(canonicalDest, fileName, body); err != nil {
-			return nil, err
-		}
+	for fileName := range artifacts {
 		files = append(files, fileName)
 	}
 	sort.Strings(files)
+	for _, fileName := range files {
+		if _, err := validateExportTargetPath(canonicalDest, fileName); err != nil {
+			return nil, err
+		}
+	}
+	for _, fileName := range files {
+		if err := writeExportFile(canonicalDest, fileName, artifacts[fileName]); err != nil {
+			return nil, err
+		}
+	}
 
 	return &ExportResult{
 		Lab:          l.Name,
@@ -115,18 +122,7 @@ func hasTraversalSegment(p string) bool {
 }
 
 func loadManifestForExport(root, name string) (*Lab, []byte, error) {
-	mpath := ManifestPath(root, name)
-	fi, err := os.Lstat(mpath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, fmt.Errorf("lab %q not found (expected %s)", name, mpath)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("invalid_path: lab manifest %s must be a regular file", mpath)
-	}
-	l, err := Load(root, name)
+	mpath, err := validateManifestChain(root, name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -134,7 +130,74 @@ func loadManifestForExport(root, name string) (*Lab, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	l, err := Parse(raw)
+	if err != nil {
+		return nil, nil, fmt.Errorf("lab %q: %w", name, err)
+	}
+	if l.Name != name {
+		return nil, nil, fmt.Errorf("lab %q: manifest name is %q", name, l.Name)
+	}
 	return l, raw, nil
+}
+
+// validateManifestChain checks <root>/labs -> <root>/labs/<name> -> lab.yaml
+// via Lstat on every segment and verifies canonical confinement under root.
+func validateManifestChain(root, name string) (string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("invalid_path: %w", err)
+	}
+	canonicalRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("invalid_path: %w", err)
+	}
+
+	labsDir := filepath.Join(absRoot, LabsDir)
+	labDir := filepath.Join(labsDir, name)
+	mpath := filepath.Join(labDir, ManifestName)
+
+	if err := requireRealLabDir(labsDir, name, mpath); err != nil {
+		return "", err
+	}
+	if err := requireRealLabDir(labDir, name, mpath); err != nil {
+		return "", err
+	}
+	return requireConfinedRegularFile(mpath, name, canonicalRoot)
+}
+
+func requireRealLabDir(dir, name, mpath string) error {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lab %q not found (expected %s)", name, mpath)
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("invalid_path: lab path %s must be a real directory", dir)
+	}
+	return nil
+}
+
+func requireConfinedRegularFile(mpath, name, canonicalRoot string) (string, error) {
+	fi, err := os.Lstat(mpath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("lab %q not found (expected %s)", name, mpath)
+	}
+	if err != nil {
+		return "", err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("invalid_path: lab manifest %s must be a regular file", mpath)
+	}
+	resolved, err := filepath.EvalSymlinks(mpath)
+	if err != nil {
+		return "", fmt.Errorf("invalid_path: %w", err)
+	}
+	if !strings.HasPrefix(resolved, canonicalRoot+string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid_path: lab manifest %s escapes repository root", mpath)
+	}
+	return mpath, nil
 }
 
 func prepareExportDir(destDir string) (string, error) {
@@ -296,15 +359,23 @@ func renderExportLogs(v *Verdict) string {
 	return b.String()
 }
 
-func writeExportFile(canonicalDest, fileName, content string) error {
+func validateExportTargetPath(canonicalDest, fileName string) (string, error) {
 	if fileName == "" || fileName == "." || fileName == ".." || strings.ContainsAny(fileName, `/\`) {
-		return fmt.Errorf("invalid_path: unsafe export artifact name %q", fileName)
+		return "", fmt.Errorf("invalid_path: unsafe export artifact name %q", fileName)
 	}
 	target := filepath.Join(canonicalDest, fileName)
 	if filepath.Dir(target) != canonicalDest {
-		return fmt.Errorf("invalid_path: export file %q escapes destination", fileName)
+		return "", fmt.Errorf("invalid_path: export file %q escapes destination", fileName)
 	}
 	if err := checkSafeExportTarget(canonicalDest, target); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func writeExportFile(canonicalDest, fileName, content string) error {
+	target, err := validateExportTargetPath(canonicalDest, fileName)
+	if err != nil {
 		return err
 	}
 

@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -143,13 +144,51 @@ func labNameFromArgs(args map[string]any) (string, error) {
 	return name, nil
 }
 
+func redactText(s string) string {
+	out, _ := secrets.Redact(s)
+	return out
+}
+
+func redactError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var re *envelope.ReasonError
+	if errors.As(err, &re) {
+		return &envelope.ReasonError{Reason: re.Reason, Err: errors.New(redactText(re.Err.Error()))}
+	}
+	return errors.New(redactText(err.Error()))
+}
+
+func redactNode(n lab.Node) lab.Node {
+	n.Image = redactText(n.Image)
+	n.Build = redactText(n.Build)
+	n.Playbook = redactText(n.Playbook)
+	return n
+}
+
+func redactLab(l *lab.Lab) *lab.Lab {
+	if l == nil {
+		return nil
+	}
+	cp := *l
+	cp.Class = redactText(cp.Class)
+	cp.Nodes.Target = redactNode(cp.Nodes.Target)
+	cp.Nodes.Red = redactNode(cp.Nodes.Red)
+	cp.Nodes.Blue = redactNode(cp.Nodes.Blue)
+	cp.Limits.CPUs = redactText(cp.Limits.CPUs)
+	cp.Limits.Memory = redactText(cp.Limits.Memory)
+	cp.Limits.Timeout = redactText(cp.Limits.Timeout)
+	return &cp
+}
+
 func redactVerdict(v *lab.Verdict) *lab.Verdict {
 	if v == nil {
 		return nil
 	}
 	cp := *v
-	cp.Detail, _ = secrets.Redact(cp.Detail)
-	cp.Observable, _ = secrets.Redact(cp.Observable)
+	cp.Detail = redactText(cp.Detail)
+	cp.Observable = redactText(cp.Observable)
 	return &cp
 }
 
@@ -212,18 +251,18 @@ func handleLabStatus(_ context.Context, args map[string]any) (any, error) {
 	}
 	l, err := lab.Load(root, name)
 	if err != nil {
-		return nil, err
+		return nil, redactError(err)
 	}
 	tier, err := lab.ResolveTier(l, "")
 	if err != nil {
-		return nil, err
+		return nil, redactError(err)
 	}
 	st, err := lab.ReadState(root, l.Name)
 	if err != nil {
-		return nil, err
+		return nil, redactError(err)
 	}
 	return &LabStatusResult{
-		Lab:          l,
+		Lab:          redactLab(l),
 		ResolvedTier: tier,
 		Provisioned:  st != nil,
 		State:        redactState(st),
@@ -247,18 +286,14 @@ func handleLabRun(_ context.Context, args map[string]any) (any, error) {
 	}
 	l, err := lab.Load(root, name)
 	if err != nil {
+		return nil, redactError(err)
+	}
+	if err := enforceSandboxOnlyTier(l, StringArg(args, "tier")); err != nil {
 		return nil, err
-	}
-	tier, err := lab.ResolveTier(l, StringArg(args, "tier"))
-	if err != nil {
-		return nil, &envelope.ReasonError{Reason: "usage", Err: err}
-	}
-	if tier != lab.TierSandbox {
-		return nil, fmt.Errorf("tb_lab_run supports only the sandbox tier; lab %q resolved to %q (refused fail-closed)", l.Name, tier)
 	}
 	st, err := lab.ReadState(root, l.Name)
 	if err != nil {
-		return nil, err
+		return nil, redactError(err)
 	}
 	if st != nil && st.Tier != lab.TierSandbox {
 		return nil, fmt.Errorf("lab %q is provisioned on the %s tier; tb_lab_run supports only sandbox (refused fail-closed)", l.Name, st.Tier)
@@ -269,7 +304,7 @@ func handleLabRun(_ context.Context, args map[string]any) (any, error) {
 
 	v, err := lab.RunSandbox(l)
 	if err != nil {
-		return nil, err
+		return nil, redactError(err)
 	}
 	v = redactVerdict(v)
 	if st != nil {
@@ -279,12 +314,36 @@ func handleLabRun(_ context.Context, args map[string]any) (any, error) {
 	return v, nil
 }
 
+// enforceSandboxOnlyTier checks the manifest's native tier before any caller
+// override so a Podman/topology manifest can never be downgraded to sandbox.
+func enforceSandboxOnlyTier(l *lab.Lab, override string) error {
+	manifestTier, err := lab.ResolveTier(l, "")
+	if err != nil {
+		return redactError(err)
+	}
+	if manifestTier != lab.TierSandbox {
+		return fmt.Errorf("tb_lab_run supports only sandbox-tier manifests; lab %q requires %q (refused fail-closed)", l.Name, manifestTier)
+	}
+	tier, err := lab.ResolveTier(l, override)
+	if err != nil {
+		return &envelope.ReasonError{Reason: "usage", Err: redactError(err)}
+	}
+	if tier != lab.TierSandbox {
+		return fmt.Errorf("tb_lab_run supports only the sandbox tier; lab %q resolved to %q (refused fail-closed)", l.Name, tier)
+	}
+	return nil
+}
+
 func handleLabVerify(_ context.Context, args map[string]any) (any, error) {
 	root, err := labRootFromArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	return lab.Verify(root)
+	rep, err := lab.Verify(root)
+	if err != nil {
+		return nil, redactError(err)
+	}
+	return rep, nil
 }
 
 // --- Lean response compactors for tb_lab_* ---

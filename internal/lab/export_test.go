@@ -149,9 +149,73 @@ func TestExportSecurityRejectsUnsafeInputs(t *testing.T) {
 			}
 		})
 	}
-	// Outside file must remain untouched.
+	// Outside file must remain untouched, and poisonDir must have no partial writes.
 	if b, _ := os.ReadFile(outside); string(b) != "keep" {
 		t.Errorf("outside file was modified: %q", string(b))
+	}
+	entries, err := os.ReadDir(poisonDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "summary.md" {
+		t.Errorf("poisonDir had partial writes: %v", entries)
+	}
+}
+
+func TestExportRejectsUnsafeSources(t *testing.T) {
+	outside := t.TempDir()
+	extLab := filepath.Join(outside, "ext")
+	if err := os.MkdirAll(extLab, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	validYAML := "name: symdir\nclass: xss\ntier: sandbox\nnodes:\n  target:\n    build: builtin:xss\n"
+	extManifest := filepath.Join(extLab, ManifestName)
+	if err := os.WriteFile(extManifest, []byte(validYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := seedExportLab(t, false, "")
+	// 1. Symlinked labs/<name> directory pointing outside the repo.
+	if err := os.Symlink(extLab, Dir(root, "symdir")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if _, err := Export(root, "symdir", filepath.Join(t.TempDir(), "out1")); err == nil {
+		t.Error("Export must reject symlinked labs/<name> directory")
+	}
+
+	// 2. Symlinked labs/<name>/lab.yaml pointing outside the repo.
+	symFileDir := Dir(root, "symfile")
+	if err := os.MkdirAll(symFileDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extFile := filepath.Join(outside, "symfile.yaml")
+	if err := os.WriteFile(extFile, []byte(strings.ReplaceAll(validYAML, "symdir", "symfile")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extFile, filepath.Join(symFileDir, ManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Export(root, "symfile", filepath.Join(t.TempDir(), "out2")); err == nil {
+		t.Error("Export must reject symlinked lab.yaml")
+	}
+
+	// 3. Symlinked state file in stateDir.
+	sp, err := statePath(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(sp), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	extState := filepath.Join(outside, "state.json")
+	if err := os.WriteFile(extState, []byte(`{"name":"demo","tier":"sandbox"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extState, sp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Export(root, "demo", filepath.Join(t.TempDir(), "out3")); err == nil {
+		t.Error("Export must reject symlinked state file")
 	}
 }
 

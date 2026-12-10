@@ -181,10 +181,19 @@ func WriteState(root string, s *State) error {
 }
 
 // ReadState returns a provisioned lab's state, or (nil, nil) when it is down.
+// It refuses symlinks and non-regular files (such as FIFOs or devices) in the
+// state directory before reading.
 func ReadState(root, name string) (*State, error) {
 	path, err := statePath(root, name)
 	if err != nil {
 		return nil, err
+	}
+	exists, err := checkSafeStateFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, nil
 	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -198,6 +207,42 @@ func ReadState(root, name string) (*State, error) {
 		return nil, fmt.Errorf("lab state %q: %w", name, err)
 	}
 	return &s, nil
+}
+
+func checkSafeStateFile(path string) (bool, error) {
+	dir := filepath.Dir(path)
+	fiDir, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fiDir.Mode()&os.ModeSymlink != 0 || !fiDir.IsDir() {
+		return false, fmt.Errorf("invalid_path: lab state dir %s must be a real directory", dir)
+	}
+	canonicalDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false, fmt.Errorf("invalid_path: %w", err)
+	}
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return false, fmt.Errorf("invalid_path: lab state %s must be a regular file", path)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, fmt.Errorf("invalid_path: %w", err)
+	}
+	if filepath.Dir(resolved) != canonicalDir {
+		return false, fmt.Errorf("invalid_path: lab state %s resolves outside state dir", path)
+	}
+	return true, nil
 }
 
 // RemoveState tears down a lab's runtime state. It is idempotent: removing an

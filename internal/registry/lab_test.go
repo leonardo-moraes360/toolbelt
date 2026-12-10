@@ -92,10 +92,21 @@ func TestLabToolStatusRedaction(t *testing.T) {
 
 func TestLabRunSandboxAndFailClosed(t *testing.T) {
 	repo := seedMCPLabRepo(t)
+	// Auto-tier topology lab (internal: true -> resolves natively to podman).
+	autoTopoDir := filepath.Join(repo, "labs", "topo-auto")
+	if err := os.MkdirAll(autoTopoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	autoTopoYAML := "name: topo-auto\nclass: ssrf\ntier: auto\nnetwork:\n  egress: deny\n  internal: true\nnodes:\n  target:\n    build: builtin:ssrf\n"
+	if err := os.WriteFile(filepath.Join(autoTopoDir, "lab.yaml"), []byte(autoTopoYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	// Podman manifest and podman override are refused fail-closed.
+	// Podman manifest, sandbox downgrade on podman/topology manifest, and podman override are refused fail-closed.
 	for _, args := range []map[string]any{
 		{"cwd": repo, "name": "topo"},
+		{"cwd": repo, "name": "topo", "tier": "sandbox"},
+		{"cwd": repo, "name": "topo-auto", "tier": "sandbox"},
 		{"cwd": repo, "name": "sqli", "tier": "podman"},
 	} {
 		_, errText := callToolMap(t, "tb_lab_run", args)
@@ -161,6 +172,47 @@ func TestLabToolsRejectInvalidInputsAndCheckAnnotations(t *testing.T) {
 	runTool, ok := Default().Get("tb_lab_run")
 	if !ok || runTool.Annotations == nil || runTool.Annotations.ReadOnlyHint || runTool.Annotations.OpenWorldHint {
 		t.Errorf("tb_lab_run: want readOnlyHint=false, openWorldHint=false, got %+v", runTool.Annotations)
+	}
+}
+
+func TestLabToolsRedactManifestAndErrors(t *testing.T) {
+	repo := seedMCPLabRepo(t)
+	secret := "ghp_1234567890abcdefghijklmnop1234"
+
+	// Secret embedded inside a manifest field must be redacted in tb_lab_status.
+	secDir := filepath.Join(repo, "labs", "sec-field")
+	if err := os.MkdirAll(secDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secYAML := "name: sec-field\nclass: xss\ntier: sandbox\nnodes:\n  target:\n    build: builtin:" + secret + "\n"
+	if err := os.WriteFile(filepath.Join(secDir, "lab.yaml"), []byte(secYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statusRes, errText := callToolMap(t, "tb_lab_status", map[string]any{"cwd": repo, "name": "sec-field"})
+	if errText != "" {
+		t.Fatalf("tb_lab_status sec-field: %s", errText)
+	}
+	if strings.Contains(toJSONString(statusRes), secret) {
+		t.Fatal("tb_lab_status leaked secret from manifest fields")
+	}
+
+	// Secret embedded in malformed manifest error must be redacted in status and run.
+	badDir := filepath.Join(repo, "labs", "sec-bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	badYAML := "name: " + secret + "\nclass: xss\ntier: sandbox\nnodes:\n  target:\n    build: b\n"
+	if err := os.WriteFile(filepath.Join(badDir, "lab.yaml"), []byte(badYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"tb_lab_status", "tb_lab_run"} {
+		_, errMsg := callToolMap(t, tool, map[string]any{"cwd": repo, "name": "sec-bad"})
+		if errMsg == "" {
+			t.Fatalf("%s should fail on mismatched manifest name", tool)
+		}
+		if strings.Contains(errMsg, secret) {
+			t.Errorf("%s leaked secret in error: %s", tool, errMsg)
+		}
 	}
 }
 
