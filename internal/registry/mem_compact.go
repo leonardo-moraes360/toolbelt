@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 )
@@ -64,7 +65,7 @@ func handleMemSnapshot(ctx context.Context, args map[string]any) (any, error) {
 }
 
 func handleMemRetention(_ context.Context, args map[string]any) (any, error) {
-	s, _, err := memStoreFromArgs(args)
+	s, tbDir, err := memStoreFromArgs(args)
 	if err != nil {
 		return nil, err
 	}
@@ -86,11 +87,8 @@ func handleMemRetention(_ context.Context, args map[string]any) (any, error) {
 		if fileVal == "" {
 			return nil, fmt.Errorf("file path cannot be empty")
 		}
-		target := fileVal
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(cwd, target)
-		}
-		data, err := readMCPLimitedFile(target, maxMCPRetentionInputBytes)
+		repoRoot := filepath.Dir(tbDir)
+		data, err := readConfinedRegularFile(repoRoot, cwd, fileVal, maxMCPRetentionInputBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -104,12 +102,60 @@ func handleMemRetention(_ context.Context, args map[string]any) (any, error) {
 	})
 }
 
+func readConfinedRegularFile(repoRoot, cwd, rawPath string, maxBytes int64) ([]byte, error) {
+	resolvedRoot, err := filepath.EvalSymlinks(repoRoot)
+	if err != nil {
+		return nil, fmt.Errorf("invalid_path: cannot resolve repository root: %w", err)
+	}
+	target := rawPath
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(cwd, target)
+	}
+	cleanTarget := filepath.Clean(target)
+	if !pathInsideRoot(repoRoot, cleanTarget) && !pathInsideRoot(resolvedRoot, cleanTarget) {
+		return nil, fmt.Errorf("invalid_path: file %q resolves outside the repository", rawPath)
+	}
+	resolvedTarget, err := filepath.EvalSymlinks(cleanTarget)
+	if err != nil {
+		return nil, fmt.Errorf("invalid_path: cannot resolve file %q", rawPath)
+	}
+	if !pathInsideRoot(resolvedRoot, resolvedTarget) {
+		return nil, fmt.Errorf("invalid_path: file %q resolves outside the repository", rawPath)
+	}
+	fi, err := os.Stat(resolvedTarget)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("invalid_path: file %q must be a regular file", rawPath)
+	}
+	if fi.Size() > maxBytes {
+		return nil, fmt.Errorf("file exceeds maximum size of %d bytes", maxBytes)
+	}
+	return readMCPLimitedFile(resolvedTarget, maxBytes)
+}
+
+func pathInsideRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
 func readMCPLimitedFile(path string, maxBytes int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("invalid_path: target must be a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, err

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -61,20 +62,18 @@ func runMemSnapshot(cmd *cobra.Command, _ []string) error {
 
 	if jsonOutput {
 		if savePath != "" {
-			if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
+			b, err := stampedJSON(envelope.MemSnapshot, snap, true)
+			if err != nil {
 				return err
 			}
-			return emitJSONOrFile(envelope.MemSnapshot, snap, savePath)
+			return writeSnapshotFile(savePath, b)
 		}
 		return emitJSON(envelope.MemSnapshot, snap)
 	}
 
 	md := mem.FormatSnapshotMarkdown(snap)
 	if savePath != "" {
-		if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(savePath, []byte(md), 0o600); err != nil {
+		if err := writeSnapshotFile(savePath, []byte(md)); err != nil {
 			return err
 		}
 		fmt.Printf("snapshot saved to %s\n", savePath)
@@ -82,6 +81,26 @@ func runMemSnapshot(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Print(md)
 	return nil
+}
+
+// writeSnapshotFile writes data to savePath while refusing existing or dangling
+// symlinks and non-regular targets (directories, FIFOs, devices) to prevent
+// symlink overwrite attacks (CWE-59).
+func writeSnapshotFile(savePath string, data []byte) error {
+	if fi, err := os.Lstat(savePath); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("invalid_path: refusing to write --save to symlink %s", savePath)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("invalid_path: refusing to write --save to non-regular file %s", savePath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(savePath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(savePath, data, 0o600)
 }
 
 func runMemRetention(cmd *cobra.Command, _ []string) error {

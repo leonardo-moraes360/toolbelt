@@ -55,6 +55,48 @@ func TestMemSnapshotCLI(t *testing.T) {
 	}
 }
 
+func TestMemSnapshotSaveRefusesSymlinkAndDirCLI(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	tbBin, dir := initMemCLIFixture(t)
+	tmp := t.TempDir()
+
+	victim := filepath.Join(tmp, "victim.txt")
+	if err := os.WriteFile(victim, []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkExisting := filepath.Join(tmp, "link-existing.md")
+	if err := os.Symlink(victim, linkExisting); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	linkDangling := filepath.Join(tmp, "link-dangling.md")
+	danglingTarget := filepath.Join(tmp, "created-via-link.md")
+	if err := os.Symlink(danglingTarget, linkDangling); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := [][]string{
+		{"snapshot", "--save", linkExisting},
+		{"snapshot", "--json", "--save", linkExisting},
+		{"snapshot", "--save", linkDangling},
+		{"snapshot", "--save", tmp},
+	}
+	for _, args := range cases {
+		if out, err := runMem(tbBin, dir, args...); err == nil {
+			t.Fatalf("expected error for %v, got success:\n%s", args, out)
+		}
+	}
+
+	got, err := os.ReadFile(victim)
+	if err != nil || string(got) != "untouched" {
+		t.Fatalf("symlink victim was modified: err=%v content=%q", err, got)
+	}
+	if _, err := os.Lstat(danglingTarget); !os.IsNotExist(err) {
+		t.Fatalf("dangling symlink target was created: %v", err)
+	}
+}
+
 func TestMemRetentionCLI(t *testing.T) {
 	if testing.Short() {
 		t.Skip()

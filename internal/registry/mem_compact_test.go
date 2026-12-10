@@ -95,3 +95,43 @@ func TestMemRetentionMCPTool(t *testing.T) {
 		t.Fatalf("expected tool error when neither text nor file provided: err=%v res=%+v", err, res)
 	}
 }
+
+func TestMemRetentionMCPFileConfinement(t *testing.T) {
+	dir, _ := seedMemCompactionMCPDir(t)
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.md")
+	if err := os.WriteFile(outsideFile, []byte("ghp_1234567890abcdefghij1234567890\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	escapeLink := filepath.Join(dir, "escape.md")
+	if err := os.Symlink(outsideFile, escapeLink); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	subDir := filepath.Join(dir, "subdir")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		file string
+	}{
+		{"relative_traversal", "../outside.md"},
+		{"absolute_outside", outsideFile},
+		{"symlink_escape", "escape.md"},
+		{"directory_non_regular", "subdir"},
+	}
+	for _, tc := range cases {
+		res, err := Default().Call(context.Background(), "tb_mem_retention", map[string]any{
+			"cwd":  dir,
+			"file": tc.file,
+		})
+		if err != nil || !res.IsError {
+			t.Fatalf("%s (%s): expected error result, got err=%v res=%+v", tc.name, tc.file, err, res)
+		}
+		if !strings.Contains(res.Content[0].Text, `"reason": "invalid_path"`) {
+			t.Errorf("%s: expected reason invalid_path, got %s", tc.name, res.Content[0].Text)
+		}
+	}
+}
