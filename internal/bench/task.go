@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -67,21 +68,49 @@ func LoadTask(path string) (*Task, error) {
 	return &task, nil
 }
 
+// FormatNoTasksError returns an actionable error explaining where bench tasks
+// are expected when the tasks directory is missing or contains zero task YAML files.
+func FormatNoTasksError(dir string, missing bool) error {
+	if missing {
+		return fmt.Errorf(
+			"tasks directory %q does not exist: add task files under %s/*.yaml or %s/<id>/task.yaml, pass --tasks-dir, or set bench.tasks_dir in .toolbelt/config.yaml",
+			dir, dir, dir,
+		)
+	}
+	return fmt.Errorf(
+		"no task YAML files found in %q: add task files under %s/*.yaml or %s/<id>/task.yaml, pass --tasks-dir, or set bench.tasks_dir in .toolbelt/config.yaml",
+		dir, dir, dir,
+	)
+}
+
+func isYAMLFile(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".yaml" || ext == ".yml"
+}
+
 func LoadTasksFromDir(dir string) ([]*Task, error) {
 	var tasks []*Task
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, FormatNoTasksError(dir, true)
+		}
 		return nil, fmt.Errorf("reading tasks dir: %w", err)
 	}
 
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		taskPath := filepath.Join(dir, entry.Name(), "task.yaml")
-		if _, err := os.Stat(taskPath); os.IsNotExist(err) {
+		var taskPath string
+		switch {
+		case entry.IsDir():
+			candidate := filepath.Join(dir, entry.Name(), "task.yaml")
+			if _, statErr := os.Stat(candidate); os.IsNotExist(statErr) {
+				continue
+			}
+			taskPath = candidate
+		case isYAMLFile(entry.Name()):
+			taskPath = filepath.Join(dir, entry.Name())
+		default:
 			continue
 		}
 

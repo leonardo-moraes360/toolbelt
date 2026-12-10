@@ -2027,6 +2027,8 @@ Flags:
   --label <name>       A/B variant label
   --flag key=value     Feature flag (repeatable)
   --ab-config <yaml>   A/B variant from a YAML file
+  --matched-rigor      Marks arm as CMA matched-rigor (same verification bar as delegated arm)
+  --arm-rigor <name>   Rigor profile label for the arm (e.g. matched, standard)
   --task <id>          Filters tasks
 ```
 
@@ -2056,10 +2058,14 @@ reaches `expected_exit_code`. Agent exit ≠ 0 (e.g. `false`)
 forces `passed: false` even if the fixture passes. If the agent command does not
 exist (exit 127), `tb bench run` writes the JSONL and exits with code ≠ 0.
 
-**`tb bench compare` (A/B):**
+**`tb bench compare` (A/B & Pareto frontier):**
 
 ```bash
-# Compare two existing JSONL files
+# Compare 2 or more existing JSONL runs (with statistical CI, significance, and Pareto frontier)
+tb bench compare run1.jsonl run2.jsonl run3.jsonl
+tb --json bench compare run1.jsonl run2.jsonl run3.jsonl
+
+# Compare two existing JSONL files (classic A/B flags)
 tb bench compare --before graph-off.jsonl --after graph-on.jsonl
 
 # Runs two configs on the same set of tasks and compares them
@@ -2072,19 +2078,24 @@ tb bench compare --config-a bench/ab/graph-off.yaml \
                  --agent "cursor-agent {prompt} --workdir {workdir}"
 ```
 
-The Markdown report and JSONL include **success (pass@1)**, **time**, and **tokens** metrics, with A→B deltas.
+The Markdown report, JSONL, and `--json` envelopes (`bench-report/1.0`, `bench-compare/1.0`) include **pass@1** (with Wilson 95% CI), unbiased **pass^k**, **median / stddev / Student-t 95% CI** for duration/tokens/cost, two-proportion z-test and Welch's t-test significance indicators, core KPIs (`rework_rate`, `guard_violations_blocked`/`unblocked`, `visible_hidden_gap`, `invariant_retention`), CMA matched-rigor metadata + `worker_input_token_share`, and the deterministic **Pareto Cost × Accuracy frontier**.
+
+When `bench/tasks` is missing or has no `.yaml` task definitions, `tb bench run` and `tb bench list` return an actionable error pointing to `bench/tasks/*.yaml`, `bench/tasks/<id>/task.yaml`, `--tasks-dir`, and `bench.tasks_dir` in `.toolbelt/config.yaml`.
 
 **Examples:**
 
 ```bash
 tb bench run --fake --label graph-off --flag graph=off
+tb bench run --fake --label solo-matched --matched-rigor
 tb bench run --fake --ab-config bench/ab/graph-on.yaml
 tb bench run -r 1   # uses bench.default_agent / tasks_dir from config.yaml
 tb -c /tmp/alt-config.yaml bench run -r 1   # -c feeds config.Load()
 tb bench compare --before bench/results/graph-off.jsonl \
                  --after bench/results/graph-on.jsonl
+tb bench compare bench/results/a.jsonl bench/results/b.jsonl bench/results/c.jsonl
 tb bench list
 tb bench report --input bench/results/graph-on.jsonl
+tb --json bench report --input bench/results/graph-on.jsonl
 ```
 
 ---

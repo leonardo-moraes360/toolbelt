@@ -205,6 +205,11 @@
           "shorthand": "a"
         },
         {
+          "name": "arm-rigor",
+          "type": "string",
+          "default": ""
+        },
+        {
           "name": "fake",
           "type": "bool",
           "default": "false"
@@ -229,6 +234,11 @@
           "name": "label",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "matched-rigor",
+          "type": "bool",
+          "default": "false"
         },
         {
           "name": "output",

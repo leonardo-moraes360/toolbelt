@@ -18,16 +18,20 @@ Quantitatively measure whether toolbelt achieves its three goals:
 
 | KPI | Source in `tb bench` |
 |-----|----------------------|
-| pass@1, pass@k | per task and repetition (`passed`), `pass_at_1` / `pass_at_k` in the report |
-| wall_time | `duration_seconds` and `verification_duration_seconds` per run; `avg_duration_seconds` |
-| tokens_per_task | `tokens` as reported by the agent's output parser; `avg_tokens`, `total_tokens` |
+| pass@1, pass@k, pass^k | per task and repetition (`passed`), `pass_at_1` (+ Wilson 95% CI `pass_at_1_ci`), `pass_at_k`, and unbiased `pass_pow_k` (`C(c,k)/C(n,k)`) in the report |
+| wall_time | `duration_seconds` and `verification_duration_seconds` per run; `avg_duration_seconds` + `duration_stats` (median, stddev, 95% CI) |
+| tokens_per_task | `tokens` as reported by the agent's output parser; `avg_tokens`, `total_tokens`, `tokens_stats` (median, stddev, 95% CI) |
 | tool_calls | `tool_calls` when the agent reports it; `avg_tool_calls` |
-| cost_per_task | `cost_usd` when the agent reports it; `total_cost_usd` |
-| retries | `retries` per run; `avg_retries` |
+| cost_per_task | `cost_usd` when the agent reports it; `total_cost_usd`, `cost_stats` (median, stddev, 95% CI) |
+| retries & rework_rate | `retries` / `attempts` per run; `avg_retries`, `rework_rate` (fraction of tasks requiring >1 attempt) |
+| guard_violations_blocked / unblocked | `guard_violations_blocked` and `guard_violations_unblocked` captured from agent JSON output and post-run `guard` checks on git workdirs |
+| visible_hidden_gap | `visible_pass_rate - hidden_pass_rate` when `hidden_tests` or visible/hidden outcomes are recorded |
+| invariant_retention | fraction of runs where post-run `tb mem check` passes when `.toolbelt/invariants.yaml` is present |
+| CMA rigor & worker_input_token_share | `--matched-rigor` / `--arm-rigor` metadata (`arm_rigor`, `matched_rigor`) and `worker_input_tokens` / `orchestrator_input_tokens` aggregated into `worker_input_token_share` (0..1) |
 
-`tb bench compare` prints the before/after difference in success, time and tokens. It is descriptive: **no significance test is computed**, and neither the median, the standard deviation nor a confidence interval is reported. Treat a small difference as noise until the suite and repetitions are large enough to argue otherwise.
+`tb bench compare` compares 2+ JSONL runs (or `--before`/`--after` or `--config-a`/`--config-b`) in Markdown or `--json`, computing Wilson 95% CI for `pass@1`, Student-t 95% CI / median / stddev for numeric metrics, two-proportion z-tests and Welch's t-tests for significance (`p < 0.05`), CMA matched-rigor warnings, and the deterministic **Pareto Cost × Accuracy frontier** (`pareto_optimal`, `dominated_by`).
 
-KPIs 5, 6, 8, 9, 10, 11, 12 and 14 are in [Not implemented (roadmap)](#not-implemented-roadmap); 13 and 15–28, plus the router/monolithic metrics (`wall_time_total`, `wall_time_critical_path`, ...), are marked where they appear.
+KPIs 5, 10, 11, 12 and 14 remain in [Not implemented (roadmap)](#not-implemented-roadmap); 13 and 15–28, plus the router/monolithic metrics (`wall_time_total`, `wall_time_critical_path`, ...), are marked where they appear.
 
 ---
 
@@ -78,7 +82,7 @@ KPIs 5, 6, 8, 9, 10, 11, 12 and 14 are in [Not implemented (roadmap)](#not-imple
 
 - **Minimum repetitions**: 5 per task per condition
 - **Recommended**: 10 repetitions, to reduce variance
-- **Reported today**: the mean of duration, tokens, tool calls and retries, and pass@1 / pass@k; median, standard deviation and confidence intervals are not computed
+- **Reported today**: mean, median, sample standard deviation, and 95% confidence intervals (Wilson score for `pass@1`, Student-t for duration/tokens/cost), plus unbiased `pass^k`, two-proportion z-test / Welch's t-test significance, and Pareto Cost × Accuracy dominance in `tb bench compare`
 
 ---
 
@@ -163,7 +167,7 @@ review_coverage = (sections with findings or explicit OK) / (total sections)
 
 ## Not implemented (roadmap)
 
-These KPIs are defined but no command computes them yet: `tb bench` records no file reads, rework, guard violations or review findings, and `tb review` / `tb guard` do not report these aggregates. They stay here as a roadmap; the numbering is kept so references still resolve.
+These remaining KPIs are defined but no command computes them yet: `tb bench` does not record file reads or review findings, and `tb review` does not report these aggregates. (KPIs 6, 8 and 9 — `rework_rate`, `guard_violations_blocked`, `guard_violations_unblocked` — are now implemented in `tb bench` and remain listed below for reference stability.) They stay here as a roadmap; the numbering is kept so references still resolve.
 
 ### 5. file_reads (File Reads)
 
@@ -962,7 +966,7 @@ invariant_retention = (invariants preserved after N compactions) / (original inv
 
 **Proposed goal**: 100% (invariants live outside compaction, by design)
 
-**Status**: pending proposal, see [ADR-010](adr/010-invariantes-fora-compactacao.md)
+**Status**: implemented in `tb bench` (post-run `tb mem check` when `.toolbelt/invariants.yaml` is present), see [ADR-010](adr/010-invariantes-fora-compactacao.md)
 
 ---
 
@@ -978,7 +982,7 @@ visible_hidden_gap = pass_rate_visible - pass_rate_hidden
 
 **Proposed goal**: gap < 10% (a small difference indicates low reward hacking)
 
-**Status**: pending proposal
+**Status**: implemented in `tb bench` (`visible_hidden_gap`, `visible_pass_rate`, `hidden_pass_rate`)
 
 ---
 
@@ -1122,7 +1126,7 @@ experiment:
   source: "arxiv.org/abs/2406.12045 (τ-bench)"
 ```
 
-**Status**: pending proposal
+**Status**: implemented in `tb bench` (`pass_pow_k` via unbiased `comb(c, k) / comb(n, k)`)
 
 ---
 
@@ -1151,7 +1155,7 @@ experiment:
   source: "arxiv.org/abs/2407.01502 (AI Agents That Matter)"
 ```
 
-**Status**: pending proposal
+**Status**: implemented in `tb bench compare` (2+ runs, Markdown + `--json`, `pareto_optimal` / `dominated_by`)
 
 ---
 

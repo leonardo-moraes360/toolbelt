@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/leonardo-moraes360/toolbelt/internal/bench"
 	"github.com/leonardo-moraes360/toolbelt/internal/config"
+	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
 )
 
 func TestResolveAgentCommandUsesDefaultAgent(t *testing.T) {
@@ -290,6 +293,146 @@ func TestAgentCommandNotFoundErr(t *testing.T) {
 	}
 }
 
+func TestBenchRunMatchedRigorFlags(t *testing.T) {
+	tmp := t.TempDir()
+	chdir(t, tmp)
+
+	cmd := newBenchRunTestCmd()
+	if err := cmd.Flags().Set("fake", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Flags().Set("matched-rigor", "true"); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := parseBenchRunFlags(cmd)
+	if err != nil {
+		t.Fatalf("parseBenchRunFlags: %v", err)
+	}
+	armRigor, matched := resolveRunRigor(opts, nil)
+	if !matched || armRigor != "matched" {
+		t.Fatalf("resolveRunRigor = (%q, %v), want (matched, true)", armRigor, matched)
+	}
+}
+
+func TestBenchListEmptyAndMissingTasksActionableError(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	bin := buildTB(t)
+	tmp := t.TempDir()
+
+	// Missing bench/tasks directory
+	outMissing, codeMissing := runTBText(t, bin, tmp, "bench", "list")
+	if codeMissing == 0 {
+		t.Fatalf("expected non-zero exit for missing bench/tasks, output:\n%s", outMissing)
+	}
+	if !strings.Contains(outMissing, "bench.tasks_dir") || !strings.Contains(outMissing, "*.yaml") {
+		t.Fatalf("missing-dir error not actionable:\n%s", outMissing)
+	}
+
+	// Empty bench/tasks directory
+	if err := os.MkdirAll(filepath.Join(tmp, "bench", "tasks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outEmpty, codeEmpty := runTBText(t, bin, tmp, "bench", "list")
+	if codeEmpty == 0 {
+		t.Fatalf("expected non-zero exit for empty bench/tasks, output:\n%s", outEmpty)
+	}
+	if !strings.Contains(outEmpty, "bench.tasks_dir") || !strings.Contains(outEmpty, "*.yaml") {
+		t.Fatalf("empty-dir error not actionable:\n%s", outEmpty)
+	}
+}
+
+func writeBenchFixtureRun(t *testing.T, dir, name, label string, pass1, pass2 bool, cost float64, workerIn, orchIn int, matched bool) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	res := []bench.Result{
+		{
+			TaskID: "t1", AgentID: label, ConfigLabel: label, Repetition: 1, Passed: pass1, Duration: 2.0,
+			MatchedRigor: matched,
+			Tokens:       &bench.TokenInfo{Input: workerIn + orchIn, Output: 100, Total: workerIn + orchIn + 100, CostUSD: cost, WorkerInput: workerIn, OrchestratorInput: orchIn},
+		},
+		{
+			TaskID: "t2", AgentID: label, ConfigLabel: label, Repetition: 1, Passed: pass2, Duration: 2.2,
+			MatchedRigor: matched,
+			Tokens:       &bench.TokenInfo{Input: workerIn + orchIn, Output: 100, Total: workerIn + orchIn + 100, CostUSD: cost, WorkerInput: workerIn, OrchestratorInput: orchIn},
+		},
+	}
+	if err := bench.WriteJSONL(res, p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func decodeBenchJSON[T any](t *testing.T, bin, dir string, args ...string) T {
+	t.Helper()
+	out, code := runTBJSON(t, bin, dir, nil, args...)
+	if code != 0 {
+		t.Fatalf("tb %v exit=%d:\n%s", args, code, out)
+	}
+	var dst T
+	if err := json.Unmarshal(out, &dst); err != nil {
+		t.Fatalf("unmarshal %v: %v\n%s", args, err, out)
+	}
+	return dst
+}
+
+func TestBenchCompareMultiArmAndJSON(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	bin := buildTB(t)
+	tmp := t.TempDir()
+
+	cheap := writeBenchFixtureRun(t, tmp, "cheap.jsonl", "cheap", true, false, 0.01, 0, 100, true)
+	best := writeBenchFixtureRun(t, tmp, "best.jsonl", "best", true, true, 0.03, 90, 10, true)
+	dominated := writeBenchFixtureRun(t, tmp, "dom.jsonl", "dominated", true, false, 0.08, 0, 100, false)
+
+	type compareResp struct {
+		V      string                `json:"v"`
+		Arms   []*bench.Summary      `json:"arms"`
+		AB     *bench.ABComparison   `json:"ab"`
+		Pareto *bench.ParetoFrontier `json:"pareto"`
+	}
+
+	multi := decodeBenchJSON[compareResp](t, bin, tmp, "--json", "bench", "compare", cheap, best, dominated)
+	if multi.V != envelope.BenchCompare || len(multi.Arms) != 3 || multi.Pareto == nil {
+		t.Fatalf("unexpected 3-arm payload: %+v", multi)
+	}
+	if strings.Join(multi.Pareto.OptimalLabels, ",") != "cheap,best" {
+		t.Fatalf("optimal_labels = %v, want [cheap best]", multi.Pareto.OptimalLabels)
+	}
+
+	ab := decodeBenchJSON[compareResp](t, bin, tmp, "--json", "bench", "compare", "--before", cheap, "--after", best)
+	if ab.V != envelope.BenchCompare || ab.AB == nil || ab.Pareto == nil {
+		t.Fatalf("expected both ab and pareto in 2-arm compare: %+v", ab)
+	}
+
+	type reportResp struct {
+		V       string         `json:"v"`
+		Summary *bench.Summary `json:"summary"`
+	}
+	rep := decodeBenchJSON[reportResp](t, bin, tmp, "--json", "bench", "report", "--input", best)
+	if rep.V != envelope.BenchReport || rep.Summary == nil {
+		t.Fatalf("report payload = %+v", rep)
+	}
+}
+
+func runTBText(t *testing.T, bin, dir string, args ...string) (output string, exitCode int) {
+	t.Helper()
+	c := exec.Command(bin, args...)
+	c.Dir = dir
+	out, err := c.CombinedOutput()
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("tb %v: %v", args, err)
+		}
+		return string(out), ee.ExitCode()
+	}
+	return string(out), 0
+}
+
 func newBenchRunTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "run"}
 	cmd.Flags().StringP("agent", "a", "", "")
@@ -303,6 +446,8 @@ func newBenchRunTestCmd() *cobra.Command {
 	cmd.Flags().String("label", "", "")
 	cmd.Flags().StringToString("flag", nil, "")
 	cmd.Flags().String("ab-config", "", "")
+	cmd.Flags().Bool("matched-rigor", false, "")
+	cmd.Flags().String("arm-rigor", "", "")
 	return cmd
 }
 

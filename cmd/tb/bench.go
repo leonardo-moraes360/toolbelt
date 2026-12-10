@@ -14,6 +14,7 @@ import (
 
 	"github.com/leonardo-moraes360/toolbelt/internal/bench"
 	"github.com/leonardo-moraes360/toolbelt/internal/config"
+	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
 	"github.com/leonardo-moraes360/toolbelt/internal/log"
 )
 
@@ -52,6 +53,8 @@ func init() {
 	benchRunCmd.Flags().String("label", "", "A/B variant label (e.g. graph-on)")
 	benchRunCmd.Flags().StringToString("flag", nil, "feature flags key=value (ex: --flag graph=on)")
 	benchRunCmd.Flags().String("ab-config", "", "A/B variant YAML file")
+	benchRunCmd.Flags().Bool("matched-rigor", false, "mark arm as CMA matched-rigor (same verification bar as delegated arm)")
+	benchRunCmd.Flags().String("arm-rigor", "", "rigor profile label for the arm (e.g. matched, standard)")
 
 	benchListCmd.Flags().StringP("tasks-dir", "t", "bench/tasks", "tasks directory")
 
@@ -107,8 +110,7 @@ var benchListCmd = &cobra.Command{
 		}
 
 		if len(tasks) == 0 {
-			fmt.Println("No tasks found in", tasksDir)
-			return nil
+			return bench.FormatNoTasksError(tasksDir, false)
 		}
 
 		fmt.Printf("Tasks in %s:\n\n", tasksDir)
@@ -156,6 +158,11 @@ var benchReportCmd = &cobra.Command{
 		}
 		summary := bench.CalculateSummary(benchID, agentID, results)
 
+		if jsonOutput {
+			doc := &bench.ReportDocument{Summary: summary, Results: results}
+			return emitJSONOrFile(envelope.BenchReport, doc, output)
+		}
+
 		var w *os.File
 		if output == "" {
 			w = os.Stdout
@@ -173,14 +180,17 @@ var benchReportCmd = &cobra.Command{
 }
 
 var benchCompareCmd = &cobra.Command{
-	Use:   "compare",
-	Short: "Compares two benchmarks or A/B configs",
-	Long: `Compares success, time and token metrics between two A/B sides.
+	Use:   "compare [run1.jsonl run2.jsonl ...]",
+	Short: "Compares two or more benchmarks or A/B configs",
+	Long: `Compares success (pass@1, pass^k), statistical intervals, KPIs, and the
+Pareto Cost x Accuracy frontier across two or more benchmark runs.
 
 Modes:
-  1. Existing JSONL files:
+  1. Existing JSONL files (2+ positional args):
+       tb bench compare run1.jsonl run2.jsonl [run3.jsonl ...]
+  2. Existing JSONL pair (--before/--after):
        tb bench compare --before a.jsonl --after b.jsonl
-  2. Configs A/B (runs both on the same set of tasks):
+  3. Configs A/B (runs both on the same set of tasks):
        tb bench compare --config-a bench/ab/graph-off.yaml \
                         --config-b bench/ab/graph-on.yaml --fake
        tb bench compare --config-a bench/ab/graph-off.yaml \
@@ -196,43 +206,15 @@ func runCompare(cmd *cobra.Command, args []string) error {
 	configB, _ := cmd.Flags().GetString("config-b")
 	output, _ := cmd.Flags().GetString("output")
 
-	var beforeResults, afterResults []bench.Result
-	var err error
-
-	switch {
-	case configA != "" && configB != "":
-		beforeResults, afterResults, err = runABConfigs(cmd, configA, configB)
-		if err != nil {
-			return err
-		}
-	case beforePath != "" && afterPath != "":
-		beforeResults, err = bench.ReadJSONL(beforePath)
-		if err != nil {
-			return fmt.Errorf("reading before results: %w", err)
-		}
-		afterResults, err = bench.ReadJSONL(afterPath)
-		if err != nil {
-			return fmt.Errorf("reading after results: %w", err)
-		}
-	default:
-		return fmt.Errorf("provide --before/--after or --config-a/--config-b")
+	arms, err := loadCompareArms(cmd, args, beforePath, afterPath, configA, configB)
+	if err != nil {
+		return err
 	}
 
-	if len(beforeResults) == 0 || len(afterResults) == 0 {
-		return fmt.Errorf("empty results for A/B comparison")
+	if jsonOutput {
+		doc := bench.BuildComparisonDocument(arms)
+		return emitJSONOrFile(envelope.BenchCompare, doc, output)
 	}
-
-	labelA := beforeResults[0].ConfigLabel
-	if labelA == "" {
-		labelA = "A"
-	}
-	labelB := afterResults[0].ConfigLabel
-	if labelB == "" {
-		labelB = "B"
-	}
-
-	beforeSummary := bench.CalculateSummary(labelA, beforeResults[0].AgentID, beforeResults)
-	afterSummary := bench.CalculateSummary(labelB, afterResults[0].AgentID, afterResults)
 
 	var w *os.File
 	if output == "" {
@@ -245,7 +227,77 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		defer w.Close()
 	}
 
-	return bench.WriteComparisonReport(w, beforeSummary, afterSummary)
+	if len(arms) == 2 {
+		return bench.WriteComparisonReport(w, arms[0], arms[1])
+	}
+	return bench.WriteMultiComparisonReport(w, arms)
+}
+
+func loadCompareArms(cmd *cobra.Command, args []string, beforePath, afterPath, configA, configB string) ([]*bench.Summary, error) {
+	switch {
+	case configA != "" && configB != "":
+		sideA, sideB, err := runABConfigs(cmd, configA, configB)
+		if err != nil {
+			return nil, err
+		}
+		return summarizePair(sideA, sideB)
+	case beforePath != "" && afterPath != "":
+		sideA, err := bench.ReadJSONL(beforePath)
+		if err != nil {
+			return nil, fmt.Errorf("reading before results: %w", err)
+		}
+		sideB, err := bench.ReadJSONL(afterPath)
+		if err != nil {
+			return nil, fmt.Errorf("reading after results: %w", err)
+		}
+		return summarizePair(sideA, sideB)
+	case len(args) >= 2:
+		return loadPositionalArms(args)
+	default:
+		return nil, fmt.Errorf("provide 2+ JSONL files, --before/--after, or --config-a/--config-b")
+	}
+}
+
+func summarizePair(beforeResults, afterResults []bench.Result) ([]*bench.Summary, error) {
+	if len(beforeResults) == 0 || len(afterResults) == 0 {
+		return nil, fmt.Errorf("empty results for A/B comparison")
+	}
+	labelA := beforeResults[0].ConfigLabel
+	if labelA == "" {
+		labelA = "A"
+	}
+	labelB := afterResults[0].ConfigLabel
+	if labelB == "" {
+		labelB = "B"
+	}
+	return []*bench.Summary{
+		bench.CalculateSummary(labelA, beforeResults[0].AgentID, beforeResults),
+		bench.CalculateSummary(labelB, afterResults[0].AgentID, afterResults),
+	}, nil
+}
+
+func loadPositionalArms(paths []string) ([]*bench.Summary, error) {
+	arms := make([]*bench.Summary, 0, len(paths))
+	usedLabels := make(map[string]int, len(paths))
+	for _, p := range paths {
+		res, err := bench.ReadJSONL(p)
+		if err != nil {
+			return nil, fmt.Errorf("reading results %s: %w", p, err)
+		}
+		if len(res) == 0 {
+			return nil, fmt.Errorf("empty results in %s", p)
+		}
+		label := res[0].ConfigLabel
+		if label == "" {
+			label = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+		}
+		usedLabels[label]++
+		if usedLabels[label] > 1 {
+			label = fmt.Sprintf("%s-%d", label, usedLabels[label])
+		}
+		arms = append(arms, bench.CalculateSummary(label, res[0].AgentID, res))
+	}
+	return arms, nil
 }
 
 func runABConfigs(cmd *cobra.Command, configA, configB string) (sideA, sideB []bench.Result, err error) {
@@ -378,6 +430,8 @@ func runBenchmark(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	runner := bench.NewRunner(agent, opts.tasksDir, opts.fixturesDir, filepath.Dir(outputPath), opts.repetitions)
+	armRigor, matchedRigor := resolveRunRigor(opts, variant)
+	runner.SetRigor(armRigor, matchedRigor)
 	log.Info("starting benchmark",
 		"agent", agent.ID,
 		"label", labelOr(variant),
@@ -419,18 +473,40 @@ func agentCommandNotFoundErr(results []bench.Result, agentCmd string) error {
 }
 
 type benchRunOpts struct {
-	agentCmd    string
-	useFake     bool
-	tasksDir    string
-	fixturesDir string
-	outputDir   string
-	outputPath  string
-	repetitions int
-	taskIDs     []string
-	fakeConfig  string
-	label       string
-	flags       map[string]string
-	abConfig    string
+	agentCmd     string
+	useFake      bool
+	tasksDir     string
+	fixturesDir  string
+	outputDir    string
+	outputPath   string
+	repetitions  int
+	taskIDs      []string
+	fakeConfig   string
+	label        string
+	flags        map[string]string
+	abConfig     string
+	matchedRigor bool
+	armRigor     string
+}
+
+func resolveRunRigor(opts *benchRunOpts, variant *bench.ABVariant) (string, bool) {
+	armRigor := strings.TrimSpace(opts.armRigor)
+	matched := opts.matchedRigor
+	if variant != nil {
+		if armRigor == "" {
+			armRigor = strings.TrimSpace(variant.ArmRigor)
+		}
+		if !matched {
+			matched = variant.MatchedRigor
+		}
+	}
+	if matched && armRigor == "" {
+		armRigor = "matched"
+	}
+	if armRigor == "matched" {
+		matched = true
+	}
+	return armRigor, matched
 }
 
 func parseBenchRunFlags(cmd *cobra.Command) (*benchRunOpts, error) {
@@ -443,6 +519,8 @@ func parseBenchRunFlags(cmd *cobra.Command) (*benchRunOpts, error) {
 	opts.label, _ = cmd.Flags().GetString("label")
 	opts.flags, _ = cmd.Flags().GetStringToString("flag")
 	opts.abConfig, _ = cmd.Flags().GetString("ab-config")
+	opts.matchedRigor, _ = cmd.Flags().GetBool("matched-rigor")
+	opts.armRigor, _ = cmd.Flags().GetString("arm-rigor")
 
 	cfg, _ := config.Load()
 	opts.tasksDir = resolveBenchPath(cmd, "tasks-dir", benchTasksDir(cfg), "bench/tasks")
@@ -563,14 +641,29 @@ func printBenchSummary(summary *bench.Summary, variant *bench.ABVariant, outputP
 	if variant != nil && variant.Label != "" {
 		fmt.Printf("  A/B variant:   %s\n", variant.Label)
 	}
+	if summary.ArmRigor != "" {
+		fmt.Printf("  Arm rigor:     %s\n", summary.ArmRigor)
+	}
 	fmt.Println("═══════════════════════════════════════════════════════════")
 	fmt.Printf("  success:       %.1f%%\n", summary.Metrics.PassAt1*100)
+	if summary.Metrics.PassAt1CI != nil {
+		fmt.Printf("  pass@1 95%% CI: [%.1f%%, %.1f%%]\n",
+			summary.Metrics.PassAt1CI.CI95Low*100, summary.Metrics.PassAt1CI.CI95High*100)
+	}
+	if summary.TotalRepetitions > 1 {
+		if v, ok := summary.Metrics.PassPowK[summary.TotalRepetitions]; ok {
+			fmt.Printf("  pass^%d:        %.1f%%\n", summary.TotalRepetitions, v*100)
+		}
+	}
 	fmt.Printf("  Avg time:      %.1fs\n", summary.Metrics.AvgDuration)
 	if summary.Metrics.TotalTokens > 0 {
 		fmt.Printf("  Total tokens:  %d\n", summary.Metrics.TotalTokens)
 	}
 	if summary.Metrics.TotalCostUSD > 0 {
 		fmt.Printf("  Total cost:    $%.4f\n", summary.Metrics.TotalCostUSD)
+	}
+	if summary.Metrics.WorkerInputTokenShare != nil {
+		fmt.Printf("  Worker share:  %.1f%%\n", *summary.Metrics.WorkerInputTokenShare*100)
 	}
 	fmt.Println("═══════════════════════════════════════════════════════════")
 	fmt.Printf("  Results: %s\n", outputPath)
