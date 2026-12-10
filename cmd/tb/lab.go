@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
 	"github.com/leonardo-moraes360/toolbelt/internal/lab"
 	"github.com/leonardo-moraes360/toolbelt/internal/log"
 	"github.com/leonardo-moraes360/toolbelt/internal/secplay"
@@ -351,6 +352,32 @@ func newLabDownCmd() *cobra.Command {
 	}
 }
 
+func newLabExportCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "export <name>",
+		Short: "Exports scoped, redacted lab artifacts into a directory (opt-in)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dest, _ := cmd.Flags().GetString("to")
+			res, err := lab.Export(labRoot(), args[0], dest)
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return emitJSONIndent(envelope.LabExport, res)
+			}
+			fmt.Printf("exported lab %s to %s (%d files)\n", res.Lab, res.Destination, len(res.Files))
+			for _, f := range res.Files {
+				fmt.Printf("  %s\n", f)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().String("to", "", "destination directory for exported lab artifacts")
+	_ = cmd.MarkFlagRequired("to")
+	return cmd
+}
+
 func newLabVerifyCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "verify",
@@ -358,60 +385,42 @@ func newLabVerifyCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root := labRoot()
-			provisioned, err := lab.Provisioned(root)
+			rep, err := lab.Verify(root)
 			if err != nil {
 				return err
 			}
-			orphans, invalid := checkStateOrphans(root, provisioned)
 			podmanRep, err := lab.VerifyPodman(cmd.Context(), root)
 			if err != nil {
 				return err
 			}
-			clean := len(orphans) == 0 && len(invalid) == 0 && len(podmanRep.Orphans) == 0
+			rep.MergePodman(podmanRep)
 			if jsonOutput {
-				payload := map[string]any{
-					"provisioned": provisioned, "orphans": orphans, "invalid": invalid, "clean": clean,
-				}
-				if podmanRep.Checked {
-					payload["podman_checked"] = true
-					payload["podman_orphans"] = podmanRep.Orphans
-				}
-				return json.NewEncoder(os.Stdout).Encode(payload)
+				return json.NewEncoder(os.Stdout).Encode(rep)
 			}
-			return printVerifyReport(provisioned, orphans, invalid, podmanRep.Orphans, clean)
+			return printVerifyReport(rep)
 		},
 	}
 }
 
-func checkStateOrphans(root string, provisioned []string) (orphans, invalid []string) {
-	for _, n := range provisioned {
-		if !lab.ManifestExists(root, n) {
-			orphans = append(orphans, n)
-			continue
-		}
-		if _, err := lab.Load(root, n); err != nil {
-			invalid = append(invalid, n)
-		}
-	}
-	return orphans, invalid
-}
-
-func printVerifyReport(provisioned, orphans, invalid []string, podmanOrphans []lab.PodmanOrphan, clean bool) error {
-	if clean {
-		fmt.Printf("clean (%d provisioned, 0 orphans)\n", len(provisioned))
+func printVerifyReport(rep *lab.VerifyReport) error {
+	if rep.Clean {
+		fmt.Printf("clean (%d provisioned, 0 orphans)\n", len(rep.Provisioned))
 		return nil
 	}
-	for _, n := range orphans {
+	for _, n := range rep.Orphans {
 		fmt.Printf("orphan: %s (state without manifest; run `tb lab down %s`)\n", n, n)
 	}
-	for _, n := range invalid {
+	for _, n := range rep.Invalid {
 		fmt.Printf("invalid: %s (manifest present but fails to load; fix labs/%s/lab.yaml)\n", n, n)
 	}
-	for _, po := range podmanOrphans {
+	for _, po := range rep.PodmanOrphans {
 		fmt.Printf("podman orphan: %s %s (lab %s; run `tb lab down %s`)\n", po.Kind, po.Name, po.Lab, po.Lab)
 	}
-	return fmt.Errorf("%d orphan(s), %d invalid manifest(s), %d podman orphan(s)",
-		len(orphans), len(invalid), len(podmanOrphans))
+	if len(rep.PodmanOrphans) > 0 {
+		return fmt.Errorf("%d orphan(s), %d invalid manifest(s), %d podman orphan(s)",
+			len(rep.Orphans), len(rep.Invalid), len(rep.PodmanOrphans))
+	}
+	return fmt.Errorf("%d orphan(s), %d invalid manifest(s)", len(rep.Orphans), len(rep.Invalid))
 }
 
 func init() {
@@ -422,6 +431,7 @@ func init() {
 		newLabUpCmd(),
 		newLabRunCmd(),
 		newLabLogsCmd(),
+		newLabExportCmd(),
 		newLabDownCmd(),
 		newLabVerifyCmd(),
 	)

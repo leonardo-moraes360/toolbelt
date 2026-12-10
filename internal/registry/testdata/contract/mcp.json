@@ -1007,6 +1007,140 @@
       "result_kind": "guard/1.0"
     },
     {
+      "name": "tb_lab_list",
+      "tier": "experimental",
+      "description": "[experimental] Lists isolated red+blue labs in the repository with tier and runtime status (parity with tb lab list)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Absolute directory inside the repository (default: the server's working directory)"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "result_kind": "lab-list/1.0"
+    },
+    {
+      "name": "tb_lab_run",
+      "tier": "experimental",
+      "description": "[experimental] Runs a sandbox-tier red+blue lab fail-closed via Landlock and reports attack/defense verdict (parity with tb lab run)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Absolute directory inside the repository (default: the server's working directory)"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lab name matching [a-z0-9][a-z0-9-]{0,62}"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
+          },
+          "tier": {
+            "type": "string",
+            "description": "Optional tier override (only sandbox or auto resolving to sandbox is permitted; podman is refused fail-closed)",
+            "enum": [
+              "auto",
+              "sandbox",
+              "podman"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "result_kind": "lab-run/1.0"
+    },
+    {
+      "name": "tb_lab_status",
+      "tier": "experimental",
+      "description": "[experimental] Shows a lab's manifest, resolved tier, runtime state, and tier availability (parity with tb lab status)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Absolute directory inside the repository (default: the server's working directory)"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lab name matching [a-z0-9][a-z0-9-]{0,62}"
+          },
+          "response_format": {
+            "type": "string",
+            "description": "Response detail level: concise (compact summary) or detailed (full payload)",
+            "default": "detailed",
+            "enum": [
+              "concise",
+              "detailed"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "result_kind": "lab-status/1.0"
+    },
+    {
+      "name": "tb_lab_verify",
+      "tier": "experimental",
+      "description": "[experimental] Audits provisioned lab runtime state for orphans and invalid manifests (parity with tb lab verify)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Absolute directory inside the repository (default: the server's working directory)"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "result_kind": "lab-verify/1.0"
+    },
+    {
       "name": "tb_mem_add",
       "tier": "stable",
       "description": "Adds an invariant to .toolbelt/invariants.yaml (parity with tb mem add)",
@@ -1779,7 +1913,7 @@
           },
           "ops": {
             "type": "array",
-            "description": "Operations in order: verify, review, drift, guard, vault, egm, seccheck (vault, egm and seccheck are experimental; egm is not parallel and is always moved to the end)",
+            "description": "Operations in order: verify, review, drift, guard, vault, egm, seccheck, lab (vault, egm, seccheck and lab are experimental; egm is not parallel and is always moved to the end)",
             "items": {
               "type": "string"
             }
@@ -2565,6 +2699,11 @@
     "GraphStats": "graph-stats/1.0",
     "Guard": "guard/1.0",
     "Init": "init/1.0",
+    "LabExport": "lab-export/1.0",
+    "LabList": "lab-list/1.0",
+    "LabRun": "lab-run/1.0",
+    "LabStatus": "lab-status/1.0",
+    "LabVerify": "lab-verify/1.0",
     "Mem": "mem/1.0",
     "MemRetention": "mem-retention/1.0",
     "MemSnapshot": "mem-snapshot/1.0",

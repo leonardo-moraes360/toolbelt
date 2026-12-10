@@ -67,6 +67,11 @@ var (
 	egressTargetRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,253}$`)
 )
 
+// ValidName reports whether name matches the safe lab name syntax.
+func ValidName(name string) bool {
+	return nameRE.MatchString(name)
+}
+
 // Lab is a parsed lab.yaml manifest.
 type Lab struct {
 	Name    string  `yaml:"name" json:"name"`

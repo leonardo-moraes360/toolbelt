@@ -13,6 +13,8 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
 	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
+	"github.com/leonardo-moraes360/toolbelt/internal/lab"
+	"github.com/leonardo-moraes360/toolbelt/internal/lab/scenario"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
 	"github.com/leonardo-moraes360/toolbelt/internal/stack"
@@ -25,6 +27,7 @@ var expectedResponseFormatTools = []string{
 	"tb_graph_search", "tb_graph_explain", "tb_graph_impact", "tb_graph_callers",
 	"tb_graph_deps", "tb_mem_list", "tb_vault_list", "tb_vault_search",
 	"tb_vault_refs", "tb_verify_run", "tb_stack", "tb_bus_tasks", "tb_review",
+	"tb_lab_list", "tb_lab_status", "tb_lab_run",
 }
 
 func TestResponseFormatSchemaAttached(t *testing.T) {
@@ -305,6 +308,43 @@ func samplePayloads() map[string]any {
 			},
 		},
 		"tb_review": reviewRep,
+		"tb_lab_list": &LabListResult{
+			Count: 1,
+			Labs: []LabListItem{{
+				Name: "sqli", Class: "sql-injection", ResolvedTier: lab.TierSandbox,
+				Provisioned: true, HasVerdict: true, Attack: "reproduced",
+				Defense: "detected", MatchedCheck: "sqli-string-built-query",
+			}},
+		},
+		"tb_lab_status": &LabStatusResult{
+			Lab: &lab.Lab{
+				Name: "sqli", Class: "sql-injection", Tier: lab.TierSandbox,
+				Network: lab.Network{Egress: lab.EgressDeny},
+				Nodes:   lab.Nodes{Target: lab.Node{Build: "builtin:sql-injection", Expose: []int{8080}}},
+				Limits:  lab.Limits{CPUs: "1.0", Memory: "512m", PIDs: 256, Timeout: "10m"},
+			},
+			ResolvedTier: lab.TierSandbox,
+			Provisioned:  true,
+			State: &lab.State{
+				Name: "sqli", Tier: lab.TierSandbox, ProvisionedAt: now,
+				LastVerdict: &lab.Verdict{
+					Lab: "sqli", Class: "sql-injection", Tier: lab.TierSandbox,
+					Attack: scenario.AttackReproduced, Defense: lab.DefenseDetected,
+					MatchedCheck: "sqli-string-built-query",
+					Detail:       "tautology payload authenticated with a wrong password (2 row(s) matched)",
+					Observable:   `row := db.query("SELECT * FROM users WHERE user='" + user + "' AND pass='" + pass + "'")`,
+				},
+			},
+			Sandbox: lab.Availability{Tier: lab.TierSandbox, Available: true},
+			Podman:  lab.Availability{Tier: lab.TierPodman, Available: false, Remediation: "install rootless Podman"},
+		},
+		"tb_lab_run": &lab.Verdict{
+			Lab: "sqli", Class: "sql-injection", Tier: lab.TierSandbox,
+			Attack: scenario.AttackReproduced, Defense: lab.DefenseDetected,
+			MatchedCheck: "sqli-string-built-query",
+			Detail:       "tautology payload authenticated with a wrong password (2 row(s) matched)",
+			Observable:   `row := db.query("SELECT * FROM users WHERE user='" + user + "' AND pass='" + pass + "'")`,
+		},
 	}
 }
 

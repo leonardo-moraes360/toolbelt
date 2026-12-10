@@ -2,19 +2,25 @@
 
 # Spec: labs red/blue isolados (`tb lab`)
 
-Autor: toolbelt · Status: Fase 2 driver Podman implementado (tiers sandbox + Podman rootless) · Data: 2026-11-20 · Decisão: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companheiro: [AppSec playbooks](appsec-playbooks.md)
+Autor: toolbelt · Status: Fase 1 + Fase 2A + Fase 2B implementadas (sandbox 8 classes, export, MCP, op de stack, driver Podman rootless) · Data: 2026-11-20 · Decisão: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companheiro: [AppSec playbooks](appsec-playbooks.md)
 
-## Status de implementação
+## Status de implementação (Fase 1 + Fase 2A + Fase 2B)
 
-O **tier sandbox** está pronto: `tb lab new|list|status|up|run|logs|down|verify`, o manifesto
-`labs/<nome>/lab.yaml`, a resolução de tier e um seed `labs/sqli/lab.yaml` cujo `run` reporta
-`attack=reproduced defense=detected`. O alvo do tier sandbox é um **cenário Go puro in-process** (sem
-containers): reproduz a classe de vulnerabilidade em miniatura e expõe o construto que um check blue
-estático inspeciona, então o lab prova o mesmo detector que o `tb blue check` rodaria. Cenários não
-abrem sockets e não leem env do host (garantido por um teste de guarda de imports), satisfazendo os
-defaults de sem-egress / sem-segredo-do-host por construção.
+O **tier sandbox (Fase 1 + Fase 2A)** está pronto: `tb lab new|list|status|up|run|logs|export|down|verify`, o manifesto
+`labs/<nome>/lab.yaml`, a resolução de tier e **8 cenários Go puro in-process** cobrindo todas as classes
+AppSec com checks blue em `internal/secplay/corpus/blue/` (`sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`,
+`rce`, `insecure-deserialization`, `jwt`). Cada cenário reproduz sua classe de vulnerabilidade em miniatura
+e expõe o construto que um check blue estático inspeciona, então o `tb lab run` prova o mesmo detector que
+o `tb blue check` rodaria (`attack=reproduced defense=detected`). Cenários não abrem sockets e não leem env
+do host (garantido por um teste de guarda de imports), satisfazendo os defaults de sem-egress /
+sem-segredo-do-host por construção.
 
-O **tier de topologia Podman (driver Fase 2)** está pronto:
+A Fase 2A adiciona:
+- **`tb lab export NOME --to DIR`**: exportação opt-in e escopada de artefatos (`lab.yaml`, `bundle.json`, `summary.md`, além de `verdict.json` e `logs.txt` quando há veredito) com redação via `internal/secrets.Redact`, proteção contra path traversal, symlinks e FIFOs, e envelope JSON versionado `lab-export/1.0`.
+- **Ferramentas MCP `tb_lab_*`**: `tb_lab_list` (`lab-list/1.0`), `tb_lab_status` (`lab-status/1.0`), `tb_lab_run` (`lab-run/1.0`, somente sandbox fail-closed via `ProbeSandbox`, sem degradar isolamento) e `tb_lab_verify` (`lab-verify/1.0`), anotadas para MCP e com suporte a `response_format` (`concise` | `detailed`) em list/status/run.
+- **`tb stack lab`**: op paralela opt-in do stack que descobre e executa labs tier sandbox do repositório em modo fail-closed via Landlock (pulando manifestos fora do sandbox sem degradar isolamento), falhando quando um lab reporta `defense=missed` (salvo com `--warn-only`) ou erro (sem nunca contornar o fail-closed do Landlock).
+
+O **tier de topologia Podman (driver Fase 2B)** está pronto:
 - Probe fail-closed (`ProbePodman`) resolvendo `podman` de caminhos fixos de sistema antes do `PATH` e
   exigindo `Host.Security.Rootless == true` (A7), `Host.CgroupsVersion == "v2"` e delegação de
   controllers `cpu`/`memory`/`pids` (A6); nunca degrada o isolamento silenciosamente (A1).
@@ -27,13 +33,10 @@ O **tier de topologia Podman (driver Fase 2)** está pronto:
   `VerifyPodman`): rede `--internal` sem egress (A2), containers endurecidos (`--cap-drop=ALL`,
   `--security-opt=no-new-privileges`, `--read-only`, `--tmpfs`), tetos via cgroups v2, ambiente limpo
   de subprocesso + `secrets.Redact` em saídas/logs (A5), rollback automático em falhas parciais de
-  `up`, teardown convergente e detecção de órfãos no Podman (A3).
+  `up`, teardown convergente e detecção de órfãos no Podman integrada ao `tb lab verify` (A3).
 - Seed auditável com Containerfile no repo em `labs/sqli-podman/` (`lab.yaml` + `Containerfile` +
   scripts mínimos de target/red/blue). Testes de integração *live* em Podman rootless rodam quando
   `TB_LAB_PODMAN_LIVE=1` num host com Podman rootless + cgroups v2.
-
-Superfície restante da Fase 2 acompanhada separadamente: `tb lab export`, ferramentas MCP `tb_lab_*`,
-cenários in-process adicionais e uma op de lab no `tb stack`.
 
 ## Visão Geral
 

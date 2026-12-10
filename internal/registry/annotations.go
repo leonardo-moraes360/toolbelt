@@ -110,6 +110,13 @@ var toolAnnotations = map[string]ToolAnnotations{
 	"tb_sec_pair":    annReadOnly,
 	"tb_blue_apply":  annOverwrite,
 
+	// Lab read/audit tools only inspect manifests and state; tb_lab_run runs
+	// deterministic in-process pure-Go sandbox scenarios (no host writes, no net).
+	"tb_lab_list":   annReadOnly,
+	"tb_lab_status": annReadOnly,
+	"tb_lab_run":    annEnsure,
+	"tb_lab_verify": annReadOnly,
+
 	"tb_tools_search": annReadOnly,
 }
 
