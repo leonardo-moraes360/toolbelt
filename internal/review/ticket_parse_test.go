@@ -85,7 +85,7 @@ func TestTicketHeadingToleranceAndNoFalsePositives(t *testing.T) {
 		},
 		{
 			name:      "ignores out of scope and fora do escopo",
-			content:   "## Out of Scope\n- nope.go\n\n## Fora do Escopo\n- nope2.go\n\n## Notes about scope\n- nope3.go\n\n## Files in Scope\n- ok.go\n",
+			content:   "## Out of Scope\n- nope.go\n\n## Fora do Escopo\n- nope2.go\n\n## Scope (out of scope)\n- nope4.go\n\n## Escopo excluído\n- nope5.go\n\n## Scope — forbidden\n- nope6.go\n\n## Notes about scope\n- nope3.go\n\n## Files in Scope\n- ok.go\n",
 			wantScope: []string{"ok.go"},
 		},
 		{

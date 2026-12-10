@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,7 +161,7 @@ func TestAllowTestDeletionLooseningFlagsTighteningAllowed(t *testing.T) {
 }
 
 func TestAllowTestDeletionNeverExemptsHiddenTestsOrEmptyReason(t *testing.T) {
-	baseCfg := "guard:\n  allow_test_deletion:\n    - pattern: \"tests/**\"\n      reason: \"broad tests wildcard\"\n    - pattern: \"tests/hidden/*\"\n      reason: \"explicit hidden attempt\"\n    - pattern: \"pkg/no_reason_test.go\"\n      reason: \"\"\n"
+	baseCfg := "guard:\n  allow_test_deletion:\n    - pattern: \"**/*_test.go\"\n      reason: \"blanket wildcard must be rejected\"\n    - pattern: \"tests/**\"\n      reason: \"broad tests wildcard\"\n    - pattern: \"tests/hidden/*\"\n      reason: \"explicit hidden attempt\"\n    - pattern: \"pkg/no_reason_test.go\"\n      reason: \"\"\n"
 	dir, base := setupAllowDeletionRepo(t, baseCfg, map[string]string{
 		"tests/hidden/secret_test.go": "package hidden\n",
 		"pkg/no_reason_test.go":       "package pkg\n",
@@ -196,5 +197,67 @@ func TestAllowTestDeletionNeverExemptsHiddenTestsOrEmptyReason(t *testing.T) {
 	}
 	if !strings.Contains(string(ViolationGuardConfigChanged), "guard_config_changed") {
 		t.Fatal("unexpected violation constant")
+	}
+}
+
+func TestValidAllowDeletionPatternRejectsBlanketAndTraversal(t *testing.T) {
+	rejected := []string{
+		"",
+		"*",
+		"**",
+		"/*",
+		"/",
+		".",
+		"./**",
+		"./pkg/a_test.go",
+		"..",
+		"../pkg/a_test.go",
+		"pkg/../a_test.go",
+		"**/*",
+		"**/**",
+		"*/*",
+		"**/*_test.go",
+		"*.go",
+		"*_test.go",
+		"?_test.go",
+		"[a-z]_test.go",
+		"*/legacy/*_test.go",
+		"/pkg/a_test.go",
+		"C:/pkg/a_test.go",
+		"tests/hidden/*",
+		"tests/hidden/a_test.go",
+		"pkg//a_test.go",
+	}
+	for _, pat := range rejected {
+		if validAllowDeletionPattern(pat) {
+			t.Errorf("pattern %q must be rejected", pat)
+		}
+	}
+
+	accepted := []string{
+		"old_test.go",
+		"pkg/legacy/*_test.go",
+		"pkg/legacy/**",
+		"pkg/legacy/",
+		"pkg/core/old_test.go",
+		"tests/unit/*_test.go",
+	}
+	for _, pat := range accepted {
+		if !validAllowDeletionPattern(pat) {
+			t.Errorf("pattern %q must be accepted", pat)
+		}
+	}
+}
+
+func TestEvalAllowDeletionConfigDiffPropagatesNonParseErrors(t *testing.T) {
+	ioErr := errors.New("simulated git/io failure")
+	if _, err := evalAllowDeletionConfigDiff(nil, nil, false, ioErr, "diff"); !errors.Is(err, ioErr) {
+		t.Fatalf("expected non-parse error to propagate, got %v", err)
+	}
+	if vs, err := evalAllowDeletionConfigDiff(nil, nil, false, &verifyParseError{err: ioErr}, "diff"); err != nil || len(vs) != 0 {
+		t.Fatalf("generic YAML parse error should defer to verify_config_changed, got vs=%+v err=%v", vs, err)
+	}
+	if vs, err := evalAllowDeletionConfigDiff(nil, nil, true, &guardSectionError{err: ioErr}, "diff"); err != nil || len(vs) != 1 || vs[0].Type != ViolationGuardConfigChanged {
+		t.Fatalf("guardSectionError should emit guard_config_changed, got vs=%+v err=%v", vs, err)
 	}
 }

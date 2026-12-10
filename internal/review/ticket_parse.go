@@ -369,9 +369,23 @@ func headingWords(title string) []string {
 	})
 }
 
+var excludedHeadingWords = map[string]bool{
+	"out": true, "fora": true, "excluded": true, "excluido": true,
+	"excluidos": true, "forbidden": true, "proibido": true, "proibidos": true,
+}
+
+func hasExcludedHeadingWord(words []string, targets map[string]bool) bool {
+	for _, w := range words {
+		if !targets[w] && excludedHeadingWords[w] {
+			return true
+		}
+	}
+	return false
+}
+
 func headingMatchesTargets(title string, targets map[string]bool) bool {
 	words := headingWords(title)
-	if len(words) == 0 {
+	if len(words) == 0 || hasExcludedHeadingWord(words, targets) {
 		return false
 	}
 	if targets[words[0]] {

@@ -71,8 +71,16 @@ func (c *Checker) loadBaseAllowDeletions(baseRef string) ([]allowDeletionRule, e
 		return nil, nil
 	}
 	raw, ok, err := c.readGuardAllowDeletionAtRef(baseRef)
-	if err != nil || !ok {
-		// Malformed base config stays fail-closed (0 rules trusted from base).
+	if err != nil {
+		var pe *verifyParseError
+		var ge *guardSectionError
+		if errors.As(err, &pe) || errors.As(err, &ge) {
+			// Malformed base config stays fail-closed (0 rules trusted from base).
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !ok {
 		return nil, nil
 	}
 	return filterValidAllowRules(raw, allowDeletionSource), nil
@@ -116,12 +124,44 @@ func filterValidAllowRules(raw []rawAllowRule, source string) []allowDeletionRul
 	for _, r := range raw {
 		pat := filepath.ToSlash(strings.TrimSpace(r.Pattern))
 		reason := strings.TrimSpace(r.Reason)
-		if pat == "" || reason == "" || !validProtectedPattern(pat) || isHiddenTestPath(pat) {
+		if reason == "" || !validAllowDeletionPattern(pat) {
 			continue
 		}
 		out = append(out, allowDeletionRule{pattern: pat, reason: reason, source: source})
 	}
 	return out
+}
+
+// validAllowDeletionPattern rejects blanket wildcards, absolute paths,
+// parent/dot traversal segments, and tests/hidden paths. A valid rule must be
+// anchored by a concrete literal filename at root or a literal leading
+// directory segment before any glob wildcard.
+func validAllowDeletionPattern(pat string) bool {
+	if pat == "" || !validProtectedPattern(pat) || isHiddenTestPath(pat) {
+		return false
+	}
+	if strings.HasPrefix(pat, "/") || filepath.IsAbs(pat) || hasDrivePrefix(pat) {
+		return false
+	}
+	trimmed := strings.TrimSuffix(pat, "/")
+	if trimmed == "" {
+		return false
+	}
+	segs := strings.Split(trimmed, "/")
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return !hasGlobMeta(segs[0])
+}
+
+func hasGlobMeta(s string) bool {
+	return strings.ContainsAny(s, "*?[")
+}
+
+func hasDrivePrefix(s string) bool {
+	return len(s) >= 2 && s[1] == ':'
 }
 
 func (c *Checker) matchAllowTestDeletion(path string) (allowDeletionRule, bool) {
@@ -178,8 +218,12 @@ func evalAllowDeletionConfigDiff(baseRules, targetRules []rawAllowRule, targetHa
 				Context:  "guard.allow_test_deletion",
 			}}, nil
 		}
-		// Generic YAML syntax errors are already reported by checkVerifyConfig.
-		return nil, nil
+		var pe *verifyParseError
+		if errors.As(targetErr, &pe) {
+			// Generic YAML syntax errors are already reported by checkVerifyConfig.
+			return nil, nil
+		}
+		return nil, targetErr
 	}
 	if !targetHasField {
 		return nil, nil
@@ -222,7 +266,10 @@ func (e *guardSectionError) Unwrap() error { return e.err }
 
 func (c *Checker) readGuardAllowDeletionAtRef(ref string) (rules []rawAllowRule, hasField bool, err error) {
 	_, isLink, linkErr := c.symlinkTarget(ref)
-	if linkErr != nil || isLink {
+	if linkErr != nil {
+		return nil, false, linkErr
+	}
+	if isLink {
 		return nil, false, nil
 	}
 	data, err := c.gitShow(ref, repoConfigPath)
@@ -237,7 +284,10 @@ func (c *Checker) readGuardAllowDeletionAtRef(ref string) (rules []rawAllowRule,
 
 func readGuardAllowDeletionWorktree(repoRoot string) (rules []rawAllowRule, hasField bool, err error) {
 	_, isLink, linkErr := worktreeSymlinkTarget(repoRoot)
-	if linkErr != nil || isLink {
+	if linkErr != nil {
+		return nil, false, linkErr
+	}
+	if isLink {
 		return nil, false, nil
 	}
 	abs := filepath.Join(repoRoot, filepath.FromSlash(repoConfigPath))
