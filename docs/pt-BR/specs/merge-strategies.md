@@ -2,7 +2,7 @@
 
 # Estratégias `semantic` e `prompt` do `tb merge` — spec
 
-Status: **Fases A (`semantic`) e B (`prompt`) implementadas**; a Fase C segue em aberto. Fecha o item do roadmap do README "`tb merge` `prompt` / `semantic` strategies".
+Status: **Fases A (`semantic`), B (`prompt`) e C (`--verify`, regras semânticas extras, `tb merge receipts`) implementadas**. Fecha o item do roadmap do README "`tb merge` `prompt` / `semantic` strategies".
 
 ## Visão geral
 
@@ -136,6 +136,7 @@ O `git merge-file` não lê atributos nem roda merge driver, então nenhuma conf
 |-------|--------|-------------|
 | `merge.semantic.max_region_lines` | `2000` | Acima disso a região é `region_too_large` |
 | `merge.semantic.max_file_bytes` | `1048576` | Acima disso o arquivo é `too_large` |
+| `merge.semantic.append_only` | `[]` | Globs relativos ao repositório extras elegíveis para resolução determinística `append_both` (além de changelogs padrão e `.jsonl`/`.ndjson`) |
 | `merge.prompt.max_files` | `10` | Mais arquivos em conflito que isso para o agente: recusa antes de qualquer execução (`prompt_budget`) |
 | `merge.prompt.context_lines` | `20` | Linhas de ours antes e depois de cada região |
 | `merge.prompt.max_prompt_bytes` | `262144` | Por arquivo; acima disso o arquivo fica sem resolução (`prompt_budget`), nunca truncado |
@@ -238,11 +239,14 @@ O `git merge-file` não lê atributos nem roda merge driver, então nenhuma conf
 - CLI `--resolutions`; MCP `prompt_cli_only`.
 - Se importar `internal/egm` a partir de `internal/merge` criar um ciclo ou puxar coisa demais, extrair antes o runner para `internal/agentrun`, com os testes do egm inalterados.
 
-### Fase C (opcional, depois de uso)
+### Fase C (implementada)
 
-- `--verify`: rodar o build/lint do `tb verify` (sem testes ocultos) no worktree temporário antes de avançar. Ele roda comandos do repositório fora do sandbox, então é opt-in. Ver DECISÃO DO USUÁRIO 6.
-- Mais regras determinísticas (regiões só de acréscimo, outras sintaxes de import), cada uma com seus critérios.
-- `prompt` pelo MCP só como proposta, se a DECISÃO DO USUÁRIO 3 permitir.
+- `--verify` (opt-in, fail-closed): materializa o commit integrado em um worktree temporário isolado antes de avançar a ref alvo, ancora o `verify` ao `.toolbelt/config.yaml` commitado na ref base sobre a config de usuário (ou `-c`), desabilita testes ocultos (`DisableHidden`), bloqueia adulteração de config do branch via `guard`, limpa o worktree temporário com `defer` e grava `verify` (`verdict`, `passed`, `duration_ms`, desfecho de gates/checks, `reason`/`warnings` redigidos contra segredos) no recibo de merge (`Receipt.Verify`) e em `Result.Verify`. Qualquer veredito diferente de PASS falha fechado com `ErrVerify` sem avançar refs.
+- Regras semânticas determinísticas extras em `internal/merge/semantic_rules.go`:
+  - `js_imports` (`.js/.jsx/.mjs/.cjs/.ts/.tsx/.mts/.cts`), `py_imports` (`.py/.pyi`), `rust_imports` (`.rs`): deduplicação + ordenação estável de blocos de imports de linha única preservando a sintaxe e respeitando remoções; falha fechado em comentários, linhas em branco, instruções multi-linha, imports com side-effect/glob, `__future__`, imports indentados em Python ou conflitos de identificadores locais.
+  - `append_both`: resolução de acréscimo puro (append ou prepend) em arquivos append-only padrão (`CHANGELOG.md`, `CHANGES.md`, `HISTORY.md`, `NEWS.md`, `*.jsonl`, `*.ndjson`) e globs configurados pelo usuário em `merge.semantic.append_only`; falha fechado se qualquer lado modificar ou remover linhas existentes da base.
+- Inspeção somente leitura pela CLI `tb merge receipts list [--limit N] [--json]` (`merge-receipts/1.0`) e `tb merge receipts show <id> [--json]` (`merge-receipt/1.0`) em `$XDG_STATE_HOME/toolbelt/merge/<hash-do-repo>/`, validando IDs de 16 hex, recusando path traversal e escape por symlink, verificando integridade SHA-256 e redigindo segredos via `internal/secrets.Redact`.
+- O `prompt` pelo MCP continua recusado (`prompt_cli_only`).
 
 ## Docs a atualizar com a implementação
 

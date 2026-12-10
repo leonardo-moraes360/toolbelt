@@ -426,7 +426,7 @@ func validateDocsCLIExample(root *cobra.Command, ex docsCLIExample) (bool, error
 			if cmd == root {
 				return false, nil
 			}
-			if len(cmd.Commands()) > 0 {
+			if len(cmd.Commands()) > 0 && !cmd.Runnable() {
 				return true, fmt.Errorf("unknown subcommand under %s: %s", commandPath(cmd), tok)
 			}
 			continue

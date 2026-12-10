@@ -56,6 +56,8 @@ const (
 	MemSnapshot    = "mem-snapshot/1.0"
 	MemRetention   = "mem-retention/1.0"
 	ToolsSearch    = "tools-search/1.0"
+	MergeReceipts  = "merge-receipts/1.0"
+	MergeReceipt   = "merge-receipt/1.0"
 )
 
 // ToolKinds maps an MCP tool to the kind of its result body. The registry
@@ -187,7 +189,8 @@ var knownReasons = map[string]bool{
 	"model_load": true, "embed_unavailable": true, "embed_cpu_unsupported": true, "embed_unsandboxed": true,
 	"embed_protocol": true, "embed_crashed": true, "embed_timeout": true, "config_untrusted": true,
 	"prompt_cli_only": true, "receipt_tampered": true, "receipt_stale": true, "receipt_mismatch": true,
-	"receipt_incomplete": true, "secret_files": true, "router_tasks": true, "notify_unsupported": true,
+	"receipt_incomplete": true, "receipt_verify_failed": true, "receipt_not_found": true, "invalid_receipt_id": true,
+	"verify_failed": true, "secret_files": true, "router_tasks": true, "notify_unsupported": true,
 	"session_in_use": true, "channel_closed": true, "deps_blocked": true, "path_conflict": true,
 	"invalid_path": true,
 }

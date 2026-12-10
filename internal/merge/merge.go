@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,15 @@ type Options struct {
 	// Config is the root -c user config override for the semantic and prompt
 	// settings (empty: the global config).
 	Config string
+
+	// Verify runs pre-advance verification (build/typecheck/lint/checks/visible
+	// tests, anchored to the base ref's trusted config, no hidden tests) in an
+	// isolated temporary worktree before advancing the target ref. Opt-in,
+	// fail-closed, and recorded in a merge receipt.
+	Verify bool
+	// EnvAllow and EnvPass forward CLI --env / --pass-env to --verify.
+	EnvAllow []string
+	EnvPass  []string
 }
 
 type File struct {
@@ -89,11 +99,12 @@ type Result struct {
 	NoChanges bool         `json:"no_changes"`
 	Sensitive []Sensitive  `json:"sensitive"`
 
-	// Fields below only appear with the semantic and prompt strategies.
-	Resolutions []Resolution `json:"resolutions,omitempty"`
-	ResultTree  string       `json:"result_tree,omitempty"`
-	Receipt     *ReceiptRef  `json:"receipt,omitempty"`
-	Warnings    []Warning    `json:"warnings,omitempty"`
+	// Fields below only appear with the semantic, prompt or --verify flows.
+	Resolutions []Resolution   `json:"resolutions,omitempty"`
+	ResultTree  string         `json:"result_tree,omitempty"`
+	Receipt     *ReceiptRef    `json:"receipt,omitempty"`
+	Verify      *VerifyOutcome `json:"verify,omitempty"`
+	Warnings    []Warning      `json:"warnings,omitempty"`
 }
 
 var (
@@ -102,20 +113,52 @@ var (
 	gitErr  error
 )
 
-// gitPath resolves git to an absolute path once (avoids a PATH lookup on every call).
+// gitPath resolves git to an absolute path once, preferring fixed system
+// directories before falling back to PATH.
 func gitPath() (string, error) {
 	gitOnce.Do(func() {
+		if p := resolveSystemGit(); p != "" {
+			gitBin = p
+			return
+		}
 		p, err := exec.LookPath("git")
 		if err == nil {
 			p, err = filepath.Abs(p)
 		}
 		if err != nil {
-			gitErr = fmt.Errorf("git not found in PATH: %w", err)
+			gitErr = fmt.Errorf("git not found: %w", err)
 			return
 		}
 		gitBin = p
 	})
 	return gitBin, gitErr
+}
+
+func resolveSystemGit() string {
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		candidates = []string{
+			`C:\Program Files\Git\cmd\git.exe`,
+			`C:\Program Files (x86)\Git\cmd\git.exe`,
+		}
+	} else {
+		candidates = []string{
+			"/usr/bin/git",
+			"/bin/git",
+			"/usr/local/bin/git",
+			"/opt/homebrew/bin/git",
+		}
+	}
+	for _, p := range candidates {
+		fi, err := os.Stat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if runtime.GOOS == "windows" || fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 type runner struct {
@@ -271,8 +314,8 @@ func (s *session) integrate(wt string) (*Result, error) {
 	}
 	s.res.Files = fileEntries(s.byFile, status)
 	if s.proposal {
-		if err := writeProposal(s.r, s.top, wt, s.target, s.startSHA, s.prep, s.res, s.rv, failed); err != nil {
-			return nil, err
+		if res, stop, err := s.recordProposal(wt, failed); stop {
+			return res, err
 		}
 	}
 	if failed {
@@ -286,6 +329,28 @@ func (s *session) integrate(wt string) (*Result, error) {
 	return finalize(s.r, s.top, wt, s.opts, s.target, s.startSHA, s.prep, s.res, s.proposal)
 }
 
+func (s *session) recordProposal(wt string, failed bool) (*Result, bool, error) {
+	if !failed && s.opts.Verify {
+		sha, serr := s.r.out(wt, "rev-parse", "HEAD")
+		if serr != nil {
+			return nil, true, serr
+		}
+		s.res.ResultSHA = sha
+		s.res.NoChanges = sha == s.startSHA
+		s.res.Verify = runMergeVerify(s.r, s.top, s.opts, s.startSHA, sha)
+	}
+	if err := writeProposal(s.r, s.top, wt, s.target, s.startSHA, s.prep, s.res, s.rv, failed); err != nil {
+		return nil, true, err
+	}
+	if !failed && s.res.Verify != nil && !s.res.Verify.Passed {
+		if tree, terr := s.r.out(wt, "rev-parse", "HEAD^{tree}"); terr == nil {
+			s.res.ResultTree = tree
+		}
+		return s.res, true, verifyFailedErr(s.res.Verify)
+	}
+	return nil, false, nil
+}
+
 // writeProposal records the prompt proposal in a receipt (also when files
 // stayed unresolved, for audit; such a receipt cannot be applied).
 func writeProposal(r runner, top, wt, target, startSHA string, prep []prepared, res *Result, rv *resolver, failed bool) error {
@@ -296,7 +361,7 @@ func writeProposal(r runner, top, wt, target, startSHA string, prep []prepared, 
 			return err
 		}
 	}
-	ref, err := writeReceipt(top, newReceipt(target, startSHA, prep, res, rv.agent, tree))
+	ref, err := writeReceipt(top, newReceipt(StrategyPrompt, target, startSHA, prep, res, rv.agent, tree))
 	if err != nil {
 		return err
 	}
@@ -346,6 +411,12 @@ func finalize(r runner, top, wt string, opts *Options, target, startSHA string, 
 		}
 	}
 
+	if opts.Verify && !proposal {
+		if err := verifyAndRecord(r, top, wt, opts, target, startSHA, sha, prep, res); err != nil {
+			return res, err
+		}
+	}
+
 	if opts.Output != "" {
 		return writeOutputPatch(r, top, opts.Output, startSHA, res)
 	}
@@ -353,6 +424,26 @@ func finalize(r runner, top, wt string, opts *Options, target, startSHA string, 
 		return res, nil
 	}
 	return applyAndMark(r, top, opts, target, startSHA, prep, res)
+}
+
+func verifyAndRecord(r runner, top, wt string, opts *Options, target, startSHA, sha string, prep []prepared, res *Result) error {
+	tree := res.ResultTree
+	if tree == "" {
+		var err error
+		if tree, err = r.out(wt, "rev-parse", "HEAD^{tree}"); err != nil {
+			return err
+		}
+	}
+	res.Verify = runMergeVerify(r, top, opts, startSHA, sha)
+	ref, err := writeReceipt(top, newReceipt(res.Strategy, target, startSHA, prep, res, nil, tree))
+	if err != nil {
+		return err
+	}
+	res.Receipt = ref
+	if !res.Verify.Passed {
+		return verifyFailedErr(res.Verify)
+	}
+	return nil
 }
 
 // checkSensitive fills res.Sensitive and, when enforce is set, refuses the

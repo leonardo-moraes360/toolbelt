@@ -99,6 +99,7 @@ type Receipt struct {
 	Resolutions []ReceiptResolution `json:"resolutions"`
 	Unresolved  []ReceiptUnresolved `json:"unresolved"`
 	ResultTree  string              `json:"result_tree"`
+	Verify      *VerifyOutcome      `json:"verify,omitempty"`
 }
 
 // receiptDir is $TB_MERGE_STATE_DIR (or $XDG_STATE_HOME/toolbelt/merge)
@@ -191,29 +192,24 @@ func loadReceipt(top, id string) (*Receipt, error) {
 	if !reReceiptID.MatchString(id) {
 		return nil, fmt.Errorf("invalid receipt id %q (16 hex characters)", id)
 	}
-	dir, err := receiptDir(top)
+	_, rc, err := openVerifiedReceipt(top, id)
 	if err != nil {
+		var me *Error
+		if errors.As(err, &me) && me.Reason == "receipt_not_found" {
+			return nil, fmt.Errorf("receipt %s not found for this repository (run the prompt proposal first)", id)
+		}
 		return nil, err
 	}
-	b, err := os.ReadFile(filepath.Join(dir, id+".json")) //nolint:gosec // id is validated hex
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("receipt %s not found for this repository (run the prompt proposal first)", id)
+	if rc.Strategy != string(StrategyPrompt) {
+		return nil, reasonErr("receipt_mismatch", "receipt %s was created by strategy %q, not prompt", id, rc.Strategy)
 	}
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256(b)
-	if hex.EncodeToString(sum[:])[:16] != id {
-		return nil, reasonErr("receipt_tampered", "receipt %s no longer matches its ID", id)
-	}
-	var rc Receipt
-	if err := json.Unmarshal(b, &rc); err != nil || rc.V != receiptVersion {
-		return nil, reasonErr("receipt_tampered", "receipt %s is not a version %d receipt", id, receiptVersion)
+	if rc.Verify != nil && !rc.Verify.Passed {
+		return nil, reasonErr("receipt_verify_failed", "receipt %s failed verification (%s); it cannot be applied", id, rc.Verify.Reason)
 	}
 	if len(rc.Unresolved) > 0 || rc.ResultTree == "" {
 		return nil, reasonErr("receipt_incomplete", "receipt %s left %d file(s) unresolved; it cannot be applied", id, len(rc.Unresolved))
 	}
-	return &rc, nil
+	return rc, nil
 }
 
 // checkStale compares the receipt with this run's target, start and tickets.
@@ -235,11 +231,13 @@ func (rc *Receipt) checkStale(target, startSHA string, prep []prepared) error {
 	return nil
 }
 
-func newReceipt(target, startSHA string, prep []prepared, res *Result, ag *agentEnv, tree string) *Receipt {
+func newReceipt(strategy Strategy, target, startSHA string, prep []prepared, res *Result, ag *agentEnv, tree string) *Receipt {
 	rc := &Receipt{
 		V: receiptVersion, CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		Target: target, StartSHA: startSHA, Strategy: string(StrategyPrompt),
-		Runs: []RunRecord{}, Resolutions: []ReceiptResolution{}, Unresolved: []ReceiptUnresolved{}, ResultTree: tree,
+		Target: target, StartSHA: startSHA, Strategy: string(strategy),
+		Agent: ReceiptAgent{TB: version.Get().Version},
+		Runs:  []RunRecord{}, Resolutions: []ReceiptResolution{}, Unresolved: []ReceiptUnresolved{},
+		ResultTree: tree, Verify: res.Verify,
 	}
 	for i := range prep {
 		rc.Tickets = append(rc.Tickets, ReceiptTicket{ID: prep[i].t.ID, Base: prep[i].base, Head: prep[i].head})
