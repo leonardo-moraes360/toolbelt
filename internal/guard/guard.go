@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/leonardo-moraes360/toolbelt/internal/config"
 	"github.com/leonardo-moraes360/toolbelt/internal/gitref"
 	"gopkg.in/yaml.v3"
 
@@ -54,10 +55,12 @@ type Violation struct {
 }
 
 type CheckResult struct {
-	BaseRef      string      `json:"base_ref"`
-	HeadRef      string      `json:"head_ref"`
-	RulesChecked int         `json:"rules_checked"`
-	Violations   []Violation `json:"violations"`
+	BaseRef          string            `json:"base_ref"`
+	HeadRef          string            `json:"head_ref"`
+	RulesChecked     int               `json:"rules_checked"`
+	Violations       []Violation       `json:"violations"`
+	AllowedDeletions []AllowedDeletion `json:"allowed_deletions,omitempty"`
+	Warnings         []string          `json:"warnings,omitempty"`
 }
 
 type protectedEntry struct {
@@ -68,6 +71,7 @@ type protectedEntry struct {
 type Checker struct {
 	repoDir        string
 	protectedPaths []protectedEntry
+	allowDeletions []allowDeletionRule
 }
 
 var defaultProtectedPaths = []string{
@@ -91,6 +95,9 @@ type CheckOptions struct {
 	NameStatus     string
 	UnifiedDiff    string
 	HasUnifiedDiff bool
+	// TrustedConfig, when non-nil, supplies user-level guard config instead of
+	// calling config.LoadTrusted().
+	TrustedConfig *config.Config
 }
 
 func NewChecker(repoDir string) *Checker {
@@ -123,16 +130,28 @@ func (c *Checker) CheckWithOptions(opts *CheckOptions) (*CheckResult, error) {
 	return c.checkCommitted(opts)
 }
 
+func (c *Checker) loadBaseRules(base string, trustedCfg *config.Config) error {
+	paths, err := c.loadProtectedPaths(base)
+	if err != nil {
+		return err
+	}
+	c.protectedPaths = paths
+	allowRules, err := c.loadTrustedAllowDeletions(base, trustedCfg)
+	if err != nil {
+		return err
+	}
+	c.allowDeletions = allowRules
+	return nil
+}
+
 func (c *Checker) checkCommitted(opts *CheckOptions) (*CheckResult, error) {
 	base, head, err := gitref.ResolvePair(c.repoDir, opts.BaseRef, opts.HeadRef)
 	if err != nil {
 		return nil, err
 	}
-	paths, err := c.loadProtectedPaths(base)
-	if err != nil {
+	if err := c.loadBaseRules(base, opts.TrustedConfig); err != nil {
 		return nil, err
 	}
-	c.protectedPaths = paths
 
 	diff := opts.NameStatus
 	if diff == "" {
@@ -159,6 +178,11 @@ func (c *Checker) checkCommitted(opts *CheckOptions) (*CheckResult, error) {
 		return nil, err
 	}
 	res.Violations = append(res.Violations, vcv...)
+	gcv, err := c.checkAllowDeletionConfig(base, head)
+	if err != nil {
+		return nil, err
+	}
+	res.Violations = append(res.Violations, gcv...)
 	return res, nil
 }
 
@@ -167,11 +191,9 @@ func (c *Checker) checkWorktree(opts *CheckOptions) (*CheckResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths, err := c.loadProtectedPaths(base)
-	if err != nil {
+	if err := c.loadBaseRules(base, opts.TrustedConfig); err != nil {
 		return nil, err
 	}
-	c.protectedPaths = paths
 
 	repoRoot := git.Toplevel(c.repoDir)
 	diff := opts.NameStatus
@@ -207,6 +229,11 @@ func (c *Checker) checkWorktree(opts *CheckOptions) (*CheckResult, error) {
 		return nil, err
 	}
 	res.Violations = append(res.Violations, vcv...)
+	gcv, err := c.checkAllowDeletionConfigWorktree(repoRoot, base)
+	if err != nil {
+		return nil, err
+	}
+	res.Violations = append(res.Violations, gcv...)
 	return res, nil
 }
 
@@ -241,9 +268,7 @@ func (c *Checker) evaluateChanges(
 ) {
 	for _, cf := range changes {
 		if cf.testRemoved {
-			res.Violations = append(res.Violations, Violation{
-				Type: ViolationTestDeletion, File: cf.path, Message: "test removed", Severity: SeverityError,
-			})
+			c.recordTestRemoval(res, cf.path)
 		}
 		if entry, ok := c.protectedMatch(cf.path); ok {
 			src := SourceDefault
@@ -265,6 +290,22 @@ func (c *Checker) evaluateChanges(
 		slashPath := filepath.ToSlash(cf.path)
 		res.Violations = append(res.Violations, c.scanContent(content, cf.path, addedByFile[slashPath], untrackedSet[slashPath])...)
 	}
+}
+
+func (c *Checker) recordTestRemoval(res *CheckResult, path string) {
+	if rule, ok := c.matchAllowTestDeletion(path); ok {
+		res.AllowedDeletions = append(res.AllowedDeletions, AllowedDeletion{
+			File:    path,
+			Pattern: rule.pattern,
+			Reason:  rule.reason,
+			Source:  rule.source,
+		})
+		res.Warnings = append(res.Warnings, fmt.Sprintf("allow_test_deletion: %s matched %q (%s) [source=%s]", path, rule.pattern, rule.reason, rule.source))
+		return
+	}
+	res.Violations = append(res.Violations, Violation{
+		Type: ViolationTestDeletion, File: path, Message: "test removed", Severity: SeverityError,
+	})
 }
 
 func (c *Checker) loadProtectedPaths(baseRef string) ([]protectedEntry, error) {

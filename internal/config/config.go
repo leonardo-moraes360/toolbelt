@@ -30,6 +30,9 @@ type Config struct {
 
 	Verify VerifyConfig `yaml:"verify"`
 
+	// Anti-cheat guard rules (allow_test_deletion).
+	Guard GuardConfig `yaml:"guard,omitempty"`
+
 	// review/drift (approved-sha).
 	Review ReviewConfig `yaml:"review"`
 
@@ -160,6 +163,19 @@ type VerifyConfig struct {
 type VerifyCheck struct {
 	Name string `yaml:"name"`
 	Cmd  string `yaml:"cmd"`
+}
+
+// GuardConfig holds anti-cheat guard configuration in config.yaml.
+type GuardConfig struct {
+	AllowTestDeletion []AllowTestDeletionRule `yaml:"allow_test_deletion,omitempty" json:"allow_test_deletion,omitempty"`
+}
+
+// AllowTestDeletionRule permits removing or renaming test files matching
+// Pattern when loaded from a trusted source (committed base ref or user
+// config). Reason is required for auditability.
+type AllowTestDeletionRule struct {
+	Pattern string `yaml:"pattern" json:"pattern"`
+	Reason  string `yaml:"reason" json:"reason"`
 }
 
 type ReviewConfig struct {

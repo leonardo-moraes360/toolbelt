@@ -218,6 +218,9 @@ func emitStackResult(res *stack.Result) error {
 // printStackVerifyNotices prints the verify step's warnings (ignored keys,
 // base == head, symlinked config) and applied overrides to stderr.
 func printStackVerifyNotices(res *stack.Result) {
+	for _, w := range res.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
 	for _, step := range res.Steps {
 		if step.Op != string(stack.OpVerify) {
 			continue

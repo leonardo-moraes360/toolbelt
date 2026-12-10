@@ -666,12 +666,15 @@ merge-base). The JSON reports the resolved SHA in `base` and where it came from 
 applies to MCP `tb_stack` without `base`. Before 1.0.0-rc.5 the default was always `HEAD~1`.
 
 **Working-tree mode (`--worktree`).** By default `tb stack` compares committed
-refs (`base..head`). Pass `--worktree` (opt-in; also `worktree: true` in MCP
+refs (`base..head`). When the working tree has uncommitted changes without
+`--worktree`, the JSON sets `worktree_dirty: true`, `warn: true`, and appends a
+`worktree_dirty` warning (explicitly noting when `base` fell back to `HEAD~1`)
+advising to commit first or re-run with `--worktree`. Pass `--worktree` (opt-in; also `worktree: true` in MCP
 `tb_stack`) to evaluate uncommitted working-tree changes (staged, unstaged, and
 untracked non-ignored files) against `--base` without committing first. Protected
-paths (`.toolbelt/guard.yaml`) and trusted verify config (`.toolbelt/config.yaml`)
+paths (`.toolbelt/guard.yaml`) and trusted verify/guard config (`.toolbelt/config.yaml`)
 remain anchored to the committed `--base` ref; uncommitted edits to
-`.toolbelt/config.yaml` trigger `verify_config_changed`. `--worktree` cannot be
+`.toolbelt/config.yaml` trigger `verify_config_changed` / `guard_config_changed`. `--worktree` cannot be
 combined with `--head`, `--approved-sha`, or `--require-approved-sha` (exit 2).
 The JSON includes `worktree: true`.
 
@@ -766,7 +769,8 @@ tb review [ticket] [flags]
 
 Flags:
   --base <ref>               Base commit/ref (default: HEAD~1 or the ticket's base_commit)
-  --head <ref>               Head commit/ref (default: HEAD)
+  --head <ref>               Head commit/ref (default: HEAD; incompatible with --worktree)
+  --worktree                 Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head
   --approved-sha <sha>       Approved SHA; compares `git patch-id --verbatim` of base..approved vs base..head
   --approved-base <ref>      Base of the approved range (default: merge-base(approved, base))
   --require-approved-sha     Fails if `--approved-sha` is missing (or `review.require_approved_sha` in config)
@@ -797,15 +801,20 @@ coincides with the base (empty `base..approved` range), the CLI does **not** dum
 With `--require-approved-sha` (or `review.require_approved_sha: true` in
 `.toolbelt/config.yaml`), missing `--approved-sha` is an error.
 
-The ticket/rd.md accepts YAML frontmatter or Markdown: section `## Scope` / `## Escopo`
-(or `Scope:` / `Escopo:`) and `## Forbidden` / `## Proibido` (or `Forbidden:` /
-`Proibido:`) with lists (`-`, `*`, numbered) and paths in backticks.
+The ticket/rd.md accepts YAML frontmatter (`--- ... ---` or `...`) or Markdown:
+tolerant headings such as `## Scope` / `## Escopo`, `## Scope:`, `## Escopo (arquivos)`,
+`### Arquivos no escopo` (or `Scope:` / `Escopo:`) and `## Forbidden` / `## Proibido`
+(or `Forbidden:` / `Proibido:`), with bullet/numbered lists, inline backticks, notes
+after `—`/` - `, and Markdown tables (using a `File`/`Arquivo`/`Path` column); code
+fences (` ``` ` / `~~~`) are ignored.
 Acceptance criteria come from `acceptance:` in YAML or `- [ ]` / `- [x]` checkboxes
-in Markdown. If the YAML frontmatter does not declare `scope:`, the Markdown body is still
-read to fill the scope.
+in Markdown. Even when YAML frontmatter is present, missing `scope:`, `forbidden:`, or
+`acceptance:` fields fall back to the Markdown body.
 Globs in scope/forbidden include `src/*.go`, `src/**`, `tests/hidden/**`, and
 patterns with `**` in the middle (e.g. `src/**/foo.go`). Touches on Forbidden paths
-fill `forbidden_hit` in drift and produce a critical finding in review.
+fill `forbidden_hit` in drift and produce a critical finding in review. The JSON
+exposes `declared_scope` and `warnings` (emitting an explicit `empty_declared_scope`
+warning when no scope pattern is recognized).
 
 Path invariants (e.g. `tests/hidden/`, `thresholds.yaml`) are matched against
 files **changed** by the same path/glob matcher (`tests/hidden/**`,
@@ -853,6 +862,9 @@ tb review --ticket rd.md --json --output review-results.json
 
 # Check that head is still the same patch as the approved SHA
 tb review --base main --approved-sha abc1234 --ticket rd.md --json
+
+# Review uncommitted working-tree changes against base without committing first
+tb review --worktree --ticket rd.md --json
 ```
 
 **Mandatory isolation**: If the system cannot create fresh contexts for the reviewers, the command fails with an error instead of proceeding with contaminated context.
@@ -888,7 +900,8 @@ tb drift [ticket] [flags]
 
 Flags:
   --base <ref>               Base commit/ref (default: HEAD~1 or the ticket's base_commit)
-  --head <ref>               Head commit/ref (default: HEAD)
+  --head <ref>               Head commit/ref (default: HEAD; incompatible with --worktree)
+  --worktree                 Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head
   --approved-sha <sha>       Approved SHA; compares `git patch-id --verbatim` of base..approved vs base..head
   --approved-base <ref>      Base of the approved range (default: merge-base(approved, base))
   --require-approved-sha     Fails if `--approved-sha` is missing (or `review.require_approved_sha`)
@@ -928,9 +941,13 @@ tb drift --ticket rd.md --json --output drift-report.json
 
 # Approval pin: fails if the head patch changed since the approved SHA
 tb drift --base main --approved-sha abc1234 --ticket rd.md
+
+# Check scope drift for uncommitted working-tree changes
+tb drift --worktree --ticket rd.md --json
 ```
 
-JSON (`--json` / `--output`) uses `out_of_scope`, `forbidden_hit`,
+JSON (`--json` / `--output`) uses `out_of_scope`, `forbidden_hit`, `declared_scope`,
+`warnings` (including `empty_declared_scope` when no scope pattern is found),
 `base_mismatch`, `declared_base`, `actual_base` (and `pinned_approval` when
 `--approved-sha` is set). Exit ≠ 0 if there is drift or a divergent pinned patch.
 
@@ -1429,11 +1446,11 @@ metrics:
 Checks changes to protected paths between two commits.
 
 ```bash
-tb guard check [base..head] [flags]
+tb guard check [base..head|base...head] [flags]
 
 Flags:
-  --base <ref>          Base ref (default: HEAD~1, or HEAD with --worktree; ignored if base..head is passed)
-  --head <ref>          Head ref (default: HEAD; ignored if base..head is passed; incompatible with --worktree)
+  --base <ref>          Base ref (default: merge-base with default branch or HEAD~1; HEAD with --worktree; ignored if range is passed)
+  --head <ref>          Head ref (default: HEAD; ignored if range is passed; incompatible with --worktree)
   --worktree            Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head
   --warn-only           Do not fail the exit code on SeverityError (opt-out of the CI-safe default)
   --json                JSON output
@@ -1441,7 +1458,7 @@ Flags:
 
 `check` is the only guard subcommand; ADR-005's `snapshot`/`verify` were not implemented.
 
-Accepts the positional range `base..head` (classic form) or the `--base`/`--head` flags, aligned with `tb review` / `tb drift` / `tb verify`.
+Accepts positional ranges `base..head` (two-dot) and `base...head` (three-dot / merge-base) or the `--base`/`--head` flags, aligned with `tb review` / `tb drift` / `tb verify`. When neither a range nor `--base` is passed (and `--worktree` is not set), resolves `merge-base` against the default branch (`origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`) like `tb stack`, falling back to `HEAD~1` when already on the default branch or no default branch exists.
 
 By default, exit ≠ 0 when there is `SeverityError` (CI-safe); `--warn-only` opts out.
 `--strict` was removed in 1.0 (it had been a no-op since it was deprecated); so was
@@ -1454,13 +1471,14 @@ patterns are ignored and do not count toward `rules_checked`).
 **Examples:**
 
 ```bash
-# Check changes between main and the current branch (exit ≠ 0 on SeverityError)
+# Check changes between main and the current branch (two-dot or three-dot merge-base)
 tb guard check main..HEAD
+tb guard check main...HEAD
 
 # Same range via flags (like review/drift)
 tb guard check --base main --head HEAD
 
-# Defaults to HEAD~1..HEAD when no range is given
+# Defaults to merge-base with the default branch (or HEAD~1) when no range is given
 tb guard check --json
 
 # Opt-out: lists violations but exits 0
@@ -1558,6 +1576,17 @@ on_violation:
   ci: fail
   local: warn
 ```
+
+**Auditable test deletion (`guard.allow_test_deletion`):**
+
+Intentional test module removals or test file basename renames (`old_test.go` →
+`new_test.go`) can be exempted via `guard.allow_test_deletion` (`[{pattern, reason}]`)
+in `.toolbelt/config.yaml` (or user config). For anti-cheat safety, rules are loaded
+**exclusively from the committed base ref (`base`) or trusted user config** — rules
+added or loosened in the diff or working tree being checked are ignored (fail-closed)
+and emit a blocking `guard_config_changed` violation. Matching deletions are recorded
+in `allowed_deletions` and `warnings` (with file, pattern, reason, and source).
+`tests/hidden/**` is **never** exempted regardless of pattern.
 
 **Approved decision format:**
 
@@ -2600,6 +2629,8 @@ error, so old files keep loading. Removed keys: `defaults.*`, `sandbox.allow_net
 verify:
   test_cmd: "go test ./..."
   require_env: []
+guard:
+  allow_test_deletion: []
 env:
   allow: [APP_ENV, CUSTOM_OK]
   pass: [GITHUB_TOKEN]

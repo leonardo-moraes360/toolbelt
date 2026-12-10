@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +180,41 @@ func TestStackWorktreeRejectsIncompatibleFlags(t *testing.T) {
 				t.Fatalf("want verify.UsageError, got %v", err)
 			}
 		})
+	}
+}
+
+func TestStackReportsWorktreeDirtyWithoutWorktreeFlag(t *testing.T) {
+	dir, _ := branchRepo(t)
+	runGit(t, dir, "checkout", "-q", "main")
+
+	// Clean worktree on main -> worktree_dirty false, no warning.
+	clean, err := Run(context.Background(), &Options{RepoDir: dir, Ops: []Op{OpGuard}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean.WorktreeDirty || len(clean.Warnings) != 0 {
+		t.Fatalf("clean worktree should not set worktree_dirty: %+v", clean)
+	}
+
+	// Dirty worktree on main without --worktree (base falls back to HEAD~1).
+	writeFile(t, filepath.Join(dir, "uncommitted.txt"), "dirty\n")
+	dirty, err := Run(context.Background(), &Options{RepoDir: dir, Ops: []Op{OpGuard}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dirty.WorktreeDirty || !dirty.Warn || dirty.BaseSource != BaseSourceParent {
+		t.Fatalf("expected worktree_dirty=true warn=true source=parent: %+v", dirty)
+	}
+	if len(dirty.Warnings) == 0 || !strings.Contains(dirty.Warnings[0], "--worktree") || !strings.Contains(dirty.Warnings[0], "HEAD~1") {
+		t.Fatalf("expected warning mentioning --worktree and HEAD~1, got %v", dirty.Warnings)
+	}
+
+	// Same dirty worktree WITH --worktree -> worktree_dirty false, no dirty warning.
+	wt, err := Run(context.Background(), &Options{RepoDir: dir, Worktree: true, Ops: []Op{OpGuard}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wt.WorktreeDirty || len(wt.Warnings) != 0 {
+		t.Fatalf("--worktree mode should not emit worktree_dirty warning: %+v", wt)
 	}
 }

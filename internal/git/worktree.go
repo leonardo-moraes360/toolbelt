@@ -31,6 +31,16 @@ func Toplevel(dir string) string {
 	return dir
 }
 
+// WorktreeDirty reports whether the working tree has uncommitted changes
+// (staged, unstaged, or untracked non-ignored files) via `git status --porcelain`.
+func WorktreeDirty(repoDir string) (bool, error) {
+	out, err := Output(repoDir, "status", "--porcelain")
+	if err != nil {
+		return false, err
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
+}
+
 // UntrackedFiles returns sorted, repo-relative slash paths of untracked
 // non-ignored files in the working tree.
 func UntrackedFiles(repoDir string) ([]string, error) {

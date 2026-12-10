@@ -9,7 +9,9 @@ import (
 
 	"github.com/leonardo-moraes360/toolbelt/internal/config"
 	"github.com/leonardo-moraes360/toolbelt/internal/envelope"
+	"github.com/leonardo-moraes360/toolbelt/internal/gitref"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
+	"github.com/leonardo-moraes360/toolbelt/internal/verify"
 )
 
 var reviewCmd = &cobra.Command{
@@ -22,7 +24,17 @@ Distinct goldfish (each with fresh context):
   quality     — TODO/FIXME/XXX/HACK in comments, large functions, code without tests
   acceptance  — acceptance criteria evidenced in tests/files (includes Test*/test/it)
 
-Also reports scope and base commit drift.`,
+Also reports scope and base commit drift. With --worktree, evaluates uncommitted
+working-tree changes (staged, unstaged, and untracked) against --base instead of
+--head.
+
+Accepted ticket/rd.md formats:
+  - YAML frontmatter (--- ... --- or ...): title, base_commit, scope, forbidden, acceptance
+  - Markdown headings (with or without frontmatter): ## Scope / ## Escopo (including
+    variants like "## Escopo (arquivos)", "## Scope:", "### Arquivos no escopo"),
+    ## Forbidden / ## Proibido, bullet/numbered lists, inline backticks, notes after
+    "—" or " - ", Markdown tables (File/Arquivo/Path column), label lists ("Scope: ..."),
+    and "- [ ]" acceptance checkboxes (code fences are ignored).`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runReview,
 }
@@ -30,6 +42,7 @@ Also reports scope and base commit drift.`,
 func init() {
 	reviewCmd.Flags().String("base", "HEAD~1", "base commit/ref")
 	reviewCmd.Flags().String("head", "HEAD", "head commit/ref")
+	reviewCmd.Flags().Bool("worktree", false, "evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head")
 	reviewCmd.Flags().String("approved-sha", "", "approved SHA; compares verbatim patch-id (whitespace-sensitive) with head")
 	reviewCmd.Flags().String("approved-base", "", "base of the approved range; default: merge-base(approved, base)")
 	reviewCmd.Flags().Bool("require-approved-sha", false, "fails if --approved-sha is missing (or review.require_approved_sha)")
@@ -66,6 +79,7 @@ func reviewConfigFromFlags(cmd *cobra.Command, args []string) (*review.Config, e
 	cfg.BaseRef, _ = cmd.Flags().GetString("base")
 	cfg.BaseExplicit = cmd.Flags().Changed("base")
 	cfg.HeadRef, _ = cmd.Flags().GetString("head")
+	cfg.Worktree, _ = cmd.Flags().GetBool("worktree")
 	cfg.ApprovedSHA, _ = cmd.Flags().GetString("approved-sha")
 	cfg.ApprovedBase, _ = cmd.Flags().GetString("approved-base")
 	cfg.RequireApprovedSHA = requireApprovedSHAFrom(cmd)
@@ -76,7 +90,36 @@ func reviewConfigFromFlags(cmd *cobra.Command, args []string) (*review.Config, e
 	if len(args) > 0 {
 		cfg.TicketPath = args[0]
 	}
+	if err := validateReviewWorktreeFlags(cmd, cfg.Worktree, cfg.ApprovedSHA, cfg.RequireApprovedSHA); err != nil {
+		return nil, err
+	}
+	if cfg.Worktree && !cfg.BaseExplicit {
+		cfg.BaseRef = resolveReviewWorktreeBase(cwd, cfg.TicketPath)
+	}
 	return &cfg, nil
+}
+
+func validateReviewWorktreeFlags(cmd *cobra.Command, worktree bool, approvedSHA string, requireApproved bool) error {
+	if !worktree {
+		return nil
+	}
+	if cmd.Flags().Changed("head") {
+		return &verify.UsageError{Msg: "--worktree cannot be combined with --head"}
+	}
+	if strings.TrimSpace(approvedSHA) != "" || requireApproved {
+		return &verify.UsageError{Msg: "--worktree cannot be combined with --approved-sha or --require-approved-sha"}
+	}
+	return nil
+}
+
+func resolveReviewWorktreeBase(cwd, ticketPath string) string {
+	if t, err := review.LoadTicket(ticketPath); err == nil && t != nil && t.BaseCommit != "" {
+		return t.BaseCommit
+	}
+	if mb, ok := gitref.DefaultBranchMergeBase(cwd, "HEAD"); ok {
+		return mb
+	}
+	return "HEAD"
 }
 
 func emitReview(cmd *cobra.Command, rep *review.Report) error {
@@ -179,6 +222,9 @@ func printDriftSection(d *review.DriftReport) {
 	}
 	for _, f := range d.ForbiddenHit {
 		fmt.Printf("  forbidden: %s\n", f)
+	}
+	for _, w := range d.Warnings {
+		fmt.Printf("  warning: %s\n", w)
 	}
 	if !d.BaseMismatch && len(d.OutOfScope) == 0 && len(d.ForbiddenHit) == 0 {
 		fmt.Println("  none")

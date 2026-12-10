@@ -2,7 +2,6 @@ package review
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -12,7 +11,6 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/git"
 	"github.com/leonardo-moraes360/toolbelt/internal/gitref"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
-	"gopkg.in/yaml.v3"
 )
 
 type Severity string
@@ -78,6 +76,8 @@ type Report struct {
 	Target         string          `json:"target"`
 	BaseRef        string          `json:"base_ref"`
 	HeadRef        string          `json:"head_ref"`
+	DeclaredScope  []string        `json:"declared_scope,omitempty"`
+	Warnings       []string        `json:"warnings,omitempty"`
 	Findings       []Finding       `json:"findings"`
 	Drift          *DriftReport    `json:"drift,omitempty"`
 	PinnedApproval *PinnedApproval `json:"pinned_approval,omitempty"`
@@ -89,6 +89,8 @@ type Report struct {
 type DriftReport struct {
 	OutOfScope     []string        `json:"out_of_scope"`
 	ForbiddenHit   []string        `json:"forbidden_hit"`
+	DeclaredScope  []string        `json:"declared_scope,omitempty"`
+	Warnings       []string        `json:"warnings,omitempty"`
 	BaseMismatch   bool            `json:"base_mismatch"`
 	DeclaredBase   string          `json:"declared_base,omitempty"`
 	ActualBase     string          `json:"actual_base,omitempty"`
@@ -154,6 +156,8 @@ func Run(cfg *Config) (*Report, error) {
 	decisions := resolveVaultDecisions(cfg.RepoDir, changed)
 	drift.VaultDecisions = decisions
 	report.Drift = drift
+	report.DeclaredScope = drift.DeclaredScope
+	report.Warnings = drift.Warnings
 	report.VaultDecisions = decisions
 
 	if err := attachPinnedApproval(cfg, report, drift); err != nil {
@@ -169,7 +173,10 @@ func Run(cfg *Config) (*Report, error) {
 }
 
 func applyTicketBaseRef(cfg *Config, ticket *TicketScope) {
-	if cfg.BaseExplicit || ticket == nil || ticket.BaseCommit == "" || cfg.BaseRef != "HEAD~1" {
+	if cfg.BaseExplicit || ticket == nil || ticket.BaseCommit == "" {
+		return
+	}
+	if cfg.BaseRef != "HEAD~1" && !(cfg.Worktree && cfg.BaseRef == "HEAD") {
 		return
 	}
 	cfg.BaseRef = ticket.BaseCommit
@@ -1007,9 +1014,15 @@ func DetectDrift(ticket *TicketScope, changed []string, actualBase string) *Drif
 		ForbiddenHit: []string{},
 	}
 	if ticket == nil {
+		rep.Warnings = []string{WarningEmptyDeclaredScope}
 		return rep
 	}
 	rep.DeclaredBase = ticket.BaseCommit
+	if len(ticket.Scope) > 0 {
+		rep.DeclaredScope = append([]string(nil), ticket.Scope...)
+	} else {
+		rep.Warnings = []string{WarningEmptyDeclaredScope}
+	}
 	for _, f := range changed {
 		if len(ticket.Scope) > 0 && !inScope(f, ticket.Scope) {
 			rep.OutOfScope = append(rep.OutOfScope, f)
@@ -1065,193 +1078,6 @@ func gitMergeBase(repo, a, b string) (string, error) {
 func gitIsAncestor(repo, ancestor, head string) bool {
 	_, err := git.Output(repo, "merge-base", "--is-ancestor", ancestor, head)
 	return err == nil
-}
-
-func LoadTicket(path string) (*TicketScope, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("ticket not found: %s", path)
-		}
-		return nil, fmt.Errorf("ticket unreadable (%s): %w", path, err)
-	}
-	text := string(data)
-	ticket, ok, err := parseTicketFrontmatter(text)
-	if err != nil {
-		return nil, fmt.Errorf("ticket invalid (%s): %w", path, err)
-	}
-	if ok {
-		return ticket, nil
-	}
-	return parseTicketMarkdown(text), nil
-}
-
-func parseTicketFrontmatter(text string) (*TicketScope, bool, error) {
-	if !strings.HasPrefix(strings.TrimSpace(text), "---") {
-		return nil, false, nil
-	}
-	parts := strings.SplitN(text, "---", 3)
-	if len(parts) < 3 {
-		return nil, false, nil
-	}
-	var t TicketScope
-	if err := yaml.Unmarshal([]byte(parts[1]), &t); err != nil {
-		return nil, false, err
-	}
-	body := parts[2]
-	if t.Description == "" {
-		t.Description = strings.TrimSpace(body)
-	}
-	if len(t.Scope) == 0 {
-		t.Scope = parseMarkdownScope(body)
-	}
-	return &t, true, nil
-}
-
-func parseTicketMarkdown(text string) *TicketScope {
-	t := &TicketScope{Description: text}
-	reBase := regexp.MustCompile(`(?mi)^(?:base_commit|base)\s*:\s*(\S+)`)
-	t.Scope = parseMarkdownScope(text)
-	t.Forbidden = parseMarkdownForbidden(text)
-	if m := reBase.FindStringSubmatch(text); len(m) > 1 {
-		t.BaseCommit = strings.TrimSpace(m[1])
-	}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "- [ ]") || strings.HasPrefix(line, "- [x]") {
-			t.Acceptance = append(t.Acceptance, strings.TrimSpace(line[5:]))
-		}
-	}
-	return t
-}
-
-func parseMarkdownScope(text string) []string {
-	if items := collectHeadingList(text, "scope", "escopo"); len(items) > 0 {
-		return items
-	}
-	return collectLabelList(text, "scope", "escopo")
-}
-
-func parseMarkdownForbidden(text string) []string {
-	if items := collectHeadingList(text, "forbidden", "proibido"); len(items) > 0 {
-		return items
-	}
-	return collectLabelList(text, "forbidden", "proibido")
-}
-
-func collectHeadingList(text string, names ...string) []string {
-	nameSet := map[string]bool{}
-	for _, n := range names {
-		nameSet[strings.ToLower(n)] = true
-	}
-	headingRe := regexp.MustCompile(`(?i)^#{1,6}\s+(.+?)\s*$`)
-	lines := strings.Split(text, "\n")
-	inSection := false
-	var items []string
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if m := headingRe.FindStringSubmatch(trimmed); len(m) > 1 {
-			title := strings.ToLower(strings.TrimSpace(m[1]))
-			if inSection {
-				break
-			}
-			if nameSet[title] {
-				inSection = true
-			}
-			continue
-		}
-		if !inSection {
-			continue
-		}
-		if trimmed == "" {
-			if len(items) > 0 {
-				break
-			}
-			continue
-		}
-		if item, ok := parseListItem(trimmed); ok {
-			if item != "" {
-				items = append(items, item)
-			}
-			continue
-		}
-		if len(items) > 0 {
-			break
-		}
-	}
-	return items
-}
-
-func collectLabelList(text string, names ...string) []string {
-	labelRe := regexp.MustCompile(`(?i)^(?:` + strings.Join(names, "|") + `)\s*:\s*(.*)$`)
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		m := labelRe.FindStringSubmatch(strings.TrimSpace(line))
-		if m == nil {
-			continue
-		}
-		var items []string
-		rest := strings.TrimSpace(m[1])
-		if rest != "" {
-			if item, ok := parseListItem(rest); ok {
-				if item != "" {
-					items = append(items, item)
-				}
-			} else {
-				items = append(items, splitList(rest)...)
-			}
-		}
-		for j := i + 1; j < len(lines); j++ {
-			trimmed := strings.TrimSpace(lines[j])
-			if trimmed == "" {
-				if len(items) > 0 {
-					break
-				}
-				continue
-			}
-			if item, ok := parseListItem(trimmed); ok {
-				if item != "" {
-					items = append(items, item)
-				}
-				continue
-			}
-			break
-		}
-		return items
-	}
-	return nil
-}
-
-var listItemRe = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+(.+)$`)
-
-func parseListItem(line string) (string, bool) {
-	m := listItemRe.FindStringSubmatch(strings.TrimSpace(line))
-	if m == nil {
-		return "", false
-	}
-	return cleanScopePath(m[1]), true
-}
-
-func cleanScopePath(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && s[0] == '`' {
-		if end := strings.IndexByte(s[1:], '`'); end >= 0 {
-			s = s[1 : 1+end]
-		}
-	}
-	return strings.Trim(strings.TrimSpace(s), "\"'")
-}
-
-func splitList(s string) []string {
-	parts := regexp.MustCompile(`[, ]+`).Split(strings.TrimSpace(s), -1)
-	var out []string
-	for _, p := range parts {
-		p = cleanScopePath(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func PathInScope(file string, scope []string) bool {

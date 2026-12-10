@@ -99,6 +99,58 @@ func isSingleCommitRepo(repo, headSHA string) bool {
 	return n == "1" || n == "0"
 }
 
+// DefaultBranchCandidates are tried in order; the first one that resolves
+// is the default branch.
+var DefaultBranchCandidates = []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"}
+
+// MergeBase resolves a and b to commits and returns their git merge-base SHA.
+func MergeBase(repo, a, b string) (string, error) {
+	aSHA, err := Resolve(repo, a)
+	if err != nil {
+		return "", fmt.Errorf("base: %w", err)
+	}
+	bSHA, err := Resolve(repo, b)
+	if err != nil {
+		return "", fmt.Errorf("head: %w", err)
+	}
+	out, err := git.Output(repo, "merge-base", "--end-of-options", aSHA, bSHA)
+	if err != nil {
+		return "", fmt.Errorf("merge-base %s %s: %w", a, b, err)
+	}
+	mb := strings.TrimSpace(string(out))
+	if mb == "" {
+		return "", fmt.Errorf("merge-base %s %s: empty result", a, b)
+	}
+	return mb, nil
+}
+
+// DefaultBranchMergeBase returns the merge-base of head with the first
+// default-branch candidate that exists. ok is false when none exists, the
+// histories are unrelated, or head is already on that branch (the merge-base
+// is head itself, which would check an empty diff).
+func DefaultBranchMergeBase(repo, head string) (string, bool) {
+	headSHA, err := Resolve(repo, head)
+	if err != nil {
+		return "", false
+	}
+	for _, ref := range DefaultBranchCandidates {
+		refSHA, err := Resolve(repo, ref)
+		if err != nil {
+			continue
+		}
+		out, err := git.Output(repo, "merge-base", "--end-of-options", refSHA, headSHA)
+		if err != nil {
+			return "", false
+		}
+		mb := strings.TrimSpace(string(out))
+		if mb == "" || mb == headSHA {
+			return "", false
+		}
+		return mb, true
+	}
+	return "", false
+}
+
 // IsRootCommit reports whether sha has no parents.
 func IsRootCommit(repo, sha string) bool {
 	out, err := git.Output(repo, "rev-list", "--parents", "-n", "1", "--end-of-options", sha)
