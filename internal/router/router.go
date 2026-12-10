@@ -131,6 +131,7 @@ type Router struct {
 	store    *ticket.Store
 	wsm      *workspace.Manager
 	alerts   *alertLog
+	waste    *WasteWatchdog
 	now      func() time.Time
 
 	ttl       time.Duration
@@ -201,6 +202,11 @@ func New(opts *Options) (*Router, error) {
 	r.store = ticket.Open(opts.Root)
 	r.store.SetClock(r.now)
 	r.alerts = &alertLog{path: AlertsPath(opts.Root)}
+	if cfg.WasteThreshold >= 0 {
+		r.waste = NewWasteWatchdog(cfg.WasteThreshold)
+		r.waste.SetClock(r.now)
+		r.waste.SetEmitter(r.recordWasteAlert)
+	}
 	for i := 1; i <= r.workers; i++ {
 		r.slots = append(r.slots, &slot{id: fmt.Sprintf("w%d", i)})
 	}
@@ -383,7 +389,7 @@ func (r *Router) finish() *Summary {
 		r.stopReason = ReasonCompleted
 	}
 	r.summary.Reason = r.stopReason
-	r.summary.Alerts = r.alerts.count
+	r.summary.Alerts = r.alerts.len()
 	r.summary.DurationMS = r.now().Sub(r.startedAt).Milliseconds()
 	r.summary.Spend = SummarizeOutcomeList(r.outcomes)
 	if b, err := ticket.LoadBoard(r.store); err == nil {
@@ -700,6 +706,9 @@ func (r *Router) complete(ev *workerDone) {
 		worker: s.id, tier: s.tier, profile: s.profile, started: started, finished: now,
 	}
 	*s = slot{id: s.id}
+	if r.waste != nil {
+		r.waste.Reset(c.worker, ev.id)
+	}
 	// The mark is ALWAYS consumed (even on drop/requeue), otherwise it would poison
 	// the next attempt of the same ticket. Escape alerts are real even if the
 	// result is dropped.

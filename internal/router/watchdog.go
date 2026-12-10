@@ -92,6 +92,12 @@ func (l *alertLog) append(a *Alert) error {
 	return nil
 }
 
+func (l *alertLog) len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.count
+}
+
 type AlertFilter struct {
 	Since time.Time // zero = no limit
 	Kind  string    // empty = all
@@ -171,6 +177,36 @@ func (r *Router) alert(kind, severity, worker, tkt, msg, action string) {
 		r.logf("warning: could not write alert: %v", err)
 	}
 	r.logf("[alert %s/%s] %s", severity, kind, msg)
+}
+
+// recordWasteAlert appends an advisory waste_loop alert from any goroutine.
+func (r *Router) recordWasteAlert(a *Alert) {
+	if a == nil {
+		return
+	}
+	_ = r.alerts.append(a)
+}
+
+// WasteWatchdog returns the router's thread-safe waste loop tracker (nil when
+// disabled via negative router.waste_threshold).
+func (r *Router) WasteWatchdog() *WasteWatchdog { return r.waste }
+
+// RecordAction feeds a tool/command/search invocation into the router's waste
+// watchdog (advisory-only; goroutine-safe).
+func (r *Router) RecordAction(ev *WasteEvent) (*Alert, bool) {
+	if r == nil || r.waste == nil {
+		return nil, false
+	}
+	return r.waste.Record(ev)
+}
+
+// RecordProgress resets the waste repetition counters for a worker/ticket pair
+// after intervening workspace progress (goroutine-safe).
+func (r *Router) RecordProgress(worker, ticketID, diffHash string) {
+	if r == nil || r.waste == nil {
+		return
+	}
+	r.waste.RecordProgress(worker, ticketID, diffHash)
 }
 
 func (r *Router) failureAction(attempts int) string {

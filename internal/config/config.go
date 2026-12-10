@@ -181,6 +181,10 @@ type RouterConfig struct {
 	Timeouts       RouterTimeouts       `yaml:"timeouts" json:"timeouts"`
 	Retry          RouterRetry          `yaml:"retry" json:"retry"`
 	SlowThreshold  float64              `yaml:"slow_threshold" json:"slow_threshold"`
+	// WasteThreshold is the number of identical normalized tool/command/search
+	// invocations without intervening progress before emitting an advisory
+	// waste_loop alert (ADR-011 §4). 0 uses the default (3); negative disables.
+	WasteThreshold int `yaml:"waste_threshold,omitempty" json:"waste_threshold,omitempty"`
 	// Bus: bus slots b1..bN (docs/bus-router.md, B4b). Read only from trusted
 	// config (global or -c), never from the repository's config.
 	Bus RouterBus `yaml:"bus" json:"bus"`
