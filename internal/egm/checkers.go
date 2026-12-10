@@ -28,7 +28,7 @@ func isChecker(name string) bool {
 type Exemption struct {
 	Path   string `json:"path"`
 	Line   int    `json:"line"`
-	Reason string `json:"reason"` // example_marker | plan_create | refs_ignore
+	Reason string `json:"reason"` // example_marker | planned_marker | plan_create | refs_ignore
 }
 
 // CheckResult is the output of the checkers for one snapshot.

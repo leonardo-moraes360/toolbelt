@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/leonardo-moraes360/toolbelt/internal/config"
 )
 
 // Engines (R12).
@@ -27,6 +29,9 @@ type Options struct {
 	DryRun     bool
 	Restart    bool
 	Strict     bool
+	// CleanRounds overrides egm.clean_rounds from user config when > 0
+	// (repository config hardening under R34 still applies).
+	CleanRounds int
 	// At is gate mode (R7a, R33): status over the commit's tree.
 	At string
 
@@ -71,6 +76,20 @@ type snapshot struct {
 	stateRoot string // "" = StateRoot()
 }
 
+func applyCleanRoundsOverride(user *config.EgmConfig, cleanRounds int) error {
+	if cleanRounds < 0 {
+		return errorf(ExitError, "usage", "--clean-rounds must be >= 1")
+	}
+	if cleanRounds == 0 {
+		return nil
+	}
+	if cleanRounds > user.MaxRounds {
+		return errorf(ExitError, "usage", "--clean-rounds %d exceeds egm.max_rounds (%d)", cleanRounds, user.MaxRounds)
+	}
+	user.CleanRounds = cleanRounds
+	return nil
+}
+
 func docPathIn(cwd, doc string) (string, error) {
 	p := doc
 	if !filepath.IsAbs(p) {
@@ -86,6 +105,23 @@ func docPathIn(cwd, doc string) (string, error) {
 	return resolved, nil
 }
 
+func locateSnapshotDoc(o *Options) (repo *Repo, docPath string, err error) {
+	if o.At != "" {
+		var rel string
+		if repo, rel, err = gateLocate(o.Cwd, o.Doc); err != nil {
+			return nil, "", err
+		}
+		return repo, filepath.Join(repo.Root, filepath.FromSlash(rel)), nil
+	}
+	if docPath, err = docPathIn(o.Cwd, o.Doc); err != nil {
+		return nil, "", err
+	}
+	if repo, err = DiscoverRepo(docPath); err != nil {
+		return nil, "", err
+	}
+	return repo, docPath, nil
+}
+
 // prepare runs phase 1 without touching the state (R7, R13, R34). With
 // o.At it reads everything from the commit (R7a).
 func prepare(ctx context.Context, o *Options) (*snapshot, error) {
@@ -93,21 +129,12 @@ func prepare(ctx context.Context, o *Options) (*snapshot, error) {
 	if err != nil {
 		return nil, errorf(ExitError, "config", "%v", err)
 	}
-	var repo *Repo
-	var docPath string
-	if o.At != "" {
-		var rel string
-		if repo, rel, err = gateLocate(o.Cwd, o.Doc); err != nil {
-			return nil, err
-		}
-		docPath = filepath.Join(repo.Root, filepath.FromSlash(rel))
-	} else {
-		if docPath, err = docPathIn(o.Cwd, o.Doc); err != nil {
-			return nil, err
-		}
-		if repo, err = DiscoverRepo(docPath); err != nil {
-			return nil, err
-		}
+	if err := applyCleanRoundsOverride(&user, o.CleanRounds); err != nil {
+		return nil, err
+	}
+	repo, docPath, err := locateSnapshotDoc(o)
+	if err != nil {
+		return nil, err
 	}
 	s := &snapshot{repo: repo, target: "worktree"}
 	var raw []byte

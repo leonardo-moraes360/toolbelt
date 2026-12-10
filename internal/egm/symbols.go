@@ -57,13 +57,14 @@ func docCitesWith(docRel, text string, set *Settings) (cites []SymbolCite, plain
 	plain = map[string]bool{}
 	seen := map[string]bool{}
 	lines := strings.Split(text, "\n")
-	visit := func(base, raw string, line int) {
+	var ms markerState
+	visit := func(base, raw string, line int, cur markerState) {
 		raw, frag, _ := strings.Cut(raw, "#")
 		rel, why := cleanRel(base, raw)
 		if why != "" || rel == docRel || !strings.HasSuffix(rel, ".go") {
 			return
 		}
-		if refExemption(lines[line-1], rel, set, nil) != "" {
+		if refExemption(lines[line-1], rel, set, nil, cur) != "" {
 			return
 		}
 		if !symbolFrag(frag) {
@@ -77,12 +78,13 @@ func docCitesWith(docRel, text string, set *Settings) (cites []SymbolCite, plain
 		}
 	}
 	for i, l := range lines {
+		ms.update(l)
 		for _, h := range graph.CollectMDLinks(l) {
-			visit(path.Dir(docRel), h, i+1)
+			visit(path.Dir(docRel), h, i+1, ms)
 		}
 		for _, s := range SpanCandidates(l) {
 			if !strings.HasSuffix(s, "/") {
-				visit("", s, i+1)
+				visit("", s, i+1, ms)
 			}
 		}
 	}

@@ -46,7 +46,7 @@ func TestEgmStatusTool(t *testing.T) {
 		}
 	}
 	for _, at := range []string{"", "HEAD"} {
-		res, err := Default().Call(context.Background(), "tb_egm_status", map[string]any{"cwd": dir, "doc": "docs/adr/001-x.md", "at": at})
+		res, err := Default().Call(context.Background(), "tb_egm_status", map[string]any{"cwd": dir, "doc": "docs/adr/001-x.md", "at": at, "clean_rounds": 1})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -16,13 +16,14 @@ import (
 )
 
 var (
-	egmEngine    string
-	egmReviewers []string
-	egmDryRun    bool
-	egmRestart   bool
-	egmStrict    bool
-	egmAt        string
-	egmResolve   egm.ResolveOptions
+	egmEngine      string
+	egmReviewers   []string
+	egmDryRun      bool
+	egmRestart     bool
+	egmStrict      bool
+	egmAt          string
+	egmCleanRounds int
+	egmResolve     egm.ResolveOptions
 )
 
 var egmCmd = &cobra.Command{
@@ -122,6 +123,9 @@ func init() {
 		c.Flags().StringSliceVar(&egmReviewers, "reviewers", nil, "restricts the reviewers (coverage becomes partial)")
 		c.Flags().BoolVar(&egmDryRun, "dry-run", false, "prints the worst-case agent runs and the budget; writes nothing")
 	}
+	for _, c := range []*cobra.Command{egmReviewCmd, egmLoopNextCmd, egmStatusCmd} {
+		c.Flags().IntVar(&egmCleanRounds, "clean-rounds", 0, "consecutive clean rounds required to converge (0 uses egm.clean_rounds)")
+	}
 	egmReviewCmd.Flags().BoolVar(&egmRestart, "restart", false, "opens a new cycle (needs a changed content; downgrades the cycle)")
 	egmStatusCmd.Flags().BoolVar(&egmStrict, "strict", false, "PASS_PARTIAL exits 1")
 	egmStatusCmd.Flags().StringVar(&egmAt, "at", "", "gate mode: evaluates the document, sources and config at this commit (R7a)")
@@ -151,7 +155,7 @@ func runEgm(cmd *cobra.Command, fn func(context.Context, egm.Options) (*egm.Outc
 		return err
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	o := egm.Options{Doc: doc, Cwd: cwd, ConfigFile: cfgFile, Engine: egmEngine, Reviewers: egmReviewers, DryRun: egmDryRun}
+	o := egm.Options{Doc: doc, Cwd: cwd, ConfigFile: cfgFile, Engine: egmEngine, Reviewers: egmReviewers, DryRun: egmDryRun, CleanRounds: egmCleanRounds}
 	out, err := fn(ctx, o)
 	stop()
 	if err != nil {

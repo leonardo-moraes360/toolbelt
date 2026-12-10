@@ -218,6 +218,10 @@ func CollectSourcesAt(ctx context.Context, repo *Repo, set *Settings, oid, docRe
 			c.skip(rel, "excluded")
 			continue
 		}
+		if isLivingPath(rel, docRel, set) {
+			c.skip(rel, livingReason)
+			continue
+		}
 		files = append(files, rel)
 	}
 	if len(files) == 0 {

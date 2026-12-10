@@ -112,8 +112,8 @@ func TestMatchCorpus(t *testing.T) {
 	}
 	missRate, wrongRate := float64(missed)/float64(same), float64(wrong)/float64(distinct)
 	t.Logf("pairs: %d same (%.1f%% missed), %d distinct (%.1f%% wrong)", same, 100*missRate, distinct, 100*wrongRate)
-	if same < 30 || distinct < 30 || missRate > 0.25 || wrongRate > 0.05 {
-		t.Fatalf("matching outside R18: missed %.3f wrong %.3f", missRate, wrongRate)
+	if same < 30 || distinct < 30 || missRate >= 0.20 || wrongRate > 0.05 {
+		t.Fatalf("matching outside R18 targets (<20%% miss, <=5%% wrong): missed %.3f wrong %.3f", missRate, wrongRate)
 	}
 }
 

@@ -33,7 +33,10 @@ func (rc *roundCtx) run(ctx context.Context) (*Outcome, error) {
 	if rc.st == nil {
 		rc.st = newState(s.rel, Slug(s.rel))
 	}
-	planned := rc.plan()
+	planned, err := rc.plan(ctx)
+	if err != nil {
+		return nil, rc.keepArbiters(err)
+	}
 	if err := rc.ownersRun(planned); err != nil {
 		return nil, rc.keepArbiters(err)
 	}
@@ -118,11 +121,103 @@ func llmOwned(st *State) bool {
 	return false
 }
 
-func (rc *roundCtx) plan() []ReviewerRun {
+func (rc *roundCtx) plan(ctx context.Context) ([]ReviewerRun, error) {
+	var planned []ReviewerRun
 	if rc.env == nil {
-		return planReviewers(rc.s.docType, rc.s.hasDetailed, rc.o.Reviewers)
+		planned = planReviewers(rc.s.docType, rc.s.hasDetailed, rc.o.Reviewers)
+	} else {
+		planned = rc.s.planReviewersLLM(rc.o.Reviewers)
 	}
-	return rc.s.planReviewersLLM(rc.o.Reviewers)
+	return rc.applyFocusedPostRound1(ctx, planned)
+}
+
+// applyFocusedPostRound1 implements egm.post_round_1: focused. After round 1
+// of a cycle, when the document or its sources changed since the previous
+// round, only owners of active cycle lineages, reviewers whose range touches
+// changed lines (or changed code sources), and reviewers that were not_run in
+// the previous round are scheduled; the rest are structurally skipped as
+// unchanged_range (no coverage downgrade). On an unchanged confirmation round
+// (clean_rounds >= 2) all reviewers still run.
+func (rc *roundCtx) focusedPrevRound() (prev *Round, cycleStart int) {
+	if rc.s.set.PostRound1 != PostRound1Focused || rc.st == nil || rc.o.Restart {
+		return nil, 0
+	}
+	cy := rc.st.cycle()
+	if cy == nil || cy.Converged {
+		return nil, 0
+	}
+	prev = rc.st.lastRound()
+	if prev == nil || prev.Cycle != cy.N || prev.Content == rc.s.content {
+		return nil, 0
+	}
+	return prev, cy.FirstRound
+}
+
+func (rc *roundCtx) applyFocusedPostRound1(ctx context.Context, planned []ReviewerRun) ([]ReviewerRun, error) {
+	prev, cycleStart := rc.focusedPrevRound()
+	if prev == nil {
+		return planned, nil
+	}
+	prevDoc, err := rc.s.readRound(prev.N, rc.s.rel)
+	if err != nil || prevDoc == "" {
+		return planned, nil
+	}
+	lm, err := DiffSnapshots(ctx, rc.s.stateDir, prevDoc, rc.s.text)
+	if err != nil {
+		return nil, err
+	}
+	changedLines := lm.Changed()
+	srcChanged := sourcesDiffer(prev.Sources, rc.s.sources.Included)
+	prevNotRun := notRunReviewers(prev)
+	for i := range planned {
+		r := &planned[i]
+		if (r.Status != "pending" && r.Status != "unavailable") ||
+			rc.needsFocusedRun(r.Name, cycleStart, prevNotRun, changedLines, srcChanged) {
+			continue
+		}
+		r.Status, r.Reason = "skipped", "unchanged_range"
+	}
+	return planned, nil
+}
+
+func notRunReviewers(prev *Round) map[string]bool {
+	out := map[string]bool{}
+	for _, rv := range prev.Reviewers {
+		if rv.Status == "not_run" {
+			out[rv.Name] = true
+		}
+	}
+	return out
+}
+
+func (rc *roundCtx) needsFocusedRun(name string, cycleStart int, prevNotRun map[string]bool, changedLines map[int]bool, srcChanged bool) bool {
+	if prevNotRun[name] {
+		return true
+	}
+	if items, _ := priorFor(rc.st, name, cycleStart); len(items) > 0 {
+		return true
+	}
+	spec, ok := presetSpec(name)
+	if !ok {
+		return true
+	}
+	if spec.CodeSources && srcChanged {
+		return true
+	}
+	rng := rc.s.reviewerRange(spec)
+	return Touches([]int{rng[0], rng[1]}, changedLines, 0)
+}
+
+func sourcesDiffer(prev map[string]string, cur []Source) bool {
+	if len(prev) != len(cur) {
+		return true
+	}
+	for _, s := range cur {
+		if prev[s.Path] != s.SHA256 {
+			return true
+		}
+	}
+	return false
 }
 
 // ownersRun is R26's owner_unavailable: a blocking lineage whose owner does

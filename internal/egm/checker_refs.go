@@ -6,21 +6,70 @@ import (
 	"strings"
 )
 
-const exampleMarker = "<!-- tb:egm-example -->"
+const (
+	exampleMarker      = "<!-- tb:egm-example -->"
+	exampleStartMarker = "<!-- tb:egm-example:start -->"
+	exampleEndMarker   = "<!-- tb:egm-example:end -->"
+	plannedMarker      = "<!-- tb:egm-planned -->"
+	plannedStartMarker = "<!-- tb:egm-planned:start -->"
+	plannedEndMarker   = "<!-- tb:egm-planned:end -->"
+)
 
 type refCandidate struct {
 	rel  string
 	line int
 }
 
+// markerState tracks active <!-- tb:egm-example:start --> and
+// <!-- tb:egm-planned:start --> blocks across lines.
+type markerState struct {
+	inExample bool
+	inPlanned bool
+}
+
+func (m *markerState) update(line string) {
+	if strings.Contains(line, exampleStartMarker) {
+		m.inExample = true
+	}
+	if strings.Contains(line, exampleEndMarker) {
+		m.inExample = false
+	}
+	if strings.Contains(line, plannedStartMarker) {
+		m.inPlanned = true
+	}
+	if strings.Contains(line, plannedEndMarker) {
+		m.inPlanned = false
+	}
+}
+
+// isInternalRefPath reports paths that belong to toolbelt, git or Obsidian/vault
+// internal directories and never represent tracked repository files (R13, dogfood #41).
+func isInternalRefPath(rel string) bool {
+	p := strings.TrimSuffix(rel, "/")
+	if p == ".toolbelt" || strings.HasPrefix(p, ".toolbelt/") ||
+		p == ".git" || strings.HasPrefix(p, ".git/") {
+		return true
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".obsidian" || part == ".trash" {
+			return true
+		}
+	}
+	return false
+}
+
 // refCandidates returns the R7 (b) spans with a "/" that survive steps 1–5 of
 // resolveSource. Those that leave the root or cross a symlink are dropped
 // without saying whether they exist (R13).
-func refCandidates(ctx context.Context, d *Doc, set *Settings, idx indexView, exempt map[string]bool, res *CheckResult) ([]refCandidate, error) {
+func refCandidates(ctx context.Context, d *Doc, set *Settings, idx indexView, exempt *planExempt, res *CheckResult) ([]refCandidate, error) {
 	var out []refCandidate
 	seen := map[string]bool{}
+	var ms markerState
 	for i, l := range d.Lines {
 		n := i + 1
+		if !d.InFence(n) {
+			ms.update(l)
+		}
 		for _, s := range SpanCandidates(l) {
 			if !strings.Contains(s, "/") {
 				continue
@@ -29,7 +78,7 @@ func refCandidates(ctx context.Context, d *Doc, set *Settings, idx indexView, ex
 			if why != "" || seen[rel] {
 				continue
 			}
-			if reason := refExemption(l, rel, set, exempt); reason != "" {
+			if reason := refExemption(l, rel, set, exempt, ms); reason != "" {
 				if reason != "internal" {
 					res.Exemptions = append(res.Exemptions, Exemption{Path: rel, Line: n, Reason: reason})
 				}
@@ -49,13 +98,15 @@ func refCandidates(ctx context.Context, d *Doc, set *Settings, idx indexView, ex
 	return out, nil
 }
 
-func refExemption(line, rel string, set *Settings, exempt map[string]bool) string {
+func refExemption(line, rel string, set *Settings, exempt *planExempt, ms markerState) string {
 	switch {
-	case strings.HasPrefix(rel, ".toolbelt/") || rel == ".toolbelt" || strings.HasPrefix(rel, ".git/") || rel == ".git":
+	case isInternalRefPath(rel):
 		return "internal"
-	case strings.Contains(line, exampleMarker):
+	case ms.inExample || strings.Contains(line, exampleMarker):
 		return "example_marker"
-	case exempt[strings.TrimSuffix(rel, "/")]:
+	case ms.inPlanned || strings.Contains(line, plannedMarker):
+		return "planned_marker"
+	case exempt.matches(rel):
 		return "plan_create"
 	case MatchAny(set.RefsIgnore, rel):
 		return "refs_ignore"
@@ -63,7 +114,7 @@ func refExemption(line, rel string, set *Settings, exempt map[string]bool) strin
 	return ""
 }
 
-func checkRefsExist(ctx context.Context, d *Doc, docRel string, set *Settings, idx indexView, exempt map[string]bool, res *CheckResult) error {
+func checkRefsExist(ctx context.Context, d *Doc, docRel string, set *Settings, idx indexView, exempt *planExempt, res *CheckResult) error {
 	cands, err := refCandidates(ctx, d, set, idx, exempt, res)
 	if err != nil {
 		return err
@@ -99,7 +150,7 @@ func checkRefsExist(ctx context.Context, d *Doc, docRel string, set *Settings, i
 func RunCheckers(ctx context.Context, d *Doc, docRel, docType string, set *Settings, idx indexView, sources []Source) (*CheckResult, error) {
 	res := &CheckResult{}
 	res.Findings = append(res.Findings, checkRequiredSections(d, docType, docRel)...)
-	exempt := createExempt(ParsePlan(d))
+	exempt := newPlanExempt(parsePlanRange(d, 1, len(d.Lines)))
 	if err := checkRefsExist(ctx, d, docRel, set, idx, exempt, res); err != nil {
 		return nil, err
 	}

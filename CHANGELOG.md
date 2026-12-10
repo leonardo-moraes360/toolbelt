@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tb egm`: configurable living/append-only source policy (`egm.living_docs`, user-only under R34, default `["docs/campo/**", "CHANGELOG.md"]`, plus opt-in YAML frontmatter `egm: living` / `append_only: true` and header markers `<!-- tb:egm-living -->` / `<!-- tb:egm-append-only -->` on non-gated Markdown files) so appending to living logs no longer forces perpetual `STALE` or false drift on citing specs while preserving full hash/drift coverage for specs, ADRs and code sources (dogfood #39)
+- `tb egm`: additive `--clean-rounds` flag on `review`, `loop next` and `status` (plus `clean_rounds` on MCP `tb_egm_status`) for configuring `clean_rounds: 1` when desired (default remains `2`), and `egm.post_round_1: focused` policy (repo can only harden `focused` → `all`) to skip untouched-range reviewers without coverage downgrade after round 1 when the document changed
+- `tb egm`: `<!-- tb:egm-planned -->` inline and `:start`/`:end` block markers for planned paths in pre-implementation specs
+
+### Fixed
+- `tb egm`: `plan-files-listed` now reads every `File`/`Action` table in `DetailedRange` (not only the first), and `refs-exist` ignores vault internal artifacts (`.obsidian/`, `.trash/`) plus planned directory subtrees, globs and sibling package `testdata/` from `Create` rows (dogfood #41)
+- `tb egm`: pure-Go lineage matching (`internal/egm/match.go`) now splits CamelCase identifiers, expands PT/EN function stopwords and combines stemmed tokens with extracted code/ID entities, cutting paraphrase miss rate on the R0 corpus from 24.1% to 17.2% while holding wrong merges at 3.1% (dogfood #31, #34)
+
 ## [1.0.0-rc.6] - 2026-11-28
 
 ### Security

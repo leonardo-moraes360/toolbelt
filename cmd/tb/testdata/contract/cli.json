@@ -1024,6 +1024,11 @@
       "tier": "experimental",
       "flags": [
         {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
+        },
+        {
           "name": "dry-run",
           "type": "bool",
           "default": "false"
@@ -1085,6 +1090,11 @@
       "tier": "experimental",
       "flags": [
         {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
+        },
+        {
           "name": "dry-run",
           "type": "bool",
           "default": "false"
@@ -1114,6 +1124,11 @@
           "name": "at",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "clean-rounds",
+          "type": "int",
+          "default": "0"
         },
         {
           "name": "strict",

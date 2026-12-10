@@ -28,11 +28,13 @@ type EgmConfig struct {
 	DocTypes            map[string]string `yaml:"doc_types,omitempty"`
 	DetailHeadings      []string          `yaml:"detail_headings,omitempty"`
 	RefsIgnore          []string          `yaml:"refs_ignore,omitempty"`
+	LivingDocs          []string          `yaml:"living_docs,omitempty"`
 	Match               EgmMatch          `yaml:"match"`
 	Attest              EgmAttest         `yaml:"attest"`
 	RequireFullCoverage bool              `yaml:"require_full_coverage,omitempty"`
 	MaxRounds           int               `yaml:"max_rounds"`
 	CleanRounds         int               `yaml:"clean_rounds"`
+	PostRound1          string            `yaml:"post_round_1,omitempty"`
 	MaxAgentRuns        int               `yaml:"max_agent_runs"`
 	MaxSourceBytes      int64             `yaml:"max_source_bytes"`
 	MaxPacketBytes      int64             `yaml:"max_packet_bytes"`
@@ -111,10 +113,12 @@ func DefaultEgmConfig() EgmConfig {
 		DocTypes:           map[string]string{"docs/adr/**": "adr"},
 		DetailHeadings:     []string{"## Detailed Implementation Plan", "## Plano de Implementação Detalhado", "## Implementation Plan"},
 		RefsIgnore:         []string{"refs/**"},
+		LivingDocs:         []string{"docs/campo/**", "CHANGELOG.md"},
 		Match:              EgmMatch{Sim: 0.23, Stem: 4, Gap: 3},
 		Attest:             EgmAttest{MinQuotes: 3},
 		MaxRounds:          8,
 		CleanRounds:        2,
+		PostRound1:         "all",
 		MaxAgentRuns:       120,
 		MaxSourceBytes:     65536,
 		MaxPacketBytes:     409600,
@@ -166,6 +170,9 @@ func (e *EgmConfig) Validate() error {
 func (e *EgmConfig) validateValues() error {
 	if v := e.Drift.CI; v != "" && v != "warn" && v != "fail" {
 		return fmt.Errorf("egm.drift.ci must be warn or fail")
+	}
+	if v := e.PostRound1; v != "" && v != "all" && v != "focused" {
+		return fmt.Errorf("egm.post_round_1 must be all or focused")
 	}
 	d, err := time.ParseDuration(e.TimeoutPerReviewer)
 	if err != nil || d <= 0 {

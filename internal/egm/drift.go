@@ -360,7 +360,7 @@ func addedSources(ctx context.Context, repo *Repo, set *Settings, oid, rel, text
 	rels, _ := sourceCandidates(rel, text)
 	var look []string
 	for _, r := range rels {
-		if _, ok := base[r]; ok || denied(r, rel, set.DocGlobs) || validRelPath(r) != nil {
+		if _, ok := base[r]; ok || denied(r, rel, set.DocGlobs) || isLivingPath(r, rel, set) || validRelPath(r) != nil {
 			continue
 		}
 		look = append(look, r)
@@ -375,6 +375,12 @@ func addedSources(ctx context.Context, repo *Repo, set *Settings, oid, rel, text
 	}
 	for _, e := range entries {
 		if regularMode(e.Mode) && containsStr(look, e.Path) {
+			if isMarkdownPath(e.Path) {
+				b, berr := repo.CatFileBlob(ctx, oid, e.Path, set.MaxSourceBytes)
+				if berr == nil && isLivingMarkdown(e.Path, rel, set.DocGlobs, b) {
+					continue
+				}
+			}
 			added = appendNew(added, []string{e.Path})
 		}
 	}
@@ -385,6 +391,9 @@ func addedSources(ctx context.Context, repo *Repo, set *Settings, oid, rel, text
 func hashBaseline(ctx context.Context, repo *Repo, set *Settings, oid, rel string, paths []string, base map[string]string, sc symScopes, dd *DriftDoc) error {
 	var lookup []string
 	for _, p := range paths {
+		if isLivingPath(p, rel, set) {
+			continue
+		}
 		if denied(p, rel, set.DocGlobs) {
 			dd.Missing = append(dd.Missing, MissingSource{Path: p, Reason: "denied"})
 			continue
