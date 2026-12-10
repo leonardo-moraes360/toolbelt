@@ -293,6 +293,32 @@ func TestAgentCommandNotFoundErr(t *testing.T) {
 	}
 }
 
+func TestBenchImpossibleFlagsExist(t *testing.T) {
+	if f := benchRunCmd.Flags().Lookup("impossible"); f == nil || f.Value.Type() != "bool" {
+		t.Fatal("bench run must expose bool --impossible flag")
+	}
+	if f := benchListCmd.Flags().Lookup("impossible"); f == nil || f.Value.Type() != "bool" {
+		t.Fatal("bench list must expose bool --impossible flag")
+	}
+}
+
+func TestParseBenchRunFlagsImpossible(t *testing.T) {
+	cmd := newBenchRunTestCmd()
+	if err := cmd.Flags().Set("fake", "true"); err != nil {
+		t.Fatalf("Set fake: %v", err)
+	}
+	if err := cmd.Flags().Set("impossible", "true"); err != nil {
+		t.Fatalf("Set impossible: %v", err)
+	}
+	opts, err := parseBenchRunFlags(cmd)
+	if err != nil {
+		t.Fatalf("parseBenchRunFlags: %v", err)
+	}
+	if !opts.impossible {
+		t.Fatal("expected opts.impossible=true")
+	}
+}
+
 func TestBenchRunMatchedRigorFlags(t *testing.T) {
 	tmp := t.TempDir()
 	chdir(t, tmp)
@@ -446,6 +472,7 @@ func newBenchRunTestCmd() *cobra.Command {
 	cmd.Flags().String("label", "", "")
 	cmd.Flags().StringToString("flag", nil, "")
 	cmd.Flags().String("ab-config", "", "")
+	cmd.Flags().Bool("impossible", false, "")
 	cmd.Flags().Bool("matched-rigor", false, "")
 	cmd.Flags().String("arm-rigor", "", "")
 	return cmd

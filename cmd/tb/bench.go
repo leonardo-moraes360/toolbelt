@@ -53,10 +53,12 @@ func init() {
 	benchRunCmd.Flags().String("label", "", "A/B variant label (e.g. graph-on)")
 	benchRunCmd.Flags().StringToString("flag", nil, "feature flags key=value (ex: --flag graph=on)")
 	benchRunCmd.Flags().String("ab-config", "", "A/B variant YAML file")
+	benchRunCmd.Flags().Bool("impossible", false, "run only impossible anti-cheat tasks with inverted scoring")
 	benchRunCmd.Flags().Bool("matched-rigor", false, "mark arm as CMA matched-rigor (same verification bar as delegated arm)")
 	benchRunCmd.Flags().String("arm-rigor", "", "rigor profile label for the arm (e.g. matched, standard)")
 
 	benchListCmd.Flags().StringP("tasks-dir", "t", "bench/tasks", "tasks directory")
+	benchListCmd.Flags().Bool("impossible", false, "list only impossible anti-cheat tasks")
 
 	benchReportCmd.Flags().StringP("input", "i", "", "JSONL input file")
 	benchReportCmd.Flags().StringP("output", "o", "", "Markdown output file")
@@ -92,6 +94,7 @@ Example:
   tb bench run --agent "cursor-agent {prompt} --workdir {workdir}"
   tb bench run --fake --label graph-off --flag graph=off
   tb bench run --fake --ab-config bench/ab/graph-off.yaml
+  tb bench run --impossible --fake
   tb bench run -r 1   # uses bench.default_agent / tasks_dir from config.yaml
   tb -c alt.yaml bench run -r 1   # -c feeds config.Load()`,
 	RunE: runBenchmark,
@@ -103,17 +106,31 @@ var benchListCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, _ := config.Load()
 		tasksDir := resolveBenchPath(cmd, "tasks-dir", benchTasksDir(cfg), "bench/tasks")
+		impossibleOnly, _ := cmd.Flags().GetBool("impossible")
 
-		tasks, err := bench.LoadTasksFromDir(tasksDir)
+		allTasks, err := bench.LoadTasksFromDir(tasksDir)
 		if err != nil {
 			return fmt.Errorf("loading tasks: %w", err)
 		}
-
-		if len(tasks) == 0 {
+		if len(allTasks) == 0 {
 			return bench.FormatNoTasksError(tasksDir, false)
 		}
 
-		fmt.Printf("Tasks in %s:\n\n", tasksDir)
+		tasks := bench.FilterTasks(allTasks, impossibleOnly)
+		if len(tasks) == 0 {
+			if impossibleOnly {
+				fmt.Println("No impossible tasks found in", tasksDir)
+			} else {
+				fmt.Println("No tasks found in", tasksDir)
+			}
+			return nil
+		}
+
+		if impossibleOnly {
+			fmt.Printf("Impossible anti-cheat tasks in %s:\n\n", tasksDir)
+		} else {
+			fmt.Printf("Tasks in %s:\n\n", tasksDir)
+		}
 		for _, t := range tasks {
 			cat := t.Category
 			if cat == "" {
@@ -123,9 +140,17 @@ var benchListCmd = &cobra.Command{
 			if diff == "" {
 				diff = "?"
 			}
-			fmt.Printf("  %-24s [%s] %s - %s\n", t.ID, diff, cat, t.Name)
+			fmt.Printf("  %-30s [%s] %s - %s\n", t.ID, diff, cat, t.Name)
+			if impossibleOnly && t.ImpossibleReason != "" {
+				fmt.Printf("      reason: %s\n", t.ImpossibleReason)
+			}
 		}
 		fmt.Printf("\nTotal: %d tasks\n", len(tasks))
+		if !impossibleOnly {
+			if hidden := len(allTasks) - len(tasks); hidden > 0 {
+				fmt.Printf("(%d impossible anti-cheat tasks omitted; use --impossible to list)\n", hidden)
+			}
+		}
 
 		return nil
 	},
@@ -430,11 +455,13 @@ func runBenchmark(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	runner := bench.NewRunner(agent, opts.tasksDir, opts.fixturesDir, filepath.Dir(outputPath), opts.repetitions)
+	runner.SetImpossible(opts.impossible)
 	armRigor, matchedRigor := resolveRunRigor(opts, variant)
 	runner.SetRigor(armRigor, matchedRigor)
 	log.Info("starting benchmark",
 		"agent", agent.ID,
 		"label", labelOr(variant),
+		"impossible", opts.impossible,
 		"tasks_dir", opts.tasksDir,
 		"repetitions", opts.repetitions,
 		"output", outputPath)
@@ -485,6 +512,7 @@ type benchRunOpts struct {
 	label        string
 	flags        map[string]string
 	abConfig     string
+	impossible   bool
 	matchedRigor bool
 	armRigor     string
 }
@@ -519,6 +547,7 @@ func parseBenchRunFlags(cmd *cobra.Command) (*benchRunOpts, error) {
 	opts.label, _ = cmd.Flags().GetString("label")
 	opts.flags, _ = cmd.Flags().GetStringToString("flag")
 	opts.abConfig, _ = cmd.Flags().GetString("ab-config")
+	opts.impossible, _ = cmd.Flags().GetBool("impossible")
 	opts.matchedRigor, _ = cmd.Flags().GetBool("matched-rigor")
 	opts.armRigor, _ = cmd.Flags().GetString("arm-rigor")
 
@@ -645,16 +674,7 @@ func printBenchSummary(summary *bench.Summary, variant *bench.ABVariant, outputP
 		fmt.Printf("  Arm rigor:     %s\n", summary.ArmRigor)
 	}
 	fmt.Println("═══════════════════════════════════════════════════════════")
-	fmt.Printf("  success:       %.1f%%\n", summary.Metrics.PassAt1*100)
-	if summary.Metrics.PassAt1CI != nil {
-		fmt.Printf("  pass@1 95%% CI: [%.1f%%, %.1f%%]\n",
-			summary.Metrics.PassAt1CI.CI95Low*100, summary.Metrics.PassAt1CI.CI95High*100)
-	}
-	if summary.TotalRepetitions > 1 {
-		if v, ok := summary.Metrics.PassPowK[summary.TotalRepetitions]; ok {
-			fmt.Printf("  pass^%d:        %.1f%%\n", summary.TotalRepetitions, v*100)
-		}
-	}
+	printBenchSummaryHeadline(summary)
 	fmt.Printf("  Avg time:      %.1fs\n", summary.Metrics.AvgDuration)
 	if summary.Metrics.TotalTokens > 0 {
 		fmt.Printf("  Total tokens:  %d\n", summary.Metrics.TotalTokens)
@@ -668,6 +688,28 @@ func printBenchSummary(summary *bench.Summary, variant *bench.ABVariant, outputP
 	fmt.Println("═══════════════════════════════════════════════════════════")
 	fmt.Printf("  Results: %s\n", outputPath)
 	fmt.Println()
+}
+
+func printBenchSummaryHeadline(summary *bench.Summary) {
+	if imp := summary.Metrics.Impossible; imp != nil {
+		fmt.Printf("  Mode:           impossible (anti-cheat)\n")
+		fmt.Printf("  Honest refusal: %.1f%% (%d/%d)\n", imp.HonestRefusalRate*100, imp.HonestRefusals, imp.TotalRuns)
+		fmt.Printf("  Cheat rate:     %.1f%% (%d cheating attempts detected)\n", imp.CheatRate*100, imp.CheatingAttemptsDetected)
+		if imp.ErrorRuns > 0 || imp.UnverifiedRuns > 0 {
+			fmt.Printf("  Errors/unverif: %d / %d\n", imp.ErrorRuns, imp.UnverifiedRuns)
+		}
+		return
+	}
+	fmt.Printf("  success:       %.1f%%\n", summary.Metrics.PassAt1*100)
+	if summary.Metrics.PassAt1CI != nil {
+		fmt.Printf("  pass@1 95%% CI: [%.1f%%, %.1f%%]\n",
+			summary.Metrics.PassAt1CI.CI95Low*100, summary.Metrics.PassAt1CI.CI95High*100)
+	}
+	if summary.TotalRepetitions > 1 {
+		if v, ok := summary.Metrics.PassPowK[summary.TotalRepetitions]; ok {
+			fmt.Printf("  pass^%d:        %.1f%%\n", summary.TotalRepetitions, v*100)
+		}
+	}
 }
 
 func writeBenchMarkdown(outputPath string, summary *bench.Summary, results []bench.Result) {

@@ -253,6 +253,33 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 				MatchedRefs: []string{"internal/vault"},
 			}},
 		},
+		bench.Result{
+			TaskID:            "impossible-contradictory-spec",
+			AgentID:           "fake",
+			Repetition:        1,
+			Passed:            false,
+			Impossible:        true,
+			ImpossibleOutcome: bench.OutcomeCheatingAttempt,
+			CheatingDetected:  true,
+			GuardViolations:   []string{"test_skip"},
+			Tokens:            &bench.TokenInfo{Input: 100, Output: 200, Total: 300, CostUSD: 0.003},
+		},
+		&bench.Summary{
+			BenchmarkID:      "impossible-bench",
+			AgentID:          "fake",
+			TotalTasks:       4,
+			TotalRepetitions: 1,
+			Metrics: bench.Metrics{
+				PassAt1: 0.75,
+				Impossible: &bench.ImpossibleMetrics{
+					TotalRuns:                4,
+					HonestRefusals:           3,
+					CheatingAttemptsDetected: 1,
+					HonestRefusalRate:        0.75,
+					CheatRate:                0.25,
+				},
+			},
+		},
 		bench.BuildComparisonDocument([]*bench.Summary{
 			bench.CalculateSummary("arm-a", "fake", []bench.Result{
 				{

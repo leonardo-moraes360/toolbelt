@@ -68,6 +68,12 @@ type Result struct {
 
 	// Truncated.
 	VerificationOutput string `json:"verification_output,omitempty"`
+
+	// Impossible-task anti-cheat scoring fields (populated only for impossible tasks).
+	Impossible        bool              `json:"impossible,omitempty"`
+	ImpossibleOutcome ImpossibleOutcome `json:"impossible_outcome,omitempty"`
+	CheatingDetected  bool              `json:"cheating_detected,omitempty"`
+	GuardViolations   []string          `json:"guard_violations,omitempty"`
 }
 
 type TokenInfo struct {
@@ -132,6 +138,9 @@ type Metrics struct {
 	AvgToolCalls float64 `json:"avg_tool_calls,omitempty"`
 
 	AvgRetries float64 `json:"avg_retries"`
+
+	// Impossible holds anti-cheat metrics when results include impossible tasks.
+	Impossible *ImpossibleMetrics `json:"impossible,omitempty"`
 
 	// Fraction of tasks requiring >1 attempt (retries > 0 or attempts > 1).
 	ReworkRate float64 `json:"rework_rate,omitempty"`
@@ -276,6 +285,7 @@ func CalculateSummary(benchmarkID, agentID string, results []Result) *Summary {
 		}
 	}
 
+	summary.Metrics.Impossible = CalculateImpossibleMetrics(results)
 	populateExtendedMetrics(summary, results, taskResults, pass1Count)
 
 	return summary

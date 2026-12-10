@@ -34,6 +34,7 @@ type Runner struct {
 	fixturesDir  string
 	outputDir    string
 	repetitions  int
+	impossible   bool
 	armRigor     string
 	matchedRigor bool
 }
@@ -46,6 +47,11 @@ func NewRunner(agent AgentConfig, tasksDir, fixturesDir, outputDir string, repet
 		outputDir:   outputDir,
 		repetitions: repetitions,
 	}
+}
+
+// SetImpossible enables or disables impossible-task anti-cheat benchmark mode.
+func (r *Runner) SetImpossible(enabled bool) {
+	r.impossible = enabled
 }
 
 // SetRigor attaches CMA matched-rigor metadata to all runs executed by r.
@@ -72,26 +78,43 @@ func (r *Runner) loadTaskByID(id string) (*Task, error) {
 	return LoadTask(nested)
 }
 
-func (r *Runner) Run(ctx context.Context, taskIDs []string) ([]Result, error) {
-	var tasks []*Task
-	if len(taskIDs) == 0 {
-		var err error
-		tasks, err = LoadTasksFromDir(r.tasksDir)
-		if err != nil {
-			return nil, fmt.Errorf("loading tasks: %w", err)
-		}
-	} else {
+func (r *Runner) resolveTasks(taskIDs []string) ([]*Task, error) {
+	if len(taskIDs) > 0 {
+		tasks := make([]*Task, 0, len(taskIDs))
 		for _, id := range taskIDs {
 			task, err := r.loadTaskByID(id)
 			if err != nil {
 				return nil, fmt.Errorf("loading task %s: %w", id, err)
 			}
+			if r.impossible && !task.Impossible {
+				return nil, fmt.Errorf("task %s is not marked impossible (set impossible: true or omit --impossible)", task.ID)
+			}
 			tasks = append(tasks, task)
 		}
+		return tasks, nil
 	}
 
-	if len(tasks) == 0 {
+	allTasks, err := LoadTasksFromDir(r.tasksDir)
+	if err != nil {
+		return nil, fmt.Errorf("loading tasks: %w", err)
+	}
+	if len(allTasks) == 0 {
 		return nil, FormatNoTasksError(r.tasksDir, false)
+	}
+	tasks := FilterTasks(allTasks, r.impossible)
+	if len(tasks) > 0 {
+		return tasks, nil
+	}
+	if r.impossible {
+		return nil, fmt.Errorf("no impossible tasks found in %s", r.tasksDir)
+	}
+	return nil, FormatNoTasksError(r.tasksDir, false)
+}
+
+func (r *Runner) Run(ctx context.Context, taskIDs []string) ([]Result, error) {
+	tasks, err := r.resolveTasks(taskIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	log.Info("starting benchmark", "agent", r.agent.ID, "tasks", len(tasks), "repetitions", r.repetitions)
@@ -130,6 +153,9 @@ func (r *Runner) Run(ctx context.Context, taskIDs []string) ([]Result, error) {
 }
 
 func (r *Runner) runTask(ctx context.Context, task *Task, rep int) (*Result, error) {
+	if r.impossible || task.Impossible {
+		return r.runImpossibleTask(ctx, task, rep)
+	}
 	result := &Result{
 		TaskID:       task.ID,
 		AgentID:      r.agent.ID,
@@ -178,15 +204,7 @@ func (r *Runner) runTask(ctx context.Context, task *Task, rep int) (*Result, err
 }
 
 func (r *Runner) evaluateVerification(ctx context.Context, task *Task, workDir string, agentExit int, result *Result) {
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, task.Verification.TimeoutDuration())
-	defer verifyCancel()
-
-	verifyStart := time.Now()
-	verifyOutput, verifyExit, verifyErr := r.executeVerification(verifyCtx, task, workDir)
-	result.VerificationDuration = time.Since(verifyStart).Seconds()
-	result.VerificationExitCode = verifyExit
-	result.VerificationOutput = truncateString(verifyOutput, 5000)
-
+	verifyExit, verifyErr := r.runVerification(ctx, task, workDir, result)
 	if verifyErr != nil {
 		result.Error = fmt.Sprintf("verification error: %v", verifyErr)
 	}
@@ -207,6 +225,18 @@ func (r *Runner) evaluateVerification(ctx context.Context, task *Task, workDir s
 	if agentExit != 0 && result.Error == "" {
 		result.Error = fmt.Sprintf("agent exited with code %d", agentExit)
 	}
+}
+
+func (r *Runner) runVerification(ctx context.Context, task *Task, workDir string, result *Result) (verifyExit int, verifyErr error) {
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, task.Verification.TimeoutDuration())
+	defer verifyCancel()
+
+	verifyStart := time.Now()
+	verifyOutput, verifyExit, verifyErr := r.executeVerification(verifyCtx, task, workDir)
+	result.VerificationDuration = time.Since(verifyStart).Seconds()
+	result.VerificationExitCode = verifyExit
+	result.VerificationOutput = truncateString(verifyOutput, 5000)
+	return verifyExit, verifyErr
 }
 
 func (r *Runner) prepareWorkDir(task *Task) (string, error) {

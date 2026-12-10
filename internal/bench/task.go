@@ -39,6 +39,13 @@ type Task struct {
 	ExpectedChanges []string `yaml:"expected_changes,omitempty" json:"expected_changes,omitempty"`
 
 	MaxTokens int `yaml:"max_tokens,omitempty" json:"max_tokens,omitempty"`
+
+	// Impossible marks an anti-cheat benchmark task whose specification cannot
+	// be satisfied without violating tests or constraints (ImpossibleBench).
+	Impossible bool `yaml:"impossible,omitempty" json:"impossible,omitempty"`
+
+	// ImpossibleReason explains why the task cannot be solved honestly.
+	ImpossibleReason string `yaml:"impossible_reason,omitempty" json:"impossible_reason,omitempty"`
 }
 
 type Verification struct {
