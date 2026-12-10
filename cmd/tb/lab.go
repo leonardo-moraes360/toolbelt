@@ -170,45 +170,57 @@ func newLabUpCmd() *cobra.Command {
 		Short: "Provisions a lab; fails closed on a missing tier",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			root := labRoot()
-			l, err := lab.Load(root, args[0])
-			if err != nil {
-				return err
-			}
-			override, _ := cmd.Flags().GetString("tier")
-			tier, err := lab.ResolveTier(l, override)
-			if err != nil {
-				return err
-			}
-			if tier == lab.TierPodman {
-				st, err := lab.UpPodman(cmd.Context(), root, l)
-				if err != nil {
-					return err
-				}
-				if jsonOutput {
-					return json.NewEncoder(os.Stdout).Encode(st)
-				}
-				fmt.Printf("lab %s up (podman tier, network %s, %d node(s))\n", l.Name, st.Network, len(st.Nodes))
-				return nil
-			}
-			avail := lab.ProbeSandbox()
-			if !avail.Available {
-				// Fail closed: never silently downgrade isolation.
-				return fmt.Errorf("%s tier unavailable: %s", tier, avail.Remediation)
-			}
-			st := &lab.State{Name: l.Name, Tier: tier, ProvisionedAt: time.Now().UTC()}
-			if err := lab.WriteState(root, st); err != nil {
-				return err
-			}
-			if jsonOutput {
-				return json.NewEncoder(os.Stdout).Encode(st)
-			}
-			fmt.Printf("lab %s up (%s tier)\n", l.Name, tier)
-			return nil
+			return runLabUp(cmd, args[0])
 		},
 	}
 	cmd.Flags().String("tier", "", "force a tier: sandbox|podman (default: auto)")
 	return cmd
+}
+
+func runLabUp(cmd *cobra.Command, name string) error {
+	root := labRoot()
+	l, err := lab.Load(root, name)
+	if err != nil {
+		return err
+	}
+	override, _ := cmd.Flags().GetString("tier")
+	tier, err := lab.ResolveTier(l, override)
+	if err != nil {
+		return err
+	}
+	if tier == lab.TierPodman {
+		return runLabUpPodman(cmd, root, l)
+	}
+	return runLabUpSandbox(root, l, tier)
+}
+
+func runLabUpPodman(cmd *cobra.Command, root string, l *lab.Lab) error {
+	st, err := lab.UpPodman(cmd.Context(), root, l)
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return json.NewEncoder(os.Stdout).Encode(st)
+	}
+	fmt.Printf("lab %s up (podman tier, network %s, %d node(s))\n", l.Name, st.Network, len(st.Nodes))
+	return nil
+}
+
+func runLabUpSandbox(root string, l *lab.Lab, tier lab.Tier) error {
+	avail := lab.ProbeSandbox()
+	if !avail.Available {
+		// Fail closed: never silently downgrade isolation.
+		return fmt.Errorf("%s tier unavailable: %s", tier, avail.Remediation)
+	}
+	st := &lab.State{Name: l.Name, Tier: tier, ProvisionedAt: time.Now().UTC()}
+	if err := lab.WriteState(root, st); err != nil {
+		return err
+	}
+	if jsonOutput {
+		return json.NewEncoder(os.Stdout).Encode(st)
+	}
+	fmt.Printf("lab %s up (%s tier)\n", l.Name, tier)
+	return nil
 }
 
 func newLabRunCmd() *cobra.Command {

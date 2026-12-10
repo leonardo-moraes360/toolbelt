@@ -11,4 +11,4 @@ RUN chmod 0555 /usr/local/bin/target.sh /usr/local/bin/lab-red.sh /usr/local/bin
 USER 65532:65532
 EXPOSE 8080
 
-ENTRYPOINT ["/usr/local/bin/target.sh"]
+CMD ["/usr/local/bin/target.sh"]

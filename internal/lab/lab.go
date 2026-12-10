@@ -307,6 +307,9 @@ func (l *Lab) validateNetwork() error {
 		}
 		return nil
 	case EgressExplicitAllow:
+		if l.Network.Internal {
+			return fmt.Errorf("lab %q: network.egress=explicit-allow conflicts with network.internal=true", l.Name)
+		}
 		if len(l.Network.Allow) == 0 {
 			return fmt.Errorf("lab %q: network.egress=explicit-allow requires at least one network.allow entry", l.Name)
 		}
@@ -353,6 +356,12 @@ func validateNodeStructure(labName, role string, n *Node) error {
 	if hasUnsafeArg(n.Build) {
 		return fmt.Errorf("lab %q: node %s build %q is invalid", labName, role, n.Build)
 	}
+	if err := validateArgv(labName, role, "command", n.Command); err != nil {
+		return err
+	}
+	if err := validateArgv(labName, role, "exec", n.Exec); err != nil {
+		return err
+	}
 	for _, port := range n.Expose {
 		if port < 1 || port > 65535 {
 			return fmt.Errorf("lab %q: node %s expose port %d out of range 1..65535", labName, role, port)
@@ -366,12 +375,27 @@ func validateNodeStructure(labName, role string, n *Node) error {
 	return nil
 }
 
+func validateArgv(labName, role, field string, argv []string) error {
+	if len(argv) == 0 {
+		return nil
+	}
+	if argv[0] == "" || hasUnsafeArg(argv[0]) {
+		return fmt.Errorf("lab %q: node %s %s[0] %q is invalid", labName, role, field, argv[0])
+	}
+	for i, arg := range argv {
+		if strings.ContainsAny(arg, "\r\n\x00") {
+			return fmt.Errorf("lab %q: node %s %s[%d] contains control characters", labName, role, field, i)
+		}
+	}
+	return nil
+}
+
 func validateMountStructure(labName, role string, m Mount) error {
 	if !m.ReadOnly {
 		return fmt.Errorf("lab %q: node %s mount %q refused (host bind mounts must be read_only: true)", labName, role, m.Source)
 	}
-	if m.Source == "" || hasUnsafeArg(m.Source) || filepath.IsAbs(m.Source) {
-		return fmt.Errorf("lab %q: node %s mount source %q must be a repo-relative path", labName, role, m.Source)
+	if m.Source == "" || hasUnsafeArg(m.Source) || filepath.IsAbs(m.Source) || strings.ContainsAny(m.Source, ":,") {
+		return fmt.Errorf("lab %q: node %s mount source %q must be a clean repo-relative path", labName, role, m.Source)
 	}
 	if !strings.HasPrefix(m.Target, "/") || strings.ContainsAny(m.Target, ":, \t\r\n\x00") || containsDotDot(m.Target) {
 		return fmt.Errorf("lab %q: node %s mount target %q must be a clean absolute container path", labName, role, m.Target)
@@ -478,24 +502,92 @@ func verifyContainerfile(root, dir string) error {
 }
 
 // ResolveMountSource resolves a read-only mount source strictly inside root,
-// rejecting traversal, symlink escapes, and paths on secrets.Denied.
+// rejecting repo-root mounts, .git, traversal, symlink escapes, option
+// injection characters (',' or ':'), and paths on secrets.Denied (including
+// recursive inspection when mounting a directory).
 func ResolveMountSource(root, labName, src string) (string, error) {
+	if strings.ContainsAny(src, ":,") {
+		return "", fmt.Errorf("path %q contains disallowed mount separator", src)
+	}
 	resolved, err := resolveConfinedPath(root, labName, src)
 	if err != nil {
 		return "", err
+	}
+	if hasUnsafeMountHostPath(resolved) {
+		return "", fmt.Errorf("resolved path for %q contains disallowed mount separator", src)
 	}
 	realRoot, err := canonicalDir(root)
 	if err != nil {
 		return "", err
 	}
-	rel, err := filepath.Rel(realRoot, resolved)
-	if err != nil || !isWithin(realRoot, resolved) {
-		return "", fmt.Errorf("path %q escapes repository root", src)
+	if err := checkMountRelAllowed(realRoot, resolved, src); err != nil {
+		return "", err
 	}
-	if secrets.Denied(filepath.ToSlash(rel)) {
-		return "", fmt.Errorf("path %q is denied by secret policy", src)
+	fi, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("path %q: %w", src, err)
+	}
+	if fi.IsDir() {
+		if err := verifyMountDirSafe(realRoot, resolved); err != nil {
+			return "", err
+		}
+	} else if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("path %q must be a regular file or directory", src)
 	}
 	return resolved, nil
+}
+
+func checkMountRelAllowed(realRoot, target, display string) error {
+	rel, err := filepath.Rel(realRoot, target)
+	if err != nil || !isWithin(realRoot, target) {
+		return fmt.Errorf("path %q escapes repository root", display)
+	}
+	relSlash := filepath.ToSlash(rel)
+	if relSlash == "." || relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
+		return fmt.Errorf("path %q is denied by mount policy", display)
+	}
+	if secrets.Denied(relSlash) || secrets.Denied(relSlash+"/x") {
+		return fmt.Errorf("path %q is denied by secret policy", display)
+	}
+	return nil
+}
+
+func verifyMountDirSafe(realRoot, dir string) error {
+	return filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := checkMountRelAllowed(realRoot, p, p); err != nil {
+			return err
+		}
+		return checkMountDirEntry(realRoot, p, d)
+	})
+}
+
+func checkMountDirEntry(realRoot, p string, d os.DirEntry) error {
+	mode := d.Type()
+	if mode&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return fmt.Errorf("symlink %q: %w", p, err)
+		}
+		return checkMountRelAllowed(realRoot, resolved, p)
+	}
+	if !mode.IsRegular() && !mode.IsDir() {
+		return fmt.Errorf("path %q is not a regular file or directory", p)
+	}
+	return nil
+}
+
+func hasUnsafeMountHostPath(resolved string) bool {
+	if strings.ContainsAny(resolved, ",\r\n\x00") {
+		return true
+	}
+	check := resolved
+	if len(check) >= 2 && check[1] == ':' && ((check[0] >= 'A' && check[0] <= 'Z') || (check[0] >= 'a' && check[0] <= 'z')) {
+		check = check[2:]
+	}
+	return strings.Contains(check, ":")
 }
 
 func resolveConfinedPath(root, labName, relPath string) (string, error) {

@@ -13,12 +13,12 @@ nodes:
   red:
     build: .
     playbook: red-sqli
-    command: ["sh", "-c", "sleep infinity"]
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
     exec: ["/usr/local/bin/lab-red.sh"]
   blue:
     build: .
     playbook: blue-sqli
-    command: ["sh", "-c", "sleep infinity"]
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
     exec: ["/usr/local/bin/lab-blue.sh"]
 limits:
   cpus: "1.0"

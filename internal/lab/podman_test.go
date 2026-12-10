@@ -130,6 +130,13 @@ func TestPodmanUpFailClosed(t *testing.T) {
 	}
 }
 
+func hasReadOnlyBindMount(call []string) bool {
+	joined := strings.Join(call, " ")
+	return slices.Contains(call, "--mount") &&
+		strings.Contains(joined, "type=bind,src=") &&
+		strings.Contains(joined, ",readonly=true")
+}
+
 func TestPodmanUpHardening(t *testing.T) {
 	root := tempRepo(t)
 	l := makePodmanLabFixture(t, root, "sqli-topo")
@@ -151,21 +158,42 @@ func TestPodmanUpHardening(t *testing.T) {
 	}
 
 	runCount := 0
+	sawBindMount := false
 	for _, call := range r.allCalls() {
 		if len(call) > 0 && call[0] == "run" {
 			runCount++
 			assertHardenedRunArgs(t, call, "sqli-topo")
+			sawBindMount = sawBindMount || hasReadOnlyBindMount(call)
 		}
 	}
-	if runCount != 3 {
-		t.Errorf("expected 3 container starts, got %d", runCount)
+	if runCount != 3 || !sawBindMount {
+		t.Errorf("expected 3 hardened runs with --mount readonly=true, got runs=%d mount=%v", runCount, sawBindMount)
+	}
+}
+
+func TestPodmanUpRefusesAlreadyActiveLab(t *testing.T) {
+	root := tempRepo(t)
+	l := makePodmanLabFixture(t, root, "active-up")
+	if err := WriteState(root, &State{Name: l.Name, Tier: TierPodman, ProvisionedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	r := &mockPodmanRunner{}
+	_, err := newTestDriver(r, true).Up(context.Background(), root, l)
+	if err == nil || !strings.Contains(err.Error(), "already up") {
+		t.Fatalf("Up on active lab = %v, want already-up error", err)
+	}
+	if len(r.allCalls()) != 0 {
+		t.Fatalf("already-active Up must not tear down or invoke podman, got %v", r.allCalls())
+	}
+	if st, _ := ReadState(root, l.Name); st == nil {
+		t.Error("existing state must remain intact when Up refuses duplicate start")
 	}
 }
 
 func TestPodmanUpExplicitAllowAndRollbackOnPartialFailure(t *testing.T) {
 	root := tempRepo(t)
 	l := makePodmanLabFixture(t, root, "rollback-lab")
-	l.Network = Network{Egress: EgressExplicitAllow, Allow: []string{"10.0.0.5:8080"}}
+	l.Network = Network{Egress: EgressExplicitAllow, Internal: false, Allow: []string{"10.0.0.5:8080"}}
 
 	var rmContainers, rmNetworks bool
 	r := &mockPodmanRunner{
@@ -210,11 +238,11 @@ func newRunMockRunner(fakeSecret string) *mockPodmanRunner {
 				return []byte(`[{"Id":"c1","Names":["tb-lab-sqli-run-target"],"State":"running","Status":"Up 5s","Image":"local","Labels":{"tb.lab":"sqli-run","tb.lab.node":"target"}}]`), nil, nil
 			case strings.HasPrefix(key, "network ls --filter"):
 				return []byte(`[{"id":"n1","name":"tb-lab-sqli-run-net","labels":{"tb.lab":"sqli-run"}}]`), nil, nil
-			case strings.HasPrefix(key, "exec tb-lab-sqli-run-red"):
+			case strings.HasPrefix(key, "exec -- tb-lab-sqli-run-red"):
 				return []byte("attack=reproduced leaked=" + fakeSecret + "\n"), nil, nil
 			case strings.HasPrefix(key, "logs tb-lab-sqli-run-target"):
 				return []byte(`row := db.query("SELECT * FROM users WHERE user='" + user + "'") API_KEY=supersecret`), nil, nil
-			case strings.HasPrefix(key, "exec tb-lab-sqli-run-blue"):
+			case strings.HasPrefix(key, "exec -- tb-lab-sqli-run-blue"):
 				return []byte("defense=detected check=blue-sqli-concat\n"), nil, nil
 			}
 			return nil, nil, nil
@@ -398,6 +426,13 @@ func TestSeedSQLiPodmanManifestValid(t *testing.T) {
 	}
 	if l.Network.Egress != EgressDeny || !l.Network.Internal {
 		t.Errorf("sqli-podman must enforce egress=deny and internal=true: %+v", l.Network)
+	}
+	cf, err := os.ReadFile(filepath.Join(Dir(root, "sqli-podman"), "Containerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(cf), "ENTRYPOINT") || !strings.Contains(string(cf), "CMD ") {
+		t.Errorf("sqli-podman Containerfile must use CMD (not ENTRYPOINT) so node command overrides work")
 	}
 }
 

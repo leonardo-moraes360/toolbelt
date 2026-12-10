@@ -188,6 +188,13 @@ func (d *PodmanDriver) Up(ctx context.Context, root string, l *Lab) (*State, err
 	if err != nil {
 		return nil, fmt.Errorf("lab %q: %w", l.Name, err)
 	}
+	existing, err := ReadState(root, l.Name)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		return nil, fmt.Errorf("lab %q is already up (%s tier); run `tb lab down %s` first", l.Name, existing.Tier, l.Name)
+	}
 
 	ok := false
 	defer func() {
@@ -343,7 +350,7 @@ func buildPodmanRunArgs(
 		if err != nil {
 			return nil, fmt.Errorf("lab %q node %s mount %q: %w", labName, role, m.Source, err)
 		}
-		args = append(args, "--volume", src+":"+m.Target+":ro")
+		args = append(args, "--mount", "type=bind,src="+src+",dst="+m.Target+",readonly=true")
 	}
 	args = append(args, image)
 	args = append(args, node.Command...)
@@ -469,7 +476,7 @@ func (d *PodmanDriver) execRedStep(ctx context.Context, l *Lab, st *State) (redS
 	if len(cmd) == 0 {
 		cmd = []string{defaultRedExec}
 	}
-	args := append([]string{"exec", container}, cmd...)
+	args := append([]string{"exec", "--", container}, cmd...)
 	stdout, stderr, err := d.runner.Run(ctx, args...)
 	if ctx.Err() != nil {
 		return redStepResult{attack: scenario.AttackFailed}, fmt.Errorf("lab %q red step timed out: %w", l.Name, ctx.Err())
@@ -508,7 +515,7 @@ func (d *PodmanDriver) execBlueStep(ctx context.Context, l *Lab, st *State) (blu
 	if len(cmd) == 0 {
 		cmd = []string{defaultBlueExec}
 	}
-	args := append([]string{"exec", container}, cmd...)
+	args := append([]string{"exec", "--", container}, cmd...)
 	stdout, stderr, err := d.runner.Run(ctx, args...)
 	if ctx.Err() != nil {
 		return blueStepResult{}, fmt.Errorf("lab %q blue step timed out: %w", l.Name, ctx.Err())
@@ -683,30 +690,60 @@ func activePodmanLabs(root string) (map[string]bool, error) {
 }
 
 func (d *PodmanDriver) findOrphans(ctx context.Context, active map[string]bool) ([]PodmanOrphan, error) {
-	var orphans []PodmanOrphan
+	cOrphans, err := d.containerOrphans(ctx, active)
+	if err != nil {
+		return nil, err
+	}
+	nOrphans, err := d.networkOrphans(ctx, active)
+	if err != nil {
+		return nil, err
+	}
+	vOrphans, err := d.volumeOrphans(ctx, active)
+	if err != nil {
+		return nil, err
+	}
+	orphans := make([]PodmanOrphan, 0, len(cOrphans)+len(nOrphans)+len(vOrphans))
+	orphans = append(orphans, cOrphans...)
+	orphans = append(orphans, nOrphans...)
+	orphans = append(orphans, vOrphans...)
+	return orphans, nil
+}
+
+func (d *PodmanDriver) containerOrphans(ctx context.Context, active map[string]bool) ([]PodmanOrphan, error) {
 	containers, err := d.listContainersJSON(ctx, labelLab)
 	if err != nil {
 		return nil, err
 	}
+	var orphans []PodmanOrphan
 	for i := range containers {
 		c := &containers[i]
 		if labName := c.Labels[labelLab]; labName != "" && !active[labName] {
 			orphans = append(orphans, PodmanOrphan{Kind: "container", ID: c.ID, Name: c.firstName(), Lab: labName})
 		}
 	}
+	return orphans, nil
+}
+
+func (d *PodmanDriver) networkOrphans(ctx context.Context, active map[string]bool) ([]PodmanOrphan, error) {
 	nets, err := d.listNetworksJSON(ctx, labelLab)
 	if err != nil {
 		return nil, err
 	}
+	var orphans []PodmanOrphan
 	for _, n := range nets {
 		if labName := n.Labels[labelLab]; labName != "" && !active[labName] {
 			orphans = append(orphans, PodmanOrphan{Kind: "network", ID: n.ID, Name: n.Name, Lab: labName})
 		}
 	}
+	return orphans, nil
+}
+
+func (d *PodmanDriver) volumeOrphans(ctx context.Context, active map[string]bool) ([]PodmanOrphan, error) {
 	vols, err := d.listVolumesJSON(ctx, labelLab)
 	if err != nil {
 		return nil, err
 	}
+	var orphans []PodmanOrphan
 	for _, v := range vols {
 		if labName := v.Labels[labelLab]; labName != "" && !active[labName] {
 			orphans = append(orphans, PodmanOrphan{Kind: "volume", Name: v.Name, Lab: labName})

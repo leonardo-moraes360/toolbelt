@@ -55,26 +55,32 @@ func TestParseDefaultsAndEffectiveLimits(t *testing.T) {
 
 func TestParseRejects(t *testing.T) {
 	cases := map[string]string{
-		"bad name":          "name: Bad_Name\nclass: sql-injection\nnodes:\n  target:\n    build: b\n",
-		"no class":          "name: x\nnodes:\n  target:\n    build: b\n",
-		"bad tier":          "name: x\nclass: c\ntier: docker\nnodes:\n  target:\n    build: b\n",
-		"bad egress":        "name: x\nclass: c\nnetwork:\n  egress: allow-all\nnodes:\n  target:\n    build: b\n",
-		"allow with deny":   "name: x\nclass: c\nnetwork:\n  egress: deny\n  allow: [10.0.0.1]\nnodes:\n  target:\n    build: b\n",
-		"empty allow":       "name: x\nclass: c\nnetwork:\n  egress: explicit-allow\nnodes:\n  target:\n    build: b\n",
-		"bad allow flag":    "name: x\nclass: c\nnetwork:\n  egress: explicit-allow\n  allow: [--privileged]\nnodes:\n  target:\n    build: b\n",
-		"no target":         "name: x\nclass: c\nnodes: {}\n",
-		"neg pids":          "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  pids: -1\n",
-		"excessive pids":    "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  pids: 99999\n",
-		"bad cpus flag":     "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  cpus: --privileged\n",
-		"excessive cpus":    "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  cpus: \"64\"\n",
-		"bad memory flag":   "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  memory: -512m\n",
-		"excessive memory":  "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  memory: 64g\n",
-		"bad timeout":       "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  timeout: nope\n",
-		"excessive timeout": "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  timeout: 4h\n",
-		"rw bind mount":     "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    mounts:\n      - source: data\n        target: /data\n",
-		"abs bind mount":    "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    mounts:\n      - source: /etc/passwd\n        target: /data\n        read_only: true\n",
-		"bad expose port":   "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    expose: [70000]\n",
-		"image flag inject": "name: x\nclass: c\nnodes:\n  target:\n    image: --privileged\n",
+		"bad name":                "name: Bad_Name\nclass: sql-injection\nnodes:\n  target:\n    build: b\n",
+		"no class":                "name: x\nnodes:\n  target:\n    build: b\n",
+		"bad tier":                "name: x\nclass: c\ntier: docker\nnodes:\n  target:\n    build: b\n",
+		"bad egress":              "name: x\nclass: c\nnetwork:\n  egress: allow-all\nnodes:\n  target:\n    build: b\n",
+		"allow with deny":         "name: x\nclass: c\nnetwork:\n  egress: deny\n  allow: [10.0.0.1]\nnodes:\n  target:\n    build: b\n",
+		"empty allow":             "name: x\nclass: c\nnetwork:\n  egress: explicit-allow\nnodes:\n  target:\n    build: b\n",
+		"explicit-allow internal": "name: x\nclass: c\nnetwork:\n  egress: explicit-allow\n  internal: true\n  allow: [10.0.0.1]\nnodes:\n  target:\n    build: b\n",
+		"bad allow flag":          "name: x\nclass: c\nnetwork:\n  egress: explicit-allow\n  allow: [--privileged]\nnodes:\n  target:\n    build: b\n",
+		"no target":               "name: x\nclass: c\nnodes: {}\n",
+		"neg pids":                "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  pids: -1\n",
+		"excessive pids":          "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  pids: 99999\n",
+		"bad cpus flag":           "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  cpus: --privileged\n",
+		"excessive cpus":          "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  cpus: \"64\"\n",
+		"bad memory flag":         "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  memory: -512m\n",
+		"excessive memory":        "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  memory: 64g\n",
+		"bad timeout":             "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  timeout: nope\n",
+		"excessive timeout":       "name: x\nclass: c\nnodes:\n  target:\n    build: b\nlimits:\n  timeout: 4h\n",
+		"rw bind mount":           "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    mounts:\n      - source: data\n        target: /data\n",
+		"abs bind mount":          "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    mounts:\n      - source: /etc/passwd\n        target: /data\n        read_only: true\n",
+		"colon in mount source":   "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    mounts:\n      - source: foo:rw\n        target: /data\n        read_only: true\n",
+		"comma in mount source":   "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    mounts:\n      - source: foo,readonly=false\n        target: /data\n        read_only: true\n",
+		"bad expose port":         "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    expose: [70000]\n",
+		"image flag inject":       "name: x\nclass: c\nnodes:\n  target:\n    image: --privileged\n",
+		"exec flag inject":        "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    exec: [--privileged, /bin/sh]\n",
+		"command empty first arg": "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    command: [\"\"]\n",
+		"exec newline injection":  "name: x\nclass: c\nnodes:\n  target:\n    build: b\n    exec: [sh, \"ok\\nwhoami\"]\n",
 	}
 	for name, src := range cases {
 		if _, err := Parse([]byte(src)); err == nil {
@@ -83,37 +89,70 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
-func TestValidatePodmanSecurityInvariants(t *testing.T) {
-	root := tempRepo(t)
+func mustWriteFixture(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupPodmanValidationFixture(t *testing.T) (root string) {
+	t.Helper()
+	root = tempRepo(t)
 	outside := t.TempDir()
-	if err := os.WriteFile(filepath.Join(outside, "Containerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFixture(t, filepath.Join(outside, "Containerfile"), "FROM scratch\n")
+	mustWriteFixture(t, filepath.Join(outside, "secret.txt"), "topsecret")
+
 	labDir := Dir(root, "demo")
-	if err := os.MkdirAll(filepath.Join(labDir, "ctx"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(labDir, "ctx", "Containerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(labDir, "fixture.txt"), []byte("ok"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=1"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFixture(t, filepath.Join(labDir, "ctx", "Containerfile"), "FROM scratch\n")
+	mustWriteFixture(t, filepath.Join(labDir, "fixture.txt"), "ok")
+	mustWriteFixture(t, filepath.Join(labDir, "safe-dir", "data.txt"), "safe")
+	mustWriteFixture(t, filepath.Join(labDir, "dirty-dir", ".env"), "API_KEY=1")
+	mustWriteFixture(t, filepath.Join(root, ".env"), "SECRET=1")
+	mustWriteFixture(t, filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
+
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(outside, filepath.Join(labDir, "escape-link")); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.MkdirAll(filepath.Join(labDir, "sym-dir"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(labDir, "sym-dir", "leak.txt")); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return root
+}
+
+func podmanTargetLab(target *Node) *Lab {
+	return &Lab{
+		Name:    "demo",
+		Class:   "sql-injection",
+		Tier:    TierPodman,
+		Network: Network{Egress: EgressDeny},
+		Nodes:   Nodes{Target: *target},
+	}
+}
+
+func TestValidatePodmanSecurityInvariants(t *testing.T) {
+	root := setupPodmanValidationFixture(t)
 
 	valid := &Lab{
 		Name: "demo", Class: "sql-injection", Tier: TierPodman,
 		Network: Network{Egress: EgressDeny, Internal: true},
 		Nodes: Nodes{
-			Target: Node{Build: "ctx", Mounts: []Mount{{Source: "fixture.txt", Target: "/fixture.txt", ReadOnly: true}}},
-			Red:    Node{Image: testDigest},
+			Target: Node{
+				Build: "ctx",
+				Mounts: []Mount{
+					{Source: "fixture.txt", Target: "/fixture.txt", ReadOnly: true},
+					{Source: "safe-dir", Target: "/safe-dir", ReadOnly: true},
+				},
+			},
+			Red: Node{Image: testDigest},
 		},
 	}
 	if err := valid.ValidatePodman(root); err != nil {
@@ -122,49 +161,36 @@ func TestValidatePodmanSecurityInvariants(t *testing.T) {
 
 	rejectCases := []struct {
 		name string
-		lab  *Lab
+		node Node
 		hint string
 	}{
-		{
-			name: "unpinned image tag",
-			lab:  &Lab{Name: "demo", Class: "sql-injection", Tier: TierPodman, Network: Network{Egress: EgressDeny}, Nodes: Nodes{Target: Node{Image: "alpine:latest"}}},
-			hint: "@sha256",
-		},
-		{
-			name: "builtin target refused on podman",
-			lab:  &Lab{Name: "demo", Class: "sql-injection", Tier: TierPodman, Network: Network{Egress: EgressDeny}, Nodes: Nodes{Target: Node{Build: "builtin:sql-injection"}}},
-			hint: "sandbox-only",
-		},
-		{
-			name: "path traversal build",
-			lab:  &Lab{Name: "demo", Class: "sql-injection", Tier: TierPodman, Network: Network{Egress: EgressDeny}, Nodes: Nodes{Target: Node{Build: "../../../../etc"}}},
-			hint: "escapes repository root",
-		},
-		{
-			name: "both image and build",
-			lab:  &Lab{Name: "demo", Class: "sql-injection", Tier: TierPodman, Network: Network{Egress: EgressDeny}, Nodes: Nodes{Target: Node{Image: testDigest, Build: "ctx"}}},
-			hint: "not both",
-		},
-		{
-			name: "secret file mount refused",
-			lab:  &Lab{Name: "demo", Class: "sql-injection", Tier: TierPodman, Network: Network{Egress: EgressDeny}, Nodes: Nodes{Target: Node{Image: testDigest, Mounts: []Mount{{Source: ".env", Target: "/env", ReadOnly: true}}}}},
-			hint: "secret policy",
-		},
+		{"unpinned image tag", Node{Image: "alpine:latest"}, "@sha256"},
+		{"builtin target refused on podman", Node{Build: "builtin:sql-injection"}, "sandbox-only"},
+		{"path traversal build", Node{Build: "../../../../etc"}, "escapes repository root"},
+		{"both image and build", Node{Image: testDigest, Build: "ctx"}, "not both"},
+		{"secret file mount refused", Node{Image: testDigest, Mounts: []Mount{{Source: ".env", Target: "/env", ReadOnly: true}}}, "secret policy"},
+		{"repo root mount refused", Node{Image: testDigest, Mounts: []Mount{{Source: "../..", Target: "/repo", ReadOnly: true}}}, "mount policy"},
+		{"toolbelt dir mount refused", Node{Image: testDigest, Mounts: []Mount{{Source: "../../.toolbelt", Target: "/tb", ReadOnly: true}}}, "secret policy"},
+		{"git dir mount refused", Node{Image: testDigest, Mounts: []Mount{{Source: "../../.git", Target: "/git", ReadOnly: true}}}, "mount policy"},
+		{"dir containing secret refused", Node{Image: testDigest, Mounts: []Mount{{Source: "dirty-dir", Target: "/dirty", ReadOnly: true}}}, "secret policy"},
 	}
 	if runtime.GOOS != "windows" {
-		rejectCases = append(rejectCases, struct {
-			name string
-			lab  *Lab
-			hint string
-		}{
-			name: "symlink escape build",
-			lab:  &Lab{Name: "demo", Class: "sql-injection", Tier: TierPodman, Network: Network{Egress: EgressDeny}, Nodes: Nodes{Target: Node{Build: "escape-link"}}},
-			hint: "symlink",
-		})
+		rejectCases = append(rejectCases,
+			struct {
+				name string
+				node Node
+				hint string
+			}{"symlink escape build", Node{Build: "escape-link"}, "symlink"},
+			struct {
+				name string
+				node Node
+				hint string
+			}{"dir containing symlink escape refused", Node{Image: testDigest, Mounts: []Mount{{Source: "sym-dir", Target: "/sym", ReadOnly: true}}}, "escapes repository root"},
+		)
 	}
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.lab.ValidatePodman(root)
+			err := podmanTargetLab(&tc.node).ValidatePodman(root)
 			if err == nil || !strings.Contains(err.Error(), tc.hint) {
 				t.Errorf("ValidatePodman() = %v, want error containing %q", err, tc.hint)
 			}
