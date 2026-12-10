@@ -54,6 +54,9 @@ var responseFormatTools = map[string]bool{
 	"tb_stack":         true,
 	"tb_bus_tasks":     true,
 	"tb_review":        true,
+	"tb_lab_list":      true,
+	"tb_lab_status":    true,
+	"tb_lab_run":       true,
 }
 
 // SupportsResponseFormat reports whether name accepts the response_format parameter.
@@ -134,6 +137,12 @@ func compactToolResult(name string, result any) any {
 		return compactBusTasks(result)
 	case "tb_review":
 		return compactReviewReport(result)
+	case "tb_lab_list":
+		return compactLabList(result)
+	case "tb_lab_status":
+		return compactLabStatus(result)
+	case "tb_lab_run":
+		return compactLabRun(result)
 	default:
 		return result
 	}
@@ -867,26 +876,57 @@ func compactStackStepPayload(op string, payload any) any {
 	case string(stack.OpReview):
 		return compactReviewReport(payload)
 	case string(stack.OpDrift):
-		if d, ok := payload.(*review.DriftReport); ok {
-			if cd := compactDrift(d); cd != nil {
-				return cd
-			}
-			return map[string]any{"has_drift": false}
-		}
+		return compactStackDriftPayload(payload)
 	case string(stack.OpGuard):
-		if g, ok := payload.(*guard.CheckResult); ok && g != nil {
-			out := map[string]any{"violations_count": len(g.Violations)}
-			if len(g.Violations) > 0 {
-				out["top_violations"] = compactGuardViolations(g.Violations)
-			}
-			return out
-		}
+		return compactStackGuardPayload(payload)
 	case string(stack.OpVault):
-		if vc, ok := payload.(*vault.CheckResult); ok && vc != nil {
-			return map[string]any{"ok": vc.OK, "notes": vc.Notes, "errors": vc.Errors, "warnings": vc.Warnings}
-		}
+		return compactStackVaultPayload(payload)
+	case string(stack.OpLab):
+		return compactStackLabPayload(payload)
 	}
 	return nil
+}
+
+func compactStackDriftPayload(payload any) any {
+	d, ok := payload.(*review.DriftReport)
+	if !ok {
+		return nil
+	}
+	if cd := compactDrift(d); cd != nil {
+		return cd
+	}
+	return map[string]any{"has_drift": false}
+}
+
+func compactStackGuardPayload(payload any) any {
+	g, ok := payload.(*guard.CheckResult)
+	if !ok || g == nil {
+		return nil
+	}
+	out := map[string]any{"violations_count": len(g.Violations)}
+	if len(g.Violations) > 0 {
+		out["top_violations"] = compactGuardViolations(g.Violations)
+	}
+	return out
+}
+
+func compactStackVaultPayload(payload any) any {
+	vc, ok := payload.(*vault.CheckResult)
+	if !ok || vc == nil {
+		return nil
+	}
+	return map[string]any{"ok": vc.OK, "notes": vc.Notes, "errors": vc.Errors, "warnings": vc.Warnings}
+}
+
+func compactStackLabPayload(payload any) any {
+	lr, ok := payload.(*stack.LabReport)
+	if !ok || lr == nil {
+		return nil
+	}
+	return map[string]any{
+		"total": lr.Total, "ran": lr.Ran, "passed": lr.Passed,
+		"missed": lr.Missed, "failed": lr.Failed, "skipped": lr.Skipped,
+	}
 }
 
 // --- Bus tasks compactor ---

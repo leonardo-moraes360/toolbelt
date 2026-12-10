@@ -43,6 +43,9 @@ func ManifestPath(root, name string) string {
 
 // Load reads and validates labs/<name>/lab.yaml under root.
 func Load(root, name string) (*Lab, error) {
+	if !ValidName(name) {
+		return nil, fmt.Errorf("invalid lab name %q", name)
+	}
 	data, err := os.ReadFile(ManifestPath(root, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("lab %q not found (expected %s)", name, ManifestPath(root, name))
@@ -64,6 +67,9 @@ func Load(root, name string) (*Lab, error) {
 // regardless of whether it parses. Used to tell a true orphan (no manifest)
 // from a lab whose manifest merely fails to load.
 func ManifestExists(root, name string) bool {
+	if !ValidName(name) {
+		return false
+	}
 	_, err := os.Stat(ManifestPath(root, name))
 	return err == nil
 }
@@ -229,4 +235,43 @@ func Provisioned(root string) ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+// VerifyReport summarizes live runtime state vs. manifests under a repo root.
+type VerifyReport struct {
+	Provisioned []string `json:"provisioned"`
+	Orphans     []string `json:"orphans"`
+	Invalid     []string `json:"invalid"`
+	Clean       bool     `json:"clean"`
+}
+
+// Verify audits provisioned lab state against manifests under root.
+func Verify(root string) (*VerifyReport, error) {
+	provisioned, err := Provisioned(root)
+	if err != nil {
+		return nil, err
+	}
+	rep := &VerifyReport{
+		Provisioned: nonNilSlice(provisioned),
+		Orphans:     []string{},
+		Invalid:     []string{},
+	}
+	for _, n := range provisioned {
+		if !ManifestExists(root, n) {
+			rep.Orphans = append(rep.Orphans, n)
+			continue
+		}
+		if _, err := Load(root, n); err != nil {
+			rep.Invalid = append(rep.Invalid, n)
+		}
+	}
+	rep.Clean = len(rep.Orphans) == 0 && len(rep.Invalid) == 0
+	return rep, nil
+}
+
+func nonNilSlice(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
 }

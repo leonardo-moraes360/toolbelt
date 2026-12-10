@@ -567,23 +567,25 @@ Com `TB_GRAPH=on`, cada playbook é um nó `playbook:<nome>` no grafo e todo pla
 
 ---
 
-### `tb lab` — Labs red+blue isolados (✓ Fase 1 tier sandbox, ADR-017)
+### `tb lab` — Labs red+blue isolados (✓ Fase 1 + Fase 2A tier sandbox, ADR-017)
 
-Ambientes efêmeros e isolados que provam que uma técnica red funciona **e** que o check blue par detecta, contra um alvo local do lab — nunca o host, nunca um terceiro. O isolamento é escalonado: um lab de passo único roda no sandbox existente (Landlock, alvo Go puro in-process); uma topologia multi-serviço roda em Podman rootless. A Fase 1 implementa o **tier sandbox**; o **tier Podman falha fechado** (remediação clara) quando o Podman não está disponível, em vez de degradar o isolamento. Os manifestos ficam em `labs/<nome>/lab.yaml` (versionados); o estado de execução fica fora do repo. `tb lab` compartilha o aviso único de uso autorizado com `tb red`.
+Ambientes efêmeros e isolados que provam que uma técnica red funciona **e** que o check blue par detecta, contra um alvo local do lab — nunca o host, nunca um terceiro. O isolamento é escalonado: um lab de passo único roda no sandbox existente (Landlock, alvos Go puro in-process para todas as 8 classes com checks blue: `sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`, `rce`, `insecure-deserialization`, `jwt`); uma topologia multi-serviço roda em Podman rootless. O **tier Podman falha fechado** (remediação clara) quando o Podman não está disponível, em vez de degradar o isolamento. Os manifestos ficam em `labs/<nome>/lab.yaml` (versionados); o estado de execução fica fora do repo. `tb lab` compartilha o aviso único de uso autorizado com `tb red`.
 
 ```bash
 tb lab new demo --class sql-injection
+tb lab new xss-demo --class xss
 tb lab list
 tb lab status sqli
 tb lab up sqli
 tb lab up sqli --tier podman
 tb lab run sqli
 tb lab logs sqli
+tb lab export sqli --to ./lab-artifacts
 tb lab down sqli
 tb lab verify
 ```
 
-`tb lab run` reporta um veredito acionável: `attack=reproduced|failed` e `defense=detected|missed`. O seed `labs/sqli/lab.yaml` reporta `attack=reproduced defense=detected`. O tier de topologia Podman, os limites de recursos por cgroups, o export de artefatos e as ferramentas MCP `tb_lab_*` são Fase 2. Veja [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
+`tb lab run` reporta um veredito acionável: `attack=reproduced|failed` e `defense=detected|missed`. `tb lab export <nome> --to <dir>` grava um pacote escopado de artefatos com redação de segredos (`lab.yaml`, `bundle.json`, `summary.md`, além de `verdict.json` e `logs.txt` quando existe execução; recusa path traversal, symlinks e FIFOs; `--json` emite `lab-export/1.0`). O MCP expõe `tb_lab_list`, `tb_lab_status`, `tb_lab_run` (somente sandbox fail-closed) e `tb_lab_verify`; `tb stack lab` executa os labs tier sandbox do repositório como uma op opt-in do stack (falha em `defense=missed` salvo com `--warn-only`, e falha fechado quando Landlock está indisponível). O driver de topologia Podman e os limites por cgroups v2 permanecem na fase de topologia Podman. Veja [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
 
 ---
 
@@ -2223,9 +2225,9 @@ Transporte unix/tcp e flags `--socket`/`--port`/`--tls-*` são planejados; hoje 
 
 **Carregamento adiado de ferramentas (`--defer` / `TB_MCP_DEFER=1`).** Desabilitado por padrão para que `tools/list` devolva o catálogo completo em ordem alfabética determinística. Com `--defer` (ou `TB_MCP_DEFER=1` sem `--defer=false`), `tools/list` expõe apenas o conjunto compacto inicial de 6 ferramentas (`tb_guard_check`, `tb_mem_list`, `tb_stack`, `tb_tools_search`, `tb_verify_run`, `tb_version`). Todas as outras ferramentas registradas continuam invocáveis via `tools/call` após descoberta sob demanda com `tb_tools_search`.
 
-**Respostas enxutas (`response_format`).** Ferramentas MCP de leitura intensiva (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`) aceitam o parâmetro string opcional `response_format` (`"concise"` ou `"detailed"`, padrão `"detailed"`). Quando omitido ou `"detailed"`, o payload JSON completo existente é preservado byte a byte. Com `"concise"`, metadados verbosos, logs brutos e campos redundantes são removidos de forma determinística preservando IDs, caminhos, intervalos de linhas, scores, vereditos, contagens, achados acionáveis principais e o envelope `v`. Valores inválidos são recusados com erro estruturado `error/1.0` (`reason: "usage"`, `exit_code: 2`).
+**Respostas enxutas (`response_format`).** Ferramentas MCP de leitura intensiva (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`, `tb_lab_list`, `tb_lab_status`, `tb_lab_run`) aceitam o parâmetro string opcional `response_format` (`"concise"` ou `"detailed"`, padrão `"detailed"`). Quando omitido ou `"detailed"`, o payload JSON completo existente é preservado byte a byte. Com `"concise"`, metadados verbosos, logs brutos e campos redundantes são removidos de forma determinística preservando IDs, caminhos, intervalos de linhas, scores, vereditos, contagens, achados acionáveis principais e o envelope `v`. Valores inválidos são recusados com erro estruturado `error/1.0` (`reason: "usage"`, `exit_code: 2`).
 
-**Ferramentas expostas em `tools/list` / `tools/call`** (58; as de grafo aparecem na lista, mas a chamada exige `TB_GRAPH=on`):
+**Ferramentas expostas em `tools/list` / `tools/call`** (62; as de grafo aparecem na lista, mas a chamada exige `TB_GRAPH=on`):
 
 | Tool | Paridade CLI | Notas |
 |------|--------------|-------|
@@ -2237,7 +2239,8 @@ Transporte unix/tcp e flags `--socket`/`--port`/`--tls-*` são planejados; hoje 
 | `tb_review` | `tb review` | ticket/base/head/approved_sha/approved_base/require_approved_sha/reviewers/standards |
 | `tb_drift` | `tb drift` | retorna `{drift, has_drift, pinned_approval}` (`checked` explícito); `approved_sha`/`approved_base` |
 | `tb_guard_check` | `tb guard check` | `base`/`head` ou `range=A..B`; `strict_fail` por default em SeverityError; `warn_only=true` opt-out |
-| `tb_stack` | `tb stack` | `ops` (array, inclui `egm`, sempre movida para o fim), `base`/`head`, `fail_fast` (boolean), `jobs` (integer), `approved_sha`/`approved_base`/`require_approved_sha`, `env`/`pass_env`, `egm_docs` (array), `strict` (boolean), `egm_mode` (`local`/`ci`), `egm_config` (caminho absoluto, exigido por `ci`), `egm_allow_offline` (boolean); campos do verify `ruler` (`tests`, `coverage`, `visual`, combináveis opt-in), `manifest`, `determinism`, `threshold`, `skip_unavailable`, `coverage_cmd`, `coverage_pattern`, `min_coverage`, `typecheck_cmd`, `no_typecheck`, `checks`, `skip_checks`, `no_checks`; retorna JSON agregado com `warn` |
+| `tb_stack` | `tb stack` | `ops` (array, inclui `egm`, sempre movida para o fim, além das experimentais `seccheck` e `lab`), `base`/`head`, `fail_fast` (boolean), `jobs` (integer), `approved_sha`/`approved_base`/`require_approved_sha`, `env`/`pass_env`, `egm_docs` (array), `strict` (boolean), `egm_mode` (`local`/`ci`), `egm_config` (caminho absoluto, exigido por `ci`), `egm_allow_offline` (boolean); campos do verify `ruler` (`tests`, `coverage`, `visual`, combináveis opt-in), `manifest`, `determinism`, `threshold`, `skip_unavailable`, `coverage_cmd`, `coverage_pattern`, `min_coverage`, `typecheck_cmd`, `no_typecheck`, `checks`, `skip_checks`, `no_checks`; retorna JSON agregado com `warn` |
+| `tb_lab_list` / `tb_lab_status` / `tb_lab_run` / `tb_lab_verify` | `tb lab list\|status\|run\|verify` | `[experimental]` `cwd` opcional (absoluto, recusa traversal); `tb_lab_list`/`tb_lab_status`/`tb_lab_verify` são somente leitura (`openWorldHint: false`); `tb_lab_run` roda labs tier sandbox em modo fail-closed via `ProbeSandbox` (recusa Podman ou Landlock indisponível); redige segredos; list/status/run aceitam `response_format` (`concise`\|`detailed`); envelopes `lab-list/1.0`, `lab-status/1.0`, `lab-run/1.0`, `lab-verify/1.0` |
 | `tb_egm_status` / `tb_egm_resolve` / `tb_egm_receipt` | `tb egm status` / `tb egm resolve` / `tb egm receipt` | `cwd` opcional (absoluto) e `doc`; status aceita `at`/`strict`/`clean_rounds`, receipt aceita `clean_rounds`, resolve aceita `fix`/`decline` (arrays), `force_settle`/`reason`, `contest`/`evidence`; retorna `{report, exit_code}` (receipt acrescenta `receipt`, o caminho gravado) |
 | `tb_vault_list` / `tb_vault_show` / `tb_vault_search` / `tb_vault_links` / `tb_vault_backlinks` / `tb_vault_refs` / `tb_vault_check` / `tb_vault_new` | `tb vault …` | `cwd` opcional (absoluto); `note` em show/links/backlinks, `paths`/`type` em refs, `query`/`limit` em search, `type`/`tag`/`source` em list; new recebe `title`, `confidence` (obrigatório), `type`, `tags`, `refs`, `dir`, `body` e grava sempre `source: inferred`; o texto das notas volta dentro de `data` |
 | `tb_ticket_list` / `tb_ticket_show` | `tb ticket list` / `tb ticket show` | `status`, `deps` / `id`; arg opcional `cwd` |
@@ -2576,7 +2579,7 @@ Todo documento JSON que o `tb` imprime no stdout com `--json`, e todo corpo de r
 | `workspace/1.0` | `tb workspace *` (uma lista é `{"v", "workspaces": [...]}`) |
 | `merge/1.0` | `tb merge`, `tb_merge` |
 
-Os comandos experimentais carimbam `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `bench-report/1.0`, `bench-compare/1.0`, `mem-snapshot/1.0`, `mem-retention/1.0`, `tools-search/1.0`, `merge-receipts/1.0` e `merge-receipt/1.0` pela mesma regra (não congelados; `tb watchdog alerts` e `tb_watchdog_alerts` são `{"v", "alerts": [...]}`; `tb_router_status` é `router-status/1.0`; `tb tools search` e `tb_tools_search` são `tools-search/1.0`; `tb merge receipts list` é `merge-receipts/1.0`; `tb merge receipts show` é `merge-receipt/1.0`); as saídas de bus, egm, vault, red, blue e lab ainda não são carimbadas. Envelopes que já tinham `v` o mantêm na própria versão (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
+Os comandos experimentais carimbam `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `bench-report/1.0`, `bench-compare/1.0`, `mem-snapshot/1.0`, `mem-retention/1.0`, `tools-search/1.0`, `merge-receipts/1.0`, `merge-receipt/1.0`, `lab-export/1.0`, `lab-list/1.0`, `lab-status/1.0`, `lab-run/1.0` e `lab-verify/1.0` pela mesma regra (não congelados; `tb watchdog alerts` e `tb_watchdog_alerts` são `{"v", "alerts": [...]}`; `tb_router_status` é `router-status/1.0`; `tb tools search` e `tb_tools_search` são `tools-search/1.0`; `tb merge receipts list` é `merge-receipts/1.0`; `tb merge receipts show` é `merge-receipt/1.0`; `tb lab export` é `lab-export/1.0`; as ferramentas `tb_lab_*` carimbam `lab-list/1.0`, `lab-status/1.0`, `lab-run/1.0`, `lab-verify/1.0`); as saídas de bus, egm, vault, red, blue e demais subcomandos CLI de lab ainda não são carimbadas. Envelopes que já tinham `v` o mantêm na própria versão (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
 
 Arquivos em disco usam um `version` inteiro: `.toolbelt/graph.json` (cache derivado: um arquivo sem `version` ou com outra é descartado e reconstruído pelo próximo `tb graph index`, ou aparece como `stale: true` via MCP) e `.toolbelt/tickets/TKT-*.yaml` (`version: 1` opcional, ausente vale 1; uma versão mais nova é recusada, nunca reescrita: como os tickets são carregados juntos, um ticket com versão mais nova faz todo comando de ticket que varre o diretório falhar, com um erro que nomeia o arquivo e a versão, até o `tb` ser atualizado).
 

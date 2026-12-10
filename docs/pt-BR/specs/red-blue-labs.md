@@ -2,24 +2,29 @@
 
 # Spec: labs red/blue isolados (`tb lab`)
 
-Autor: toolbelt · Status: Fase 1 implementada (tier sandbox) · Data: 2026-11-20 · Decisão: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companheiro: [AppSec playbooks](appsec-playbooks.md)
+Autor: toolbelt · Status: Fase 1 + Fase 2A implementadas (tier sandbox, 8 classes Go puro, export, MCP, op de stack) · Data: 2026-11-20 · Decisão: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companheiro: [AppSec playbooks](appsec-playbooks.md)
 
-## Status de implementação (Fase 1)
+## Status de implementação (Fase 1 + Fase 2A)
 
-O **tier sandbox** está pronto: `tb lab new|list|status|up|run|logs|down|verify`, o manifesto
-`labs/<nome>/lab.yaml`, a resolução de tier e um seed `labs/sqli/lab.yaml` cujo `run` reporta
-`attack=reproduced defense=detected`. O alvo do tier sandbox é um **cenário Go puro in-process** (sem
-containers): reproduz a classe de vulnerabilidade em miniatura e expõe o construto que um check blue
-estático inspeciona, então o lab prova o mesmo detector que o `tb blue check` rodaria. Cenários não
-abrem sockets e não leem env do host (garantido por um teste de guarda de imports), satisfazendo os
-defaults de sem-egress / sem-segredo-do-host por construção. O **tier de topologia Podman falha
-fechado**: `tb lab up --tier podman` (ou `auto` resolvendo para podman) recusa com remediação quando o
-Podman rootless está ausente, e nunca degrada o isolamento silenciosamente.
+O **tier sandbox** está pronto: `tb lab new|list|status|up|run|logs|export|down|verify`, o manifesto
+`labs/<nome>/lab.yaml`, a resolução de tier e **8 cenários Go puro in-process** cobrindo todas as classes
+AppSec com checks blue em `internal/secplay/corpus/blue/` (`sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`,
+`rce`, `insecure-deserialization`, `jwt`). Cada cenário reproduz sua classe de vulnerabilidade em miniatura
+e expõe o construto que um check blue estático inspeciona, então o `tb lab run` prova o mesmo detector que
+o `tb blue check` rodaria (`attack=reproduced defense=detected`). Cenários não abrem sockets e não leem env
+do host (garantido por um teste de guarda de imports), satisfazendo os defaults de sem-egress /
+sem-segredo-do-host por construção.
 
-Adiado para a **Fase 2** (exige um host com Podman rootless): o driver de topologia target/red/blue numa
-rede interna, limites de recursos por cgroups v2 (A6) e provisionamento daemonless/rootless (A7), o
-teste de negação de egress por namespace de rede (A2 completo), imagens seed via Containerfile no repo,
-`tb lab export`, ferramentas MCP `tb_lab_*` e uma op de lab no `tb stack`.
+A Fase 2A adiciona:
+- **`tb lab export NOME --to DIR`**: exportação opt-in e escopada de artefatos (`lab.yaml`, `bundle.json`, `summary.md`, além de `verdict.json` e `logs.txt` quando há veredito) com redação via `internal/secrets.Redact`, proteção contra path traversal, symlinks e FIFOs, e envelope JSON versionado `lab-export/1.0`.
+- **Ferramentas MCP `tb_lab_*`**: `tb_lab_list` (`lab-list/1.0`), `tb_lab_status` (`lab-status/1.0`), `tb_lab_run` (`lab-run/1.0`, somente sandbox fail-closed via `ProbeSandbox`, sem degradar isolamento) e `tb_lab_verify` (`lab-verify/1.0`), anotadas para MCP e com suporte a `response_format` (`concise` | `detailed`) em list/status/run.
+- **`tb stack lab`**: op paralela opt-in do stack que descobre e executa labs tier sandbox do repositório em modo fail-closed via Landlock, falhando quando um lab reporta `defense=missed` (salvo com `--warn-only`) ou erro (sem nunca contornar o fail-closed do Landlock).
+
+O **tier de topologia Podman falha fechado**: `tb lab up --tier podman` (ou `auto` resolvendo para podman)
+recusa com remediação quando o Podman rootless está ausente, e nunca degrada o isolamento silenciosamente.
+Os itens restantes de topologia Podman (driver de rede interna target/red/blue, limites por cgroups v2 A6,
+provisionamento rootless A7, teste completo de negação de egress por namespace A2 e imagens seed via
+Containerfile no repo) permanecem na fase de topologia Podman.
 
 ## Visão Geral
 

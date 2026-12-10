@@ -1342,6 +1342,17 @@
       "tier": "experimental"
     },
     {
+      "path": "tb lab export",
+      "tier": "experimental",
+      "flags": [
+        {
+          "name": "to",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
       "path": "tb lab list",
       "tier": "experimental"
     },

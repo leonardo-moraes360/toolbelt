@@ -58,6 +58,11 @@ const (
 	ToolsSearch    = "tools-search/1.0"
 	MergeReceipts  = "merge-receipts/1.0"
 	MergeReceipt   = "merge-receipt/1.0"
+	LabExport      = "lab-export/1.0"
+	LabList        = "lab-list/1.0"
+	LabStatus      = "lab-status/1.0"
+	LabRun         = "lab-run/1.0"
+	LabVerify      = "lab-verify/1.0"
 )
 
 // ToolKinds maps an MCP tool to the kind of its result body. The registry
@@ -95,6 +100,10 @@ var ToolKinds = map[string]string{
 	"tb_router_status":   RouterStatus,
 	"tb_watchdog_alerts": WatchdogAlerts,
 	"tb_tools_search":    ToolsSearch,
+	"tb_lab_list":        LabList,
+	"tb_lab_status":      LabStatus,
+	"tb_lab_run":         LabRun,
+	"tb_lab_verify":      LabVerify,
 }
 
 // listKeys names the field that holds a payload that is a JSON array, since

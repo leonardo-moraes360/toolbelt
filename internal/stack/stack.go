@@ -35,6 +35,7 @@ const (
 	OpEgm      Op = "egm"
 	OpVault    Op = "vault"
 	OpSecCheck Op = "seccheck"
+	OpLab      Op = "lab"
 
 	maxJobs = 32
 )
@@ -47,6 +48,7 @@ var knownOps = map[string]Op{
 	"egm":      OpEgm,
 	"vault":    OpVault,
 	"seccheck": OpSecCheck,
+	"lab":      OpLab,
 }
 
 func ParseOp(name string) (Op, error) {
@@ -238,7 +240,7 @@ func ResolveJobs(n int) int {
 }
 
 func isParallelOp(op Op) bool {
-	return op == OpGuard || op == OpDrift || op == OpReview || op == OpVault || op == OpSecCheck
+	return op == OpGuard || op == OpDrift || op == OpReview || op == OpVault || op == OpSecCheck || op == OpLab
 }
 
 func validateOptions(opts *Options) error {
@@ -717,6 +719,8 @@ func runOp(ctx context.Context, op Op, opts *Options, shared *Shared) (StepResul
 		return runVault(ctx, shared)
 	case OpSecCheck:
 		return runSecCheck(ctx, opts, shared)
+	case OpLab:
+		return runLab(ctx, opts, shared)
 	default:
 		return StepResult{}, fmt.Errorf("unknown operation: %q", op)
 	}
