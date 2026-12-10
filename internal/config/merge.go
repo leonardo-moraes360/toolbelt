@@ -3,7 +3,9 @@ package config
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -18,8 +20,9 @@ type MergeConfig struct {
 
 // MergeSemantic bounds the deterministic resolver.
 type MergeSemantic struct {
-	MaxRegionLines int   `yaml:"max_region_lines"`
-	MaxFileBytes   int64 `yaml:"max_file_bytes"`
+	MaxRegionLines int      `yaml:"max_region_lines"`
+	MaxFileBytes   int64    `yaml:"max_file_bytes"`
+	AppendOnly     []string `yaml:"append_only,omitempty"`
 }
 
 // MergePrompt bounds the agent step. MaxNovelLines is a pointer so "unset"
@@ -36,7 +39,10 @@ type MergePrompt struct {
 }
 
 // maxRegionLinesCap bounds the quadratic line diff of one region.
-const maxRegionLinesCap = 10000
+const (
+	maxRegionLinesCap  = 10000
+	maxAppendOnlyGlobs = 256
+)
 
 func DefaultMergeConfig() MergeConfig {
 	return MergeConfig{
@@ -75,6 +81,24 @@ func (m *MergeConfig) Validate() error {
 	for _, c := range checks {
 		if c.bad {
 			return fmt.Errorf("%s", c.msg)
+		}
+	}
+	return validateAppendOnlyGlobs(m.Semantic.AppendOnly)
+}
+
+func validateAppendOnlyGlobs(globs []string) error {
+	if len(globs) > maxAppendOnlyGlobs {
+		return fmt.Errorf("merge.semantic.append_only must have at most %d patterns", maxAppendOnlyGlobs)
+	}
+	for _, raw := range globs {
+		p := strings.TrimSpace(raw)
+		switch {
+		case p == "" || p != raw:
+			return fmt.Errorf("merge.semantic.append_only pattern %q must be non-empty without surrounding whitespace", raw)
+		case strings.HasPrefix(p, "/") || strings.Contains(p, `\`):
+			return fmt.Errorf("merge.semantic.append_only pattern %q must be a slash-separated relative glob", raw)
+		case strings.Contains(p, "..") || strings.IndexFunc(p, unicode.IsControl) >= 0:
+			return fmt.Errorf("merge.semantic.append_only pattern %q contains forbidden characters", raw)
 		}
 	}
 	return nil

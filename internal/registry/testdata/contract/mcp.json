@@ -578,6 +578,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "clean_rounds": {
+            "type": "integer",
+            "description": "Consecutive clean rounds required to converge (0 uses egm.clean_rounds)"
+          },
           "cwd": {
             "type": "string",
             "description": "Absolute directory; doc resolves against it (default: the server's working directory)"
@@ -665,6 +669,10 @@
           "at": {
             "type": "string",
             "description": "Gate mode: evaluates the document, sources and config at this commit"
+          },
+          "clean_rounds": {
+            "type": "integer",
+            "description": "Consecutive clean rounds required to converge (0 uses egm.clean_rounds)"
           },
           "cwd": {
             "type": "string",
@@ -2561,6 +2569,8 @@
     "MemRetention": "mem-retention/1.0",
     "MemSnapshot": "mem-snapshot/1.0",
     "Merge": "merge/1.0",
+    "MergeReceipt": "merge-receipt/1.0",
+    "MergeReceipts": "merge-receipts/1.0",
     "Review": "review/1.0",
     "Router": "router/1.0",
     "RouterStatus": "router-status/1.0",

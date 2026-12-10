@@ -34,8 +34,9 @@ var commandTiers = map[string]string{
 // subcommandTiers overrides the inherited top-level tier for specific
 // subcommands (keyed by full CommandPath, e.g. "tb mem snapshot").
 var subcommandTiers = map[string]string{
-	"tb mem snapshot":  tierExperimental,
-	"tb mem retention": tierExperimental,
+	"tb mem snapshot":   tierExperimental,
+	"tb mem retention":  tierExperimental,
+	"tb merge receipts": tierExperimental,
 }
 
 // builtinCommands are the Cobra-provided commands, outside the freeze.

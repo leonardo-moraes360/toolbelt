@@ -349,7 +349,8 @@ func applyRunConfig(cfg *Config, st *RunState) error {
 		// config against uncommitted working-tree edits.
 		headForPinCheck = ""
 	}
-	rc, err := loadVerifyConfig(cfg.RepoDir, cfg.BaseRef, headForPinCheck, cfg.TrustedConfig, config.File() != "", cfg.TrustedEnvPassOnly)
+	explicit := cfg.ExplicitConfig || config.File() != ""
+	rc, err := loadVerifyConfig(cfg.RepoDir, cfg.BaseRef, headForPinCheck, cfg.TrustedConfig, explicit, cfg.TrustedEnvPassOnly)
 	if err != nil {
 		return err
 	}

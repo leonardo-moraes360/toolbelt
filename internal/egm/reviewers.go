@@ -69,9 +69,15 @@ func RequiredReviewers(hasDetailed bool) []string {
 	return out
 }
 
+// Post-round-1 reviewer scheduling policies.
+const (
+	PostRound1All     = "all"
+	PostRound1Focused = "focused"
+)
+
 // structuralSkip is a skipped reason that is not a coverage reduction (R25).
 func structuralSkip(reason string) bool {
-	return reason == "no_detailed_section" || reason == "range_too_small"
+	return reason == "no_detailed_section" || reason == "range_too_small" || reason == "unchanged_range"
 }
 
 // planReviewers builds the round's reviewer statuses for the deterministic
@@ -96,19 +102,25 @@ func planReviewers(docType string, hasDetailed bool, only []string) []ReviewerRu
 
 // PolicySHA is the sha256 of the canonical JSON of the policy (glossary).
 func PolicySHA(set *Settings, hasDetailed bool) string {
+	pr1 := set.PostRound1
+	if pr1 == PostRound1All {
+		pr1 = ""
+	}
 	p := struct {
 		Required       []string          `json:"required"`
 		CleanRounds    int               `json:"clean_rounds"`
+		PostRound1     string            `json:"post_round_1,omitempty"`
 		Match          any               `json:"match"`
 		Attest         any               `json:"attest"`
 		DetailHeadings []string          `json:"detail_headings"`
 		DocTypes       map[string]string `json:"doc_types"`
 		RefsIgnore     []string          `json:"refs_ignore"`
+		LivingDocs     []string          `json:"living_docs,omitempty"`
 		MaxSourceBytes int64             `json:"max_source_bytes"`
 		MaxPacketBytes int64             `json:"max_packet_bytes"`
 	}{
-		RequiredReviewers(hasDetailed), set.CleanRounds, set.Match, set.Attest, set.DetailHeadings,
-		set.DocTypes, set.RefsIgnore, set.MaxSourceBytes, set.MaxPacketBytes,
+		RequiredReviewers(hasDetailed), set.CleanRounds, pr1, set.Match, set.Attest, set.DetailHeadings,
+		set.DocTypes, set.RefsIgnore, set.LivingDocs, set.MaxSourceBytes, set.MaxPacketBytes,
 	}
 	b, err := json.Marshal(p) // maps marshal with sorted keys: canonical
 	if err != nil {

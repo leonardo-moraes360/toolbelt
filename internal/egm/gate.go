@@ -218,6 +218,10 @@ func CollectSourcesAt(ctx context.Context, repo *Repo, set *Settings, oid, docRe
 			c.skip(rel, "excluded")
 			continue
 		}
+		if isLivingPath(rel, docRel, set) {
+			c.skip(rel, livingReason)
+			continue
+		}
 		files = append(files, rel)
 	}
 	if len(files) == 0 {
@@ -251,6 +255,12 @@ func (c *sourceCtx) includeBlob(ctx context.Context, oid, f string) error {
 	b, err := c.repo.CatFileBlob(ctx, oid, f, c.set.MaxSourceBytes)
 	var e *Error
 	if errors.As(err, &e) && e.Reason == "blob_too_large" {
+		if isMarkdownPath(f) && f != c.doc && !IsGated(c.set.DocGlobs, f) {
+			if prefix, perr := c.repo.CatFileBlobPrefix(ctx, oid, f, livingHeaderBytes); perr == nil && isLivingMarkdown(f, c.doc, c.set.DocGlobs, prefix) {
+				c.skip(f, livingReason)
+				return nil
+			}
+		}
 		c.skip(f, "max_source_bytes")
 		c.out.MaxExcluded = true
 		return nil

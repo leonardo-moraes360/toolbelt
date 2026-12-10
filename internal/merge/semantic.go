@@ -37,9 +37,13 @@ const (
 
 // Rule names recorded per resolved region.
 const (
-	ruleDisjoint  = "disjoint"
-	ruleGoImports = "go_imports"
-	ruleAgent     = "agent"
+	ruleDisjoint    = "disjoint"
+	ruleGoImports   = "go_imports"
+	ruleJSImports   = "js_imports"
+	rulePyImports   = "py_imports"
+	ruleRustImports = "rust_imports"
+	ruleAppendBoth  = "append_both"
+	ruleAgent       = "agent"
 )
 
 // Hunk is one conflict region of a file: where it sits in the ours/theirs
@@ -111,6 +115,7 @@ type fileState struct {
 	oursGo, thrGo  *goFile
 	goTried        bool
 	maxRegionLines int
+	appendOnly     []string
 }
 
 type goFile struct {
@@ -124,6 +129,7 @@ type resolver struct {
 	wt             string
 	maxRegionLines int
 	maxFileBytes   int64
+	appendOnly     []string
 	sensitive      map[string]bool
 	out            []Resolution
 	agent          *agentEnv // prompt proposal
@@ -292,7 +298,7 @@ func (rv *resolver) prepareFile(ctx *pickCtx, path string, stages *[3]stage) (*f
 			return nil, reasonBinary, nil
 		}
 	}
-	st := &fileState{path: path, mode: stages[1].mode, stages: *stages, maxRegionLines: rv.maxRegionLines,
+	st := &fileState{path: path, mode: stages[1].mode, stages: *stages, maxRegionLines: rv.maxRegionLines, appendOnly: rv.appendOnly,
 		texts: map[int][]string{}, rules: map[int]string{}, reasons: map[int]string{}, novel: map[int]int{}}
 	st.markerSize = markerSizeFor(stages)
 	merged, err := rv.mergeFile(st)
@@ -565,11 +571,28 @@ func (st *fileState) semanticPass() {
 		} else if reason != "" {
 			st.reasons[rg.ID] = reason
 		}
+		if st.regionTooLarge(rg) {
+			continue
+		}
 		if text, ok := st.goImports(rg); ok {
 			st.texts[rg.ID], st.rules[rg.ID] = text, ruleGoImports
 			delete(st.reasons, rg.ID)
+			continue
+		}
+		if text, rule, ok := st.langImports(rg); ok {
+			st.texts[rg.ID], st.rules[rg.ID] = text, rule
+			delete(st.reasons, rg.ID)
+			continue
+		}
+		if text, ok := st.appendBoth(rg); ok {
+			st.texts[rg.ID], st.rules[rg.ID] = text, ruleAppendBoth
+			delete(st.reasons, rg.ID)
 		}
 	}
+}
+
+func (st *fileState) regionTooLarge(rg *region) bool {
+	return st.maxRegionLines > 0 && max(len(rg.Base), len(rg.Ours), len(rg.Theirs)) > st.maxRegionLines
 }
 
 // unresolved lists the region IDs without a resolution.
@@ -785,27 +808,7 @@ func (st *fileState) goImports(rg *region) ([]string, bool) {
 // mergeImportSpecs is ours ∪ theirs minus the specs either side removed from
 // base, sorted by import path.
 func mergeImportSpecs(rg *region) []string {
-	keep := map[string]bool{}
-	for _, side := range [][]string{rg.Ours, rg.Theirs} {
-		for _, l := range side {
-			keep[importKey(l)] = true
-		}
-	}
-	for _, side := range [][]string{rg.Ours, rg.Theirs} {
-		have := map[string]bool{}
-		for _, l := range side {
-			have[importKey(l)] = true
-		}
-		for _, b := range rg.Base {
-			if !have[importKey(b)] {
-				delete(keep, importKey(b))
-			}
-		}
-	}
-	specs := make([]string, 0, len(keep))
-	for k := range keep {
-		specs = append(specs, k)
-	}
+	specs := mergeStatementSet(rg)
 	sort.Slice(specs, func(i, j int) bool {
 		if pi, pj := importPath(specs[i]), importPath(specs[j]); pi != pj {
 			return pi < pj

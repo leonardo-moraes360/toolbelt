@@ -14,6 +14,7 @@ import (
 	"github.com/leonardo-moraes360/toolbelt/internal/graph"
 	"github.com/leonardo-moraes360/toolbelt/internal/guard"
 	"github.com/leonardo-moraes360/toolbelt/internal/mem"
+	"github.com/leonardo-moraes360/toolbelt/internal/merge"
 	"github.com/leonardo-moraes360/toolbelt/internal/registry"
 	"github.com/leonardo-moraes360/toolbelt/internal/review"
 	"github.com/leonardo-moraes360/toolbelt/internal/router"
@@ -446,6 +447,59 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 					Required:   []string{"query"},
 				},
 			}},
+		},
+		&merge.Result{
+			Strategy:   merge.StrategySemantic,
+			Target:     "main",
+			StartSHA:   "aaaa",
+			ResultSHA:  "bbbb",
+			ResultTree: "cccc",
+			Receipt:    &merge.ReceiptRef{ID: "0123456789abcdef", Path: "/tmp/r.json"},
+			Verify: &merge.VerifyOutcome{
+				Verdict:         "PASS",
+				Passed:          true,
+				DurationMS:      42,
+				BuildRan:        true,
+				BuildPassed:     true,
+				TypecheckRan:    true,
+				TypecheckPassed: boolPtr(true),
+				LintRan:         true,
+				LintPassed:      true,
+				VisiblePassed:   true,
+				Checks:          []verify.CheckResult{{Name: "vet", Passed: true}},
+			},
+		},
+		&merge.ReceiptList{
+			Repo:  "/tmp/repo",
+			Dir:   "/tmp/state",
+			Total: 1,
+			Receipts: []merge.ReceiptSummary{{
+				ID:            "0123456789abcdef",
+				Path:          "/tmp/state/0123456789abcdef.json",
+				CreatedAt:     "2026-12-10T00:00:00Z",
+				Strategy:      "semantic",
+				Target:        "main",
+				StartSHA:      "aaaa",
+				Tickets:       []string{"TKT-001"},
+				VerifyVerdict: "PASS",
+				VerifyPassed:  boolPtr(true),
+				Valid:         true,
+			}},
+		},
+		&merge.ReceiptDetail{
+			ID:         "0123456789abcdef",
+			Path:       "/tmp/state/0123456789abcdef.json",
+			Applicable: true,
+			Redacted:   true,
+			Receipt: &merge.Receipt{
+				V:          1,
+				CreatedAt:  "2026-12-10T00:00:00Z",
+				Target:     "main",
+				StartSHA:   "aaaa",
+				Strategy:   "prompt",
+				ResultTree: "cccc",
+				Verify:     &merge.VerifyOutcome{Verdict: "PASS", Passed: true, DurationMS: 10},
+			},
 		},
 	}
 

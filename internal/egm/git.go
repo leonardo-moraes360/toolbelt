@@ -122,6 +122,7 @@ type gitCall struct {
 	extraEnv  []string // GIT_DIR/GIT_WORK_TREE or GIT_CEILING_DIRECTORIES
 	okExit1   bool     // exit 1 is a valid answer (no differences, none ignored)
 	maxOutput int64
+	truncate  bool // keep up to maxOutput bytes and discard the rest instead of overflowing
 }
 
 // gitEnv builds the environment: os.Environ() minus every GIT_* plus the
@@ -150,14 +151,25 @@ func (c *gitCall) argv() ([]string, error) {
 	return append(args, c.tail...), nil
 }
 
-// limitedBuffer fails the call instead of buffering unbounded output.
+// limitedBuffer fails the call instead of buffering unbounded output, unless
+// truncate is true (in which case it retains the first max bytes and discards
+// the remainder cleanly).
 type limitedBuffer struct {
 	buf      bytes.Buffer
 	max      int64
 	overflow bool
+	truncate bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.truncate {
+		rem := b.max - int64(b.buf.Len())
+		if rem > 0 {
+			n := min(int64(len(p)), rem)
+			_, _ = b.buf.Write(p[:n])
+		}
+		return len(p), nil
+	}
 	if int64(b.buf.Len()+len(p)) > b.max {
 		b.overflow = true
 		return 0, errors.New("output limit exceeded")
@@ -181,7 +193,7 @@ func runGit(ctx context.Context, c *gitCall) ([]byte, error) {
 	if maxOut <= 0 {
 		maxOut = gitMaxOutput
 	}
-	stdout := &limitedBuffer{max: maxOut}
+	stdout := &limitedBuffer{max: maxOut, truncate: c.truncate}
 	stderr := &limitedBuffer{max: 64 << 10}
 	cmd := exec.CommandContext(tctx, bin, args...)
 	cmd.Dir = c.dir
@@ -430,6 +442,26 @@ func (r *Repo) CatFileBlob(ctx context.Context, rev, p string, limit int64) ([]b
 	}
 	c := r.call(opCatFileBlob, "--end-of-options", obj)
 	c.maxOutput = size + 1
+	return runGit(ctx, c)
+}
+
+// CatFileBlobPrefix returns up to prefixBytes of <rev>:<path> (bounded by
+// maxDriftBlobBytes overall so huge blobs are never streamed).
+func (r *Repo) CatFileBlobPrefix(ctx context.Context, rev, p string, prefixBytes int64) ([]byte, error) {
+	size, err := r.CatFileSize(ctx, rev, p)
+	if err != nil {
+		return nil, err
+	}
+	if size > maxDriftBlobBytes {
+		return nil, errorf(ExitError, "blob_too_large", "%s at %s has %d bytes (max %d)", p, rev, size, maxDriftBlobBytes)
+	}
+	obj, err := r.objectAt(ctx, rev, p)
+	if err != nil {
+		return nil, err
+	}
+	c := r.call(opCatFileBlob, "--end-of-options", obj)
+	c.maxOutput = prefixBytes
+	c.truncate = true
 	return runGit(ctx, c)
 }
 
