@@ -65,6 +65,8 @@ func TestLabLifecycleCLI(t *testing.T) {
 		t.Errorf("verdict = attack=%s defense=%s, want reproduced/detected", v.Attack, v.Defense)
 	}
 
+	assertLabExportCLI(t, tbBin, dir, env, "demo")
+
 	// down + verify clean
 	if out, err := runLab(t, tbBin, dir, env, "down", "demo"); err != nil {
 		t.Fatalf("down: %v\n%s", err, out)
@@ -78,9 +80,69 @@ func TestLabLifecycleCLI(t *testing.T) {
 	}
 }
 
-// withoutPodman points PATH at a directory holding only git, so tb finds no
-// podman whether or not the machine has one (runners ship it). Without this
-// the fail-closed path never ran on CI.
+func assertLabExportCLI(t *testing.T, tbBin, dir string, env []string, name string) {
+	t.Helper()
+	exportDir := filepath.Join(t.TempDir(), "exported")
+	out, err := runLab(t, tbBin, dir, env, "export", name, "--to", exportDir, "--json")
+	if err != nil {
+		t.Fatalf("export: %v\n%s", err, out)
+	}
+	var exp struct {
+		V          string   `json:"v"`
+		Lab        string   `json:"lab"`
+		HasVerdict bool     `json:"has_verdict"`
+		Files      []string `json:"files"`
+	}
+	if jerr := json.Unmarshal(stripNotice(out), &exp); jerr != nil {
+		t.Fatalf("export json: %v\n%s", jerr, out)
+	}
+	if exp.V != "lab-export/1.0" || exp.Lab != name || !exp.HasVerdict || len(exp.Files) < 4 {
+		t.Errorf("unexpected export payload: %+v", exp)
+	}
+	if out, err := runLab(t, tbBin, dir, env, "export", name, "--to", "../escape"); err == nil {
+		t.Errorf("export must reject path traversal:\n%s", out)
+	}
+}
+
+func TestLabNewAndRunNewClassesCLI(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	tbBin := buildTB(t)
+	dir, env := labRepo(t)
+
+	for _, class := range []string{"xss", "ssrf", "ssti", "xxe", "rce", "insecure-deserialization", "jwt"} {
+		name := "lab-" + class
+		if out, err := runLab(t, tbBin, dir, env, "new", name, "--class", class); err != nil {
+			t.Fatalf("new %s: %v\n%s", class, err, out)
+		}
+		if out, err := runLab(t, tbBin, dir, env, "up", name); err != nil {
+			t.Fatalf("up %s: %v\n%s", class, err, out)
+		}
+		out, err := runLab(t, tbBin, dir, env, "run", name, "--json")
+		if err != nil {
+			t.Fatalf("run %s: %v\n%s", class, err, out)
+		}
+		var v struct {
+			Attack       string `json:"attack"`
+			Defense      string `json:"defense"`
+			MatchedCheck string `json:"matched_check"`
+		}
+		if jerr := json.Unmarshal(stripNotice(out), &v); jerr != nil {
+			t.Fatalf("run %s json: %v\n%s", class, jerr, out)
+		}
+		if v.Attack != "reproduced" || v.Defense != "detected" || v.MatchedCheck == "" {
+			t.Errorf("%s: verdict = %+v, want reproduced/detected with matched_check", class, v)
+		}
+		if out, err := runLab(t, tbBin, dir, env, "down", name); err != nil {
+			t.Fatalf("down %s: %v\n%s", class, err, out)
+		}
+	}
+}
+
+// withoutPodman points PATH at a directory holding only git and sets
+// TB_LAB_PODMAN_DISABLE=1 so tb fails closed deterministically even on hosts
+// that ship /usr/bin/podman.
 func withoutPodman(t *testing.T, env []string) []string {
 	t.Helper()
 	bin := t.TempDir()
@@ -89,13 +151,13 @@ func withoutPodman(t *testing.T, env []string) []string {
 			t.Skipf("cannot stub PATH: %v", err)
 		}
 	}
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env)+2)
 	for _, e := range env {
 		if !strings.HasPrefix(e, "PATH=") {
 			out = append(out, e)
 		}
 	}
-	return append(out, "PATH="+bin)
+	return append(out, "PATH="+bin, "TB_LAB_PODMAN_DISABLE=1")
 }
 
 func TestLabUpPodmanFailsClosedCLI(t *testing.T) {
@@ -118,6 +180,10 @@ func TestLabUpPodmanFailsClosedCLI(t *testing.T) {
 	// Nothing provisioned.
 	if lst, _ := runLab(t, tbBin, dir, env, "verify", "--json"); !strings.Contains(string(lst), `"provisioned":null`) && !strings.Contains(string(lst), `"provisioned":[]`) {
 		t.Errorf("podman fail-closed must provision nothing: %s", lst)
+	}
+	// --node flag on sandbox/absent state fails clearly.
+	if out, err := runLab(t, tbBin, dir, env, "logs", "demo", "--node", "target"); err == nil || !strings.Contains(string(out), "podman tier") {
+		t.Errorf("logs --node without podman state should error clearly: err=%v out=%s", err, out)
 	}
 }
 

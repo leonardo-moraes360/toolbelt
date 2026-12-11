@@ -566,23 +566,26 @@ With `TB_GRAPH=on`, each playbook is a `playbook:<name>` graph node and every re
 
 ---
 
-### `tb lab` — Isolated red+blue labs (✓ Phase 1 sandbox tier, ADR-017)
+### `tb lab` — Isolated red+blue labs (✓ Phase 1 + Phase 2A sandbox + Phase 2B rootless Podman driver, ADR-017)
 
-Ephemeral, isolated environments that prove a red technique works **and** its paired blue check detects it, against a lab-local target — never the host, never a third party. Isolation is tiered: a single-step lab runs on the existing sandbox (Landlock, in-process pure-Go target); a multi-service topology runs on rootless Podman. Phase 1 implements the **sandbox tier**; the **Podman tier fails closed** (clear remediation) when Podman is unavailable rather than degrading isolation. Manifests live at `labs/<name>/lab.yaml` (versioned); runtime state lives outside the repo. `tb lab` shares the one-time authorized-use notice with `tb red`.
+Ephemeral, isolated environments that prove a red technique works **and** its paired blue check detects it, against a lab-local target — never the host, never a third party. Isolation is tiered: a single-step lab runs on the existing sandbox (Landlock, in-process pure-Go targets for all 8 blue-checked classes: `sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`, `rce`, `insecure-deserialization`, `jwt`); a multi-service topology runs on rootless, daemonless Podman with cgroups v2 resource caps, an `--internal` egress-deny network by default, zero host secret propagation, and guaranteed teardown + orphan detection. Both tiers **fail closed** (clear remediation) when their isolation engine is unavailable rather than degrading isolation. Manifests live at `labs/<name>/lab.yaml` (versioned); runtime state lives outside the repo. `tb lab` shares the one-time authorized-use notice with `tb red`.
 
 ```bash
 tb lab new demo --class sql-injection
+tb lab new xss-demo --class xss
 tb lab list
 tb lab status sqli
 tb lab up sqli
-tb lab up sqli --tier podman
+tb lab up sqli-podman --tier podman
 tb lab run sqli
 tb lab logs sqli
+tb lab logs sqli-podman --node target
+tb lab export sqli --to ./lab-artifacts
 tb lab down sqli
 tb lab verify
 ```
 
-`tb lab run` reports a verdict the agent can act on: `attack=reproduced|failed` and `defense=detected|missed`. The seed `labs/sqli/lab.yaml` reports `attack=reproduced defense=detected`. The Podman topology tier, cgroups resource caps, artifact export, and MCP `tb_lab_*` tools are Phase 2. See [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
+`tb lab run` reports a verdict the agent can act on: `attack=reproduced|failed` and `defense=detected|missed`. The sandbox seed `labs/sqli/lab.yaml` reports `attack=reproduced defense=detected`, and `labs/sqli-podman/` provides an auditable in-repo Containerfile seed for the multi-node rootless Podman topology. `tb lab export <name> --to <dir>` writes a scoped, secret-redacted artifact bundle (`lab.yaml`, `bundle.json`, `summary.md`, plus `verdict.json` and `logs.txt` when a run exists; refuses path traversal, symlinks, and FIFOs; `--json` emits `lab-export/1.0`). MCP exposes `tb_lab_list`, `tb_lab_status`, `tb_lab_run` (sandbox-only fail-closed), and `tb_lab_verify`; `tb stack lab` runs repository sandbox-tier labs as an opt-in stack op (skipping non-sandbox manifests, failing on `defense=missed` unless `--warn-only`, and failing closed when Landlock is unavailable). See [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
 
 ---
 
@@ -2201,9 +2204,9 @@ Unix/tcp transport and `--socket`/`--port`/`--tls-*` flags are planned; today on
 
 **Deferred tool loading (`--defer` / `TB_MCP_DEFER=1`).** Disabled by default so `tools/list` returns the complete catalog in deterministic alphabetical order. When `--defer` is passed (or `TB_MCP_DEFER=1` is set without `--defer=false`), `tools/list` exposes only the compact 6-tool bootstrap set (`tb_guard_check`, `tb_mem_list`, `tb_stack`, `tb_tools_search`, `tb_verify_run`, `tb_version`). All other registered tools remain callable through `tools/call` after discovering their names and schemas on demand via `tb_tools_search`.
 
-**Lean responses (`response_format`).** Read-heavy MCP tools (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`) accept an optional `response_format` string parameter (`"concise"` or `"detailed"`, default `"detailed"`). When omitted or `"detailed"`, the existing full JSON payload is preserved byte-for-byte. When `"concise"`, verbose metadata, raw logs, and redundant fields are stripped deterministically while preserving IDs, paths, line ranges, scores, verdicts, counts, top actionable findings, and the `v` envelope. Invalid values are rejected with a structured `error/1.0` usage error (`reason: "usage"`, `exit_code: 2`).
+**Lean responses (`response_format`).** Read-heavy MCP tools (`tb_graph_search`, `tb_graph_explain`, `tb_graph_impact`, `tb_graph_callers`, `tb_graph_deps`, `tb_mem_list`, `tb_vault_list`, `tb_vault_search`, `tb_vault_refs`, `tb_verify_run`, `tb_stack`, `tb_bus_tasks`, `tb_review`, `tb_lab_list`, `tb_lab_status`, `tb_lab_run`) accept an optional `response_format` string parameter (`"concise"` or `"detailed"`, default `"detailed"`). When omitted or `"detailed"`, the existing full JSON payload is preserved byte-for-byte. When `"concise"`, verbose metadata, raw logs, and redundant fields are stripped deterministically while preserving IDs, paths, line ranges, scores, verdicts, counts, top actionable findings, and the `v` envelope. Invalid values are rejected with a structured `error/1.0` usage error (`reason: "usage"`, `exit_code: 2`).
 
-**Tools exposed in `tools/list` / `tools/call`** (58; graph tools are listed, but calling them requires `TB_GRAPH=on`):
+**Tools exposed in `tools/list` / `tools/call`** (62; graph tools are listed, but calling them requires `TB_GRAPH=on`):
 
 | Tool | CLI parity | Notes |
 |------|------------|-------|
@@ -2215,7 +2218,8 @@ Unix/tcp transport and `--socket`/`--port`/`--tls-*` flags are planned; today on
 | `tb_review` | `tb review` | ticket/base/head/approved_sha/require_approved_sha/reviewers/standards |
 | `tb_drift` | `tb drift` | returns `{drift, has_drift, pinned_approval}` (`checked` explicit) |
 | `tb_guard_check` | `tb guard check` | `base`/`head` or `range=A..B`; `strict_fail` by default on SeverityError; `warn_only=true` opt-out |
-| `tb_stack` | `tb stack` | `ops` (array, includes `egm`, always moved to the end), `base`/`head`, `fail_fast` (boolean), `jobs` (integer), `approved_sha`/`approved_base`/`require_approved_sha`, `env`/`pass_env`, `egm_docs` (array), `strict` (boolean), `egm_mode` (`local`/`ci`), `egm_config` (absolute path, required by `ci`), `egm_allow_offline` (boolean); verify fields `ruler` (`tests`, `coverage`, `visual`, opt-in composable), `manifest`, `determinism`, `threshold`, `skip_unavailable`, `coverage_cmd`, `coverage_pattern`, `min_coverage`, `typecheck_cmd`, `no_typecheck`, `checks`, `skip_checks`, `no_checks`; returns aggregated JSON with `warn` |
+| `tb_stack` | `tb stack` | `ops` (array, includes `egm`, always moved to the end, plus experimental `seccheck` and `lab`), `base`/`head`, `fail_fast` (boolean), `jobs` (integer), `approved_sha`/`approved_base`/`require_approved_sha`, `env`/`pass_env`, `egm_docs` (array), `strict` (boolean), `egm_mode` (`local`/`ci`), `egm_config` (absolute path, required by `ci`), `egm_allow_offline` (boolean); verify fields `ruler` (`tests`, `coverage`, `visual`, opt-in composable), `manifest`, `determinism`, `threshold`, `skip_unavailable`, `coverage_cmd`, `coverage_pattern`, `min_coverage`, `typecheck_cmd`, `no_typecheck`, `checks`, `skip_checks`, `no_checks`; returns aggregated JSON with `warn` |
+| `tb_lab_list` / `tb_lab_status` / `tb_lab_run` / `tb_lab_verify` | `tb lab list\|status\|run\|verify` | `[experimental]` optional `cwd` (absolute, traversal-rejected); `tb_lab_list`/`tb_lab_status`/`tb_lab_verify` are read-only (`openWorldHint: false`); `tb_lab_run` runs sandbox-tier labs fail-closed via `ProbeSandbox` (refuses Podman or unavailable Landlock); redacts secrets; list/status/run accept `response_format` (`concise`\|`detailed`); envelopes `lab-list/1.0`, `lab-status/1.0`, `lab-run/1.0`, `lab-verify/1.0` |
 | `tb_egm_status` / `tb_egm_resolve` / `tb_egm_receipt` | `tb egm status` / `tb egm resolve` / `tb egm receipt` | optional `cwd` (absolute) and `doc`; status takes `at`/`strict`/`clean_rounds`, receipt takes `clean_rounds`, resolve takes `fix`/`decline` (arrays), `force_settle`/`reason`, `contest`/`evidence`; returns `{report, exit_code}` (receipt adds `receipt`, the written path) |
 | `tb_vault_list` / `tb_vault_show` / `tb_vault_search` / `tb_vault_links` / `tb_vault_backlinks` / `tb_vault_refs` / `tb_vault_check` / `tb_vault_new` | `tb vault …` | optional `cwd` (absolute); `note` for show/links/backlinks, `paths`/`type` for refs, `query`/`limit` for search, `type`/`tag`/`source` for list; new takes `title`, `confidence` (required), `type`, `tags`, `refs`, `dir`, `body` and always writes `source: inferred`; note text comes back inside `data` |
 | `tb_ticket_list` / `tb_ticket_show` | `tb ticket list` / `tb ticket show` | `status`, `deps` / `id`; optional arg `cwd` |
@@ -2565,7 +2569,7 @@ Every JSON document `tb` prints on stdout with `--json`, and every MCP tool resu
 | `workspace/1.0` | `tb workspace *` (a list is `{"v", "workspaces": [...]}`) |
 | `merge/1.0` | `tb merge`, `tb_merge` |
 
-Experimental commands stamp `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `bench-report/1.0`, `bench-compare/1.0`, `mem-snapshot/1.0`, `mem-retention/1.0`, `tools-search/1.0`, `merge-receipts/1.0`, and `merge-receipt/1.0` by the same rule (not frozen; `tb watchdog alerts` and `tb_watchdog_alerts` are `{"v", "alerts": [...]}`; `tb_router_status` is `router-status/1.0`; `tb tools search` and `tb_tools_search` are `tools-search/1.0`; `tb merge receipts list` is `merge-receipts/1.0`; `tb merge receipts show` is `merge-receipt/1.0`); the bus, egm, vault, red, blue and lab outputs are not stamped yet. Envelopes that already carried a `v` keep it at their own version (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
+Experimental commands stamp `board/1.0`, `router/1.0`, `router-status/1.0`, `watchdog/1.0`, `watchdog-alerts/1.0`, `bench-report/1.0`, `bench-compare/1.0`, `mem-snapshot/1.0`, `mem-retention/1.0`, `tools-search/1.0`, `merge-receipts/1.0`, `merge-receipt/1.0`, `lab-export/1.0`, `lab-list/1.0`, `lab-status/1.0`, `lab-run/1.0`, and `lab-verify/1.0` by the same rule (not frozen; `tb watchdog alerts` and `tb_watchdog_alerts` are `{"v", "alerts": [...]}`; `tb_router_status` is `router-status/1.0`; `tb tools search` and `tb_tools_search` are `tools-search/1.0`; `tb merge receipts list` is `merge-receipts/1.0`; `tb merge receipts show` is `merge-receipt/1.0`; `tb lab export` is `lab-export/1.0`; `tb_lab_*` tools stamp `lab-list/1.0`, `lab-status/1.0`, `lab-run/1.0`, `lab-verify/1.0`); the bus, egm, vault, red, blue and remaining CLI lab outputs are not stamped yet. Envelopes that already carried a `v` keep it at their own version (`bus/0.1`, `bus-wake/0.1`, `bus-discover/0.1`, `router-task/0.1`, `egm-source-drift/0.2`, `egm-draft/0.1`, `egm-brainstorm/0.1`).
 
 On-disk files use an integer `version` instead: `.toolbelt/graph.json` (derived cache: a file without `version` or with another one is discarded and rebuilt by the next `tb graph index`, or reported `stale: true` over MCP) and `.toolbelt/tickets/TKT-*.yaml` (optional `version: 1`, absent means 1; a newer version is refused, never rewritten: because tickets are loaded together, one ticket with a newer version makes every ticket command that scans the directory fail, with an error naming the file and its version, until `tb` is upgraded).
 

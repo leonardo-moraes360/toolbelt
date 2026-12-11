@@ -43,6 +43,9 @@ func ManifestPath(root, name string) string {
 
 // Load reads and validates labs/<name>/lab.yaml under root.
 func Load(root, name string) (*Lab, error) {
+	if !ValidName(name) {
+		return nil, fmt.Errorf("invalid lab name %q", name)
+	}
 	data, err := os.ReadFile(ManifestPath(root, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("lab %q not found (expected %s)", name, ManifestPath(root, name))
@@ -64,6 +67,9 @@ func Load(root, name string) (*Lab, error) {
 // regardless of whether it parses. Used to tell a true orphan (no manifest)
 // from a lab whose manifest merely fails to load.
 func ManifestExists(root, name string) bool {
+	if !ValidName(name) {
+		return false
+	}
 	_, err := os.Stat(ManifestPath(root, name))
 	return err == nil
 }
@@ -93,9 +99,14 @@ func List(root string) ([]string, error) {
 // State is the ephemeral runtime record of a provisioned lab. It lives outside
 // the repo (private state), never versioned.
 type State struct {
-	Name          string    `json:"name"`
-	Tier          Tier      `json:"tier"`
-	ProvisionedAt time.Time `json:"provisioned_at"`
+	Name          string            `json:"name"`
+	Tier          Tier              `json:"tier"`
+	ProvisionedAt time.Time         `json:"provisioned_at"`
+	Network       string            `json:"network,omitempty"`
+	Egress        Egress            `json:"egress,omitempty"`
+	EgressAllow   []string          `json:"egress_allow,omitempty"`
+	Nodes         map[string]string `json:"nodes,omitempty"`
+	Limits        *Limits           `json:"limits,omitempty"`
 	// LastVerdict is the most recent run's result, surfaced by `tb lab logs`.
 	LastVerdict *Verdict `json:"last_verdict,omitempty"`
 }
@@ -175,10 +186,19 @@ func WriteState(root string, s *State) error {
 }
 
 // ReadState returns a provisioned lab's state, or (nil, nil) when it is down.
+// It refuses symlinks and non-regular files (such as FIFOs or devices) in the
+// state directory before reading.
 func ReadState(root, name string) (*State, error) {
 	path, err := statePath(root, name)
 	if err != nil {
 		return nil, err
+	}
+	exists, err := checkSafeStateFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, nil
 	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -192,6 +212,42 @@ func ReadState(root, name string) (*State, error) {
 		return nil, fmt.Errorf("lab state %q: %w", name, err)
 	}
 	return &s, nil
+}
+
+func checkSafeStateFile(path string) (bool, error) {
+	dir := filepath.Dir(path)
+	fiDir, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fiDir.Mode()&os.ModeSymlink != 0 || !fiDir.IsDir() {
+		return false, fmt.Errorf("invalid_path: lab state dir %s must be a real directory", dir)
+	}
+	canonicalDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false, fmt.Errorf("invalid_path: %w", err)
+	}
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return false, fmt.Errorf("invalid_path: lab state %s must be a regular file", path)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, fmt.Errorf("invalid_path: %w", err)
+	}
+	if filepath.Dir(resolved) != canonicalDir {
+		return false, fmt.Errorf("invalid_path: lab state %s resolves outside state dir", path)
+	}
+	return true, nil
 }
 
 // RemoveState tears down a lab's runtime state. It is idempotent: removing an
@@ -229,4 +285,58 @@ func Provisioned(root string) ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+// VerifyReport summarizes live runtime state vs. manifests under a repo root,
+// and optionally Podman orphan resources when Podman is checked.
+type VerifyReport struct {
+	Provisioned   []string       `json:"provisioned"`
+	Orphans       []string       `json:"orphans"`
+	Invalid       []string       `json:"invalid"`
+	PodmanChecked bool           `json:"podman_checked,omitempty"`
+	PodmanOrphans []PodmanOrphan `json:"podman_orphans,omitempty"`
+	Clean         bool           `json:"clean"`
+}
+
+// MergePodman folds a PodmanVerifyReport into the report and recomputes Clean.
+func (r *VerifyReport) MergePodman(p *PodmanVerifyReport) {
+	if p == nil || !p.Checked {
+		return
+	}
+	r.PodmanChecked = true
+	if len(p.Orphans) > 0 {
+		r.PodmanOrphans = p.Orphans
+		r.Clean = false
+	}
+}
+
+// Verify audits provisioned lab state against manifests under root.
+func Verify(root string) (*VerifyReport, error) {
+	provisioned, err := Provisioned(root)
+	if err != nil {
+		return nil, err
+	}
+	rep := &VerifyReport{
+		Provisioned: nonNilSlice(provisioned),
+		Orphans:     []string{},
+		Invalid:     []string{},
+	}
+	for _, n := range provisioned {
+		if !ManifestExists(root, n) {
+			rep.Orphans = append(rep.Orphans, n)
+			continue
+		}
+		if _, err := Load(root, n); err != nil {
+			rep.Invalid = append(rep.Invalid, n)
+		}
+	}
+	rep.Clean = len(rep.Orphans) == 0 && len(rep.Invalid) == 0
+	return rep, nil
+}
+
+func nonNilSlice(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
 }

@@ -2,13 +2,34 @@ package lab
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/sandbox"
 )
+
+// EnvPodmanDisable forces the Podman probe to fail closed when set to "1"
+// (used by tests and sandbox-only environments).
+const EnvPodmanDisable = "TB_LAB_PODMAN_DISABLE"
+
+// podmanCandidates are fixed system directories checked before PATH so
+// subprocess resolution does not rely on a writable PATH entry (Sonar go:S4036).
+var podmanCandidates = []string{
+	"/usr/bin/podman",
+	"/bin/podman",
+	"/usr/local/bin/podman",
+	"/opt/homebrew/bin/podman",
+}
+
+// requiredCgroupControllers lists the cgroups v2 controllers required to
+// enforce per-node resource caps (A6: --cpus, --memory, --pids-limit).
+var requiredCgroupControllers = []string{"cpu", "memory", "pids"}
 
 // Availability reports whether a tier can run here and, when it cannot, a
 // specific remediation the caller surfaces instead of degrading isolation.
@@ -51,31 +72,115 @@ func ProbePodman() Availability {
 	return podmanProbe()
 }
 
+// resolvePodmanBin locates the podman executable, checking fixed system paths
+// before falling back to PATH.
+func resolvePodmanBin() (string, error) {
+	if os.Getenv(EnvPodmanDisable) == "1" {
+		return "", fmt.Errorf("podman disabled via %s=1", EnvPodmanDisable)
+	}
+	for _, p := range podmanCandidates {
+		fi, err := os.Stat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if runtime.GOOS == "windows" || fi.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	p, err := exec.LookPath("podman")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(p)
+}
+
+type podmanInfoPayload struct {
+	Host struct {
+		CgroupVersion     string   `json:"cgroupVersion"`
+		CgroupsVersion    string   `json:"cgroupsVersion"`
+		CgroupControllers []string `json:"cgroupControllers"`
+		Security          struct {
+			Rootless bool `json:"rootless"`
+		} `json:"security"`
+	} `json:"host"`
+}
+
 func probePodmanReal() Availability {
 	a := Availability{Tier: TierPodman}
-	bin, err := exec.LookPath("podman")
+	if os.Getenv(EnvPodmanDisable) == "1" {
+		a.Remediation = "Podman tier is disabled via " + EnvPodmanDisable + "=1; " +
+			"unset it to enable rootless Podman, or use --tier sandbox"
+		return a
+	}
+	bin, err := resolvePodmanBin()
 	if err != nil {
-		a.Remediation = "podman not found on PATH; install rootless Podman (https://podman.io) " +
+		a.Remediation = "podman not found in system paths or PATH; install rootless Podman (https://podman.io) " +
 			"to run a topology lab, or use --tier sandbox for a single-step lab"
 		return a
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// `podman info` confirms the binary is usable and rootless. We do not trust
-	// a mere binary on PATH: a broken or root-only install must fail closed.
-	out, err := exec.CommandContext(ctx, bin, "info", "--format", "{{.Host.Security.Rootless}}").CombinedOutput()
+	return probePodmanWithRunner(ctx, &execPodmanRunner{bin: bin})
+}
+
+// probePodmanWithRunner runs `podman info --format json` via r and verifies
+// rootless execution (A7) and cgroups v2 controller delegation (A6).
+func probePodmanWithRunner(ctx context.Context, r podmanRunner) Availability {
+	a := Availability{Tier: TierPodman}
+	stdout, stderr, err := r.Run(ctx, "info", "--format", "json")
 	if err != nil {
-		a.Remediation = "`podman info` failed (" + firstLine(string(out)) + "); " +
+		detail := firstLine(string(stderr))
+		if detail == "" {
+			detail = firstLine(string(stdout))
+		}
+		if detail == "" {
+			detail = err.Error()
+		}
+		a.Remediation = "`podman info` failed (" + detail + "); " +
 			"ensure rootless Podman is configured, or use --tier sandbox"
 		return a
 	}
-	if strings.TrimSpace(string(out)) != "true" {
-		a.Remediation = "Podman is not running rootless; tb lab requires rootless, daemonless Podman. " +
+	var info podmanInfoPayload
+	if err := json.Unmarshal(stdout, &info); err != nil {
+		a.Remediation = "`podman info --format json` returned invalid JSON (" + err.Error() + "); " +
+			"upgrade or reconfigure rootless Podman, or use --tier sandbox"
+		return a
+	}
+	if !info.Host.Security.Rootless {
+		a.Remediation = "Podman is not running rootless; tb lab requires rootless, daemonless Podman (A7). " +
 			"Configure rootless Podman, or use --tier sandbox"
+		return a
+	}
+	cgVer := info.Host.CgroupVersion
+	if cgVer == "" {
+		cgVer = info.Host.CgroupsVersion
+	}
+	if cgVer != "v2" {
+		a.Remediation = fmt.Sprintf("Podman cgroups version is %q, require v2 for per-node resource caps (A6); "+
+			"enable unified cgroups v2, or use --tier sandbox", cgVer)
+		return a
+	}
+	if missing := missingCgroupControllers(info.Host.CgroupControllers); len(missing) > 0 {
+		a.Remediation = "cgroups v2 controller delegation incomplete (missing: " + strings.Join(missing, ", ") + "); " +
+			"delegate cpu, memory, and pids to user sessions (systemd Delegate=yes), or use --tier sandbox"
 		return a
 	}
 	a.Available = true
 	return a
+}
+
+func missingCgroupControllers(have []string) []string {
+	present := make(map[string]bool, len(have))
+	for _, c := range have {
+		present[strings.TrimSpace(c)] = true
+	}
+	var missing []string
+	for _, req := range requiredCgroupControllers {
+		if !present[req] {
+			missing = append(missing, req)
+		}
+	}
+	return missing
 }
 
 func firstLine(s string) string {
