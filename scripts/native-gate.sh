@@ -70,10 +70,11 @@ trace() {
   local log
   log="$(mktemp)"
   # Signals are not I/O, and the Go runtime sends itself SIGURG
-  # (preemption) at random points; strace -f can also emit an orphan "???"
-  # line when a Go runtime thread exits mid-syscall: leave both out of the trace.
+  # (preemption) at random points; strace -f can also emit "???(...)" / "???"
+  # lines (before sed strips "(...") when a thread exits mid-syscall (ESRCH),
+  # and "<... resumed>" continuations: leave all of them out of the trace.
   strace -f -qq -e trace=%file,%network -e signal=none -o "$log" "$1" version >/dev/null 2>&1
-  grep -Ev '^([0-9]+ +)?(--- SIG|\+\+\+ |\?\?\?$)' "$log" | sed -E 's/^[0-9]+ +//; s/\([^"]*"([^"]*)".*/ \1/; s/\(.*//' |
+  grep -Ev '^([0-9]+ +)?(--- SIG|\+\+\+ |\?\?\?([ (]|$)|<\.\.\. )' "$log" | sed -E 's/^[0-9]+ +//; s/\([^"]*"([^"]*)".*/ \1/; s/\(.*//' |
     awk '!(/^execve / && !launch++)' |
     grep -Ev '(/etc/ld\.so|/lib(32|64)?/|/usr/lib(32|64)?/|/proc/self/exe| /dev/null)' | LC_ALL=C sort -u || true
   rm -f "$log"
