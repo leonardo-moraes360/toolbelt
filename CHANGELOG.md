@@ -9,14 +9,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.7] - 2026-12-11
+
 ### Added
-- `tb egm`: configurable living/append-only source policy (`egm.living_docs`, user-only under R34, default `["docs/campo/**", "CHANGELOG.md"]`, plus opt-in YAML frontmatter `egm: living` / `append_only: true` and header markers `<!-- tb:egm-living -->` / `<!-- tb:egm-append-only -->` on non-gated Markdown files) so appending to living logs no longer forces perpetual `STALE` or false drift on citing specs while preserving full hash/drift coverage for specs, ADRs and code sources (dogfood #39)
-- `tb egm`: additive `--clean-rounds` flag on `review`, `loop next`, `status` and `receipt` (plus `clean_rounds` on MCP `tb_egm_status` and `tb_egm_receipt`) for configuring `clean_rounds: 1` when desired (default remains `2`), and `egm.post_round_1: focused` policy (repo can only harden `focused` → `all`) to skip untouched-range reviewers that already completed in the current cycle without coverage downgrade after round 1 when the document changed
-- `tb egm`: `<!-- tb:egm-planned -->` inline and `:start`/`:end` block markers for planned paths in pre-implementation specs
+- `tb doctor`, `verify.require_env` & `tb init` ergonomics: `tb doctor` (`--json`) checks repository health across `git`, `config` (including SemVer 2.0.0 `min_version` validation), `version`, `verify_toolchain`, `verify_env`, `invariants`, `sandbox`, and `mcp`; `verify.require_env` enforces required environment variables against the allowlist/pass policy before verify runs, with optional `kind: path|exec` checks and redacted `hint` guidance; `tb init` gains `--register-mcp` (`.mcp.json` registration), `--import-agents` (rule import from agent policy docs), and `--claude-hook` (`.claude/hooks/ensure-tb.sh` installer) (#202, #216, #223, #225)
+- Worktree mode & verification observability: opt-in `--worktree` across `tb guard check`, `tb verify run`, `tb review`, `tb drift`, `tb stack` (and MCP `tb_guard_check`, `tb_verify_run`, `tb_stack`) evaluates staged, unstaged, and untracked changes while keeping `.toolbelt/guard.yaml` and `.toolbelt/config.yaml` anchored to `--base`; `tb verify run --json` reports per-step `steps`, `duration_ms`, and `counts`; `tb stack` flags `worktree_dirty` on uncommitted trees without `--worktree`; `tb guard` supports `// tb:env-skip` annotations and auditable `guard.allow_test_deletion` rules anchored to the committed base ref (or user config) (#204, #223, #224)
+- `tb bus`, `tb router` & harness resilience:
+  - Bus ergonomics & coordination: `tb bus invite --name` prints the bound agent name and `tb bus join` defaults to it while auto-detecting existing `0600` wake files (#201); new `tb bus tasks` / `tb_bus_tasks`, `tb bus channel close`, `tb bus channel list --open`, `tb bus release` / `tb_bus_release`, `--dep` dependency enforcement, `--path` overlap detection, and `version_drift` checks (SQLite store schema v4→v5) (#207, #225)
+  - Router: logical model tiers (`router.tiers.{cheap,standard,strong}`, trusted-config only), `outcome.json` spend accounting, scope-disjoint wave scheduling (#205), and advisory `waste_loop` watchdog (`WasteWatchdog`, `router.waste_threshold`) (#216)
+  - Harness (`tb bus run`): persistent `claude` `stream-json` session mode, quota guard, silence watchdog, and `rest_review` (#206)
+- Vault Phase B, Graph C6 & ontology:
+  - `tb vault`: `orphan_note` detection, `[[inv:<id>]]` invariant links, `refs:` resolution with anti-symlink checks, `tb vault refs` / `tb_vault_refs`, and `vault_decisions` awareness in `tb review` / `tb drift` (#209)
+  - Graph C6 & function-level vectors: 1-based inclusive `start_line`/`end_line` on `graph.Node`, receiver-qualified Go method IDs and `NodeClass` type nodes (`graph.json` v2→v3), and function/method/type/section-aligned vector chunking (`vectorVersion` 1→2, auto-rebuilt on `--vectors`) (#210)
+  - Ontology & skills: vault `type: concept` notes with alias expansion, `EdgeSchema`/`LintEdges` edge linter (#211), and `NodeSkill` indexing for local human skills and agent policy docs (#216)
+- Context engineering, hybrid compaction & lean MCP:
+  - MCP `response_format` (`concise`|`detailed`, default `detailed`) on read-heavy tools, pure-Go BM25 catalog search (`tb tools search` / `tb_tools_search`), and opt-in `tb mcp --defer` / `TB_MCP_DEFER` deferred tool discovery (#215)
+  - Hybrid compaction commands `tb mem snapshot` / `tb_mem_snapshot` and `tb mem retention` / `tb_mem_retention` (#217)
+- `tb bench` statistical rigor & anti-cheat: `pass^k`, Wilson confidence intervals, Welch t-test, Pareto frontier, core KPIs, and matched-rigor CMA evaluation (#213); `--impossible` anti-cheat benchmark mode with 4 pure-Go fixtures (#214)
+- `tb egm`: configurable living/append-only source policy (`egm.living_docs`, user-only under R34, default `["docs/campo/**", "CHANGELOG.md"]`, plus opt-in YAML frontmatter `egm: living` / `append_only: true` and header markers `<!-- tb:egm-living -->` / `<!-- tb:egm-append-only -->` on non-gated Markdown files) so appending to living logs no longer forces perpetual `STALE` or false drift on citing specs while preserving full hash/drift coverage for specs, ADRs and code sources (dogfood #39, #218)
+- `tb egm`: additive `--clean-rounds` flag on `review`, `loop next`, `status` and `receipt` (plus `clean_rounds` on MCP `tb_egm_status` and `tb_egm_receipt`) for configuring `clean_rounds: 1` when desired (default remains `2`), and `egm.post_round_1: focused` policy (repo can only harden `focused` → `all`) to skip untouched-range reviewers that already completed in the current cycle without coverage downgrade after round 1 when the document changed (#218)
+- `tb egm`: `<!-- tb:egm-planned -->` inline and `:start`/`:end` block markers for planned paths in pre-implementation specs (#218)
+- `tb merge` Phase C: `--verify` post-merge verification gate, additional deterministic semantic rules (`js_imports`, `py_imports`, `rust_imports`, `append_both`), and `tb merge receipts` (`list`, `show`) CLI (#219)
+- Deterministic visual ruler: `determinism.yaml` runtime controls, base-ref-anchored anti-cheat masks, WCAG 2.2 contrast checks, and `tests,coverage,visual` ruler composition across `tb verify`, `tb stack`, and MCP (#220)
+- `tb lab` Phase 2: 7 new pure-Go AppSec scenarios (`deser`, `jwt`, `rce`, `ssrf`, `ssti`, `xss`, `xxe`), `tb lab export`, MCP `tb_lab_list`/`tb_lab_run`/`tb_lab_status`/`tb_lab_verify`, and `tb stack lab` (#221); rootless Podman multi-node driver with cgroups v2 probe, egress-deny isolation, and `labs/sqli-podman/` Containerfile seed (#222)
+
+### Changed
+- `tb guard`: `test_skip` scans only diff-added lines so pre-existing skips in moved or modified test files are not re-reported (#204); base/head diffing supports `merge-base` and three-dot `A...B` ranges (#224)
+- `tb graph`: `tb graph search` dampens PT/EN documentation-noise terms so code nodes outrank prose, and `tb graph impact` defaults to the current git diff when no explicit target is given (#211)
+- `tb review` / `tb drift`: hardened `rd.md` parser with `declared_scope` extraction and structured `warnings` (#224)
+- Dependencies: `modernc.org/sqlite` 1.62.0 → 1.63.0 (#197) and GitHub Actions workflow pins (#200)
 
 ### Fixed
-- `tb egm`: `plan-files-listed` now reads every `File`/`Action` table in `DetailedRange` (not only the first), and `refs-exist` ignores vault internal artifacts (`.obsidian/`, `.trash/`) plus planned directory subtrees, globs and sibling package `testdata/` from `Create` rows (dogfood #41)
-- `tb egm`: pure-Go lineage matching (`internal/egm/match.go`) now splits CamelCase identifiers, expands PT/EN function stopwords and combines stemmed tokens with extracted code/ID entities, cutting paraphrase miss rate on the R0 corpus from 24.1% to 17.2% while holding wrong merges at 3.1% (dogfood #31, #34)
+- `tb egm`: `plan-files-listed` now reads every `File`/`Action` table in `DetailedRange` (not only the first), and `refs-exist` ignores vault internal artifacts (`.obsidian/`, `.trash/`) plus planned directory subtrees, globs and sibling package `testdata/` from `Create` rows (dogfood #41, #218)
+- `tb egm`: pure-Go lineage matching (`internal/egm/match.go`) now splits CamelCase identifiers, expands PT/EN function stopwords and combines stemmed tokens with extracted code/ID entities, cutting paraphrase miss rate on the R0 corpus from 24.1% to 17.2% while holding wrong merges at 3.1% (dogfood #31, #34, #218)
+- `tb version` / `tb doctor`: untagged `0.0.0` Go pseudo-versions are treated as `dev` builds rather than failing `min_version` checks (#225)
+- Tests & release gate: replaced fixed sleep windows in `internal/busrun` tests with condition polling to eliminate `-race` flakes (#212), and hardened `scripts/native-gate.sh` to filter orphan `???` lines emitted by `strace -f` when a Go runtime thread exits mid-syscall
+
+### Security
+- MCP `tb_verify_run` and `tb_stack`: verification commands now run under fail-closed Linux Landlock confinement and restrict `env.pass` to trusted config via `TrustedEnvPassOnly` (#203, #220)
+- `tb vault` & `tb mem`: `refs:` resolution checks intermediate symlinks and redacts output (#209); `tb mem snapshot --save` and `tb_mem_retention` refuse symlink targets and confine MCP file reads (#217)
+- `tb init --claude-hook`: `.claude/hooks/ensure-tb.sh` verifies release archive SHA-256 digests against `checksums.txt` with fail-closed SemVer validation (#225)
+
+### Docs
+- Synchronized primary research notes (`docs/pesquisa/achados.md`, `fontes-primarias.md`, `mcp-sinais-m8ven.md`, `paperclip.md`) and reconciled ADR-001, ADR-014, and ADR-015 drift in English and pt-BR (#208)
 
 ## [1.0.0-rc.6] - 2026-11-28
 
