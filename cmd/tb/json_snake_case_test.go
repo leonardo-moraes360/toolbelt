@@ -221,6 +221,19 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			BuildPassed:   true,
 			VisiblePassed: true,
 			MissingEnv:    []string{"PAPRIKA_CHROMIUM"},
+			Checks: []verify.CheckResult{{
+				Name:       "e2e",
+				Passed:     true,
+				DurationMs: 120,
+				Counts:     &verify.TestCounts{Passed: 5, Failed: 0, Skipped: 1, Total: 6},
+			}},
+			Steps: []verify.StepOutcome{{
+				Name:       "visible",
+				Ran:        true,
+				Passed:     true,
+				DurationMs: 42,
+				Counts:     &verify.TestCounts{Passed: 3, Failed: 0, Skipped: 0, Total: 3},
+			}},
 		},
 		&verify.VisualReport{
 			Verdict:   verify.VerdictFail,

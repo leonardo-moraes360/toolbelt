@@ -132,7 +132,7 @@ func mergeFileConfig(cfg *Config, vc *config.VerifyConfig) {
 		cfg.Checks = append([]config.VerifyCheck(nil), vc.Checks...)
 	}
 	if len(vc.RequireEnv) > 0 {
-		cfg.RequireEnv = append([]string(nil), vc.RequireEnv...)
+		cfg.RequireEnv = append([]config.RequireEnvSpec(nil), vc.RequireEnv...)
 	}
 }
 

@@ -16,6 +16,27 @@
   "lint_passed": false,
   "lint_ran": false,
   "reason": "deterministic failure (identical across iterations 1 and 2): verify.hidden_test_cmd failed: --- FAIL: TestHidden",
+  "steps": [
+    {
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "visible",
+      "passed": true,
+      "ran": true
+    },
+    {
+      "counts": {
+        "failed": 1,
+        "passed": 0,
+        "skipped": 0,
+        "total": 1
+      },
+      "duration_ms": "\u003cduration_ms\u003e",
+      "name": "hidden",
+      "passed": false,
+      "ran": true,
+      "reason": "verify.hidden_test_cmd failed: --- FAIL: TestHidden"
+    }
+  ],
   "verdict": "ESCALATE",
   "visible_passed": true,
   "workdir": "\u003cworkdir\u003e"

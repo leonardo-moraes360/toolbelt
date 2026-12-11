@@ -431,7 +431,14 @@ func TestUnknownKeysDedupAcrossPathSpellings(t *testing.T) {
 }
 
 func TestVerifyRequireEnvIsKnownKey(t *testing.T) {
-	data := []byte("verify:\n  test_cmd: go test ./...\n  require_env:\n    - PAPRIKA_CHROMIUM\n    - CUSTOM_TOOL\n")
+	data := []byte(`verify:
+  test_cmd: go test ./...
+  require_env:
+    - PAPRIKA_CHROMIUM
+    - name: CUSTOM_TOOL
+      kind: exec
+      hint: "export CUSTOM_TOOL=/usr/bin/tool"
+`)
 	if got := UnknownKeys(data); len(got) != 0 {
 		t.Fatalf("UnknownKeys reported verify.require_env: %v", got)
 	}
@@ -444,8 +451,38 @@ func TestVerifyRequireEnvIsKnownKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Verify.RequireEnv) != 2 || cfg.Verify.RequireEnv[0] != "PAPRIKA_CHROMIUM" || cfg.Verify.RequireEnv[1] != "CUSTOM_TOOL" {
-		t.Fatalf("RequireEnv = %v, want [PAPRIKA_CHROMIUM CUSTOM_TOOL]", cfg.Verify.RequireEnv)
+	want := []RequireEnvSpec{
+		{Name: "PAPRIKA_CHROMIUM"},
+		{Name: "CUSTOM_TOOL", Kind: RequireEnvExec, Hint: "export CUSTOM_TOOL=/usr/bin/tool"},
+	}
+	if len(cfg.Verify.RequireEnv) != len(want) || cfg.Verify.RequireEnv[0] != want[0] || cfg.Verify.RequireEnv[1] != want[1] {
+		t.Fatalf("RequireEnv = %+v, want %+v", cfg.Verify.RequireEnv, want)
+	}
+	out, err := yaml.Marshal(&cfg.Verify)
+	if err != nil {
+		t.Fatalf("yaml.Marshal: %v", err)
+	}
+	if !strings.Contains(string(out), "- PAPRIKA_CHROMIUM") || !strings.Contains(string(out), "kind: exec") {
+		t.Fatalf("round-trip YAML unexpected:\n%s", out)
+	}
+	var roundTrip VerifyConfig
+	if err := yaml.Unmarshal(out, &roundTrip); err != nil {
+		t.Fatalf("round-trip Unmarshal: %v", err)
+	}
+	if len(roundTrip.RequireEnv) != len(want) || roundTrip.RequireEnv[0] != want[0] || roundTrip.RequireEnv[1] != want[1] {
+		t.Fatalf("roundTrip RequireEnv = %+v, want %+v", roundTrip.RequireEnv, want)
+	}
+}
+
+func TestRequireEnvSpecRejectsInvalidYAML(t *testing.T) {
+	for _, raw := range []string{
+		"verify:\n  require_env:\n    - [nested, seq]\n",
+		"verify:\n  require_env:\n    - name: [not, a, string]\n",
+	} {
+		var cfg Config
+		if err := yaml.Unmarshal([]byte(raw), &cfg); err == nil {
+			t.Errorf("expected error for YAML:\n%s", raw)
+		}
 	}
 }
 

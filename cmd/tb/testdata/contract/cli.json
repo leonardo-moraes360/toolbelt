@@ -2430,6 +2430,11 @@
           "name": "typecheck-cmd",
           "type": "string",
           "default": ""
+        },
+        {
+          "name": "worktree",
+          "type": "bool",
+          "default": "false"
         }
       ]
     },

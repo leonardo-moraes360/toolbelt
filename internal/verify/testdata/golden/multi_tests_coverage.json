@@ -30,6 +30,14 @@
       "iterations": 1,
       "lint_passed": false,
       "lint_ran": false,
+      "steps": [
+        {
+          "duration_ms": "\u003cduration_ms\u003e",
+          "name": "visible",
+          "passed": true,
+          "ran": true
+        }
+      ],
       "verdict": "PASS",
       "visible_passed": true,
       "workdir": "\u003cworkdir\u003e"

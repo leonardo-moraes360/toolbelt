@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +15,27 @@ import (
 )
 
 func TestValidateRequireEnv(t *testing.T) {
-	if err := ValidateRequireEnv([]string{"PAPRIKA_CHROMIUM", "FOO_1", "_BAR"}); err != nil {
+	valid := []config.RequireEnvSpec{
+		{Name: "PAPRIKA_CHROMIUM"},
+		{Name: "FOO_1", Kind: config.RequireEnvPath, Hint: "set FOO_1"},
+		{Name: "_BAR", Kind: config.RequireEnvExec, Hint: "export _BAR=$(which tool)"},
+		{Name: "BAZ", Kind: config.RequireEnvNonEmpty},
+	}
+	if err := ValidateRequireEnv(valid); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	for _, bad := range []string{"", " ", "FOO=bar", "123BAD", "FOO-BAR", "FOO\nBAR"} {
-		if err := ValidateRequireEnv([]string{bad}); err == nil {
-			t.Errorf("ValidateRequireEnv(%q) = nil, want error", bad)
+	invalid := []config.RequireEnvSpec{
+		{Name: ""},
+		{Name: " "},
+		{Name: "FOO=bar"},
+		{Name: "123BAD"},
+		{Name: "FOO-BAR"},
+		{Name: "FOO\nBAR"},
+		{Name: "GOOD_NAME", Kind: "bogus"},
+	}
+	for _, bad := range invalid {
+		if err := ValidateRequireEnv([]config.RequireEnvSpec{bad}); err == nil {
+			t.Errorf("ValidateRequireEnv(%+v) = nil, want error", bad)
 		}
 	}
 }
@@ -36,7 +52,7 @@ func TestCheckRequireEnvClassifiesWithoutLeakingValues(t *testing.T) {
 	}
 
 	rep := CheckRequireEnv(
-		[]string{"PAPRIKA_CHROMIUM", "MY_CUSTOM_VAR", "MY_API_KEY", "MISSING_VAR", "EMPTY_VAR"},
+		config.RequireEnvSpecs("PAPRIKA_CHROMIUM", "MY_CUSTOM_VAR", "MY_API_KEY", "MISSING_VAR", "EMPTY_VAR"),
 		environ,
 		execenv.Options{Allow: []string{"PAPRIKA_CHROMIUM"}},
 	)
@@ -69,12 +85,64 @@ func TestCheckRequireEnvClassifiesWithoutLeakingValues(t *testing.T) {
 
 	// Passing MY_API_KEY via Pass and MY_CUSTOM_VAR via Allow satisfies all set vars.
 	rep2 := CheckRequireEnv(
-		[]string{"PAPRIKA_CHROMIUM", "MY_CUSTOM_VAR", "MY_API_KEY"},
+		config.RequireEnvSpecs("PAPRIKA_CHROMIUM", "MY_CUSTOM_VAR", "MY_API_KEY"),
 		environ,
 		execenv.Options{Allow: []string{"PAPRIKA_CHROMIUM", "MY_CUSTOM_VAR"}, Pass: []string{"MY_API_KEY"}},
 	)
 	if !rep2.OK() {
 		t.Fatalf("expected OK, got %+v (%s)", rep2, rep2.FormatError())
+	}
+}
+
+func TestCheckRequireEnvPathAndExecKindsWithHints(t *testing.T) {
+	dir := t.TempDir()
+	dataFile := filepath.Join(dir, "data.txt")
+	if err := os.WriteFile(dataFile, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	execFile := filepath.Join(dir, "bin-tool")
+	if err := os.WriteFile(execFile, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missingPath := filepath.Join(dir, "secret-missing-path-canary")
+
+	// Duplicate entry: bare PAPRIKA_CHROMIUM followed by exec + hint must merge to exec + hint.
+	specs := []config.RequireEnvSpec{
+		{Name: "EXEC_OK", Kind: config.RequireEnvExec},
+		{Name: "PATH_OK", Kind: config.RequireEnvPath},
+		{Name: "PATH_BAD", Kind: config.RequireEnvPath, Hint: "set PATH_BAD (never leak ghp_12345678901234567890123456)"},
+		{Name: "EXEC_DIR"},
+		{Name: "EXEC_DIR", Kind: config.RequireEnvExec, Hint: "export EXEC_DIR=$(which chromium)"},
+		{Name: "EXEC_NONEXEC", Kind: config.RequireEnvExec},
+	}
+	environ := []string{
+		"EXEC_OK=" + execFile,
+		"PATH_OK=" + dataFile,
+		"PATH_BAD=" + missingPath,
+		"EXEC_DIR=" + dir,
+		"EXEC_NONEXEC=" + dataFile,
+	}
+	allow := []string{"EXEC_OK", "PATH_OK", "PATH_BAD", "EXEC_DIR", "EXEC_NONEXEC"}
+	rep := CheckRequireEnv(specs, environ, execenv.Options{Allow: allow})
+	if rep.OK() {
+		t.Fatalf("expected failure, got %+v", rep)
+	}
+	if !reflect.DeepEqual(rep.InvalidPath, []string{"PATH_BAD"}) {
+		t.Errorf("InvalidPath = %v, want [PATH_BAD]", rep.InvalidPath)
+	}
+	wantInvalidExec := []string{"EXEC_DIR", "EXEC_NONEXEC"}
+	if runtime.GOOS == "windows" {
+		wantInvalidExec = []string{"EXEC_DIR"}
+	}
+	if !reflect.DeepEqual(rep.InvalidExec, wantInvalidExec) {
+		t.Errorf("InvalidExec = %v, want %v", rep.InvalidExec, wantInvalidExec)
+	}
+	msg := rep.FormatError()
+	if strings.Contains(msg, missingPath) || strings.Contains(msg, "ghp_12345678901234567890123456") {
+		t.Fatalf("FormatError leaked path or secret: %s", msg)
+	}
+	if !strings.Contains(msg, "export EXEC_DIR=$(which chromium)") || !strings.Contains(msg, "[REDACTED]") {
+		t.Fatalf("FormatError missing expected hint/redaction: %s", msg)
 	}
 }
 
@@ -87,7 +155,7 @@ func TestRunFailsFastOnMissingRequireEnv(t *testing.T) {
 	cfg.HeadRef = "HEAD"
 	cfg.BuildCmd = "touch " + marker
 	cfg.VisibleTest = "touch " + marker
-	cfg.RequireEnv = []string{"TB_TEST_MISSING_REQ_ENV_XYZ"}
+	cfg.RequireEnv = config.RequireEnvSpecs("TB_TEST_MISSING_REQ_ENV_XYZ")
 	cfg.Timeout = 10 * time.Second
 
 	res, err := Run(context.Background(), &cfg)
@@ -111,6 +179,45 @@ func TestRunFailsFastOnMissingRequireEnv(t *testing.T) {
 	}
 }
 
+func TestRunFailsFastOnInvalidExecRequireEnvWithHint(t *testing.T) {
+	dir := goldenRepo(t)
+	marker := filepath.Join(dir, "should-not-run-exec")
+	missingBin := filepath.Join(dir, "no-such-chromium-canary")
+	t.Setenv("TB_TEST_CHROMIUM_BIN", missingBin)
+
+	cfg := DefaultConfig(dir)
+	cfg.BaseRef = "HEAD"
+	cfg.HeadRef = "HEAD"
+	cfg.VisibleTest = "touch " + marker
+	cfg.EnvAllow = []string{"TB_TEST_CHROMIUM_BIN"}
+	cfg.RequireEnv = []config.RequireEnvSpec{{
+		Name: "TB_TEST_CHROMIUM_BIN",
+		Kind: config.RequireEnvExec,
+		Hint: "export TB_TEST_CHROMIUM_BIN=$(which chromium)",
+	}}
+	cfg.Timeout = 10 * time.Second
+
+	res, err := Run(context.Background(), &cfg)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Verdict != VerdictFail || res.Iterations != 0 {
+		t.Fatalf("verdict=%s iter=%d, want FAIL/0", res.Verdict, res.Iterations)
+	}
+	if !reflect.DeepEqual(res.MissingEnv, []string{"TB_TEST_CHROMIUM_BIN"}) {
+		t.Fatalf("missing_env = %v", res.MissingEnv)
+	}
+	if !strings.Contains(res.Reason, "not an executable file") || !strings.Contains(res.Reason, "which chromium") {
+		t.Fatalf("reason = %q", res.Reason)
+	}
+	if strings.Contains(res.Reason, missingBin) {
+		t.Fatalf("reason leaked env path value: %s", res.Reason)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("test executed despite invalid exec require_env")
+	}
+}
+
 func TestRunPassesWhenRequireEnvSatisfiedAndAllowed(t *testing.T) {
 	dir := goldenRepo(t)
 	t.Setenv("TB_TEST_REQ_ENV_OK", "present-value-canary")
@@ -119,7 +226,7 @@ func TestRunPassesWhenRequireEnvSatisfiedAndAllowed(t *testing.T) {
 	cfg.BaseRef = "HEAD"
 	cfg.HeadRef = "HEAD"
 	cfg.VisibleTest = "test -n \"$TB_TEST_REQ_ENV_OK\""
-	cfg.RequireEnv = []string{"TB_TEST_REQ_ENV_OK"}
+	cfg.RequireEnv = config.RequireEnvSpecs("TB_TEST_REQ_ENV_OK")
 	cfg.EnvAllow = []string{"TB_TEST_REQ_ENV_OK"}
 	cfg.Timeout = 10 * time.Second
 
@@ -144,7 +251,7 @@ func TestRunFailsFastWhenRequireEnvFilteredByAllowlist(t *testing.T) {
 	cfg.BaseRef = "HEAD"
 	cfg.HeadRef = "HEAD"
 	cfg.VisibleTest = "true"
-	cfg.RequireEnv = []string{"TB_TEST_REQ_TOKEN"}
+	cfg.RequireEnv = config.RequireEnvSpecs("TB_TEST_REQ_TOKEN")
 	cfg.Timeout = 10 * time.Second
 
 	res, err := Run(context.Background(), &cfg)
@@ -168,23 +275,28 @@ func TestRunFailsFastWhenRequireEnvFilteredByAllowlist(t *testing.T) {
 
 func TestLoadVerifyConfigRequireEnvFromBaseAndWorktreeWarning(t *testing.T) {
 	dir := goldenRepo(t)
-	writeFile(t, filepath.Join(dir, ".toolbelt", "config.yaml"), "verify:\n  test_cmd: \"true\"\n  require_env:\n    - PAPRIKA_CHROMIUM\nenv:\n  allow:\n    - PAPRIKA_CHROMIUM\n")
+	cfgYAML := "verify:\n  test_cmd: \"true\"\n  require_env:\n    - PAPRIKA_CHROMIUM\n    - name: CHROME_BIN\n      kind: exec\n      hint: \"export CHROME_BIN=$(which chromium)\"\nenv:\n  allow:\n    - PAPRIKA_CHROMIUM\n    - CHROME_BIN\n"
+	writeFile(t, filepath.Join(dir, ".toolbelt", "config.yaml"), cfgYAML)
 	runGit(t, dir, "add", "-A")
 	runGit(t, dir, "commit", "-q", "-m", "config with require_env")
 	base := gitRev(t, dir)
 
 	user := config.DefaultConfig()
-	user.Verify.RequireEnv = []string{"USER_VAR"}
+	user.Verify.RequireEnv = config.RequireEnvSpecs("USER_VAR")
 
+	wantBase := []config.RequireEnvSpec{
+		{Name: "PAPRIKA_CHROMIUM"},
+		{Name: "CHROME_BIN", Kind: config.RequireEnvExec, Hint: "export CHROME_BIN=$(which chromium)"},
+	}
 	rc, err := LoadVerifyConfig(dir, base, base, user, false)
 	if err != nil {
 		t.Fatalf("LoadVerifyConfig: %v", err)
 	}
-	if !reflect.DeepEqual(rc.Verify.RequireEnv, []string{"PAPRIKA_CHROMIUM"}) {
-		t.Fatalf("RequireEnv = %v, want [PAPRIKA_CHROMIUM]", rc.Verify.RequireEnv)
+	if !reflect.DeepEqual(rc.Verify.RequireEnv, wantBase) {
+		t.Fatalf("RequireEnv = %+v, want %+v", rc.Verify.RequireEnv, wantBase)
 	}
-	if !reflect.DeepEqual(user.Verify.RequireEnv, []string{"USER_VAR"}) {
-		t.Fatalf("user config mutated: %v", user.Verify.RequireEnv)
+	if !reflect.DeepEqual(user.Verify.RequireEnv, config.RequireEnvSpecs("USER_VAR")) {
+		t.Fatalf("user config mutated: %+v", user.Verify.RequireEnv)
 	}
 
 	// Working-tree edit to require_env is ignored and warned.
@@ -193,8 +305,8 @@ func TestLoadVerifyConfigRequireEnvFromBaseAndWorktreeWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadVerifyConfig worktree diff: %v", err)
 	}
-	if !reflect.DeepEqual(rc2.Verify.RequireEnv, []string{"PAPRIKA_CHROMIUM"}) {
-		t.Fatalf("RequireEnv = %v, want base [PAPRIKA_CHROMIUM]", rc2.Verify.RequireEnv)
+	if !reflect.DeepEqual(rc2.Verify.RequireEnv, wantBase) {
+		t.Fatalf("RequireEnv = %+v, want base %+v", rc2.Verify.RequireEnv, wantBase)
 	}
 	foundWarn := false
 	for _, w := range rc2.Warnings {

@@ -281,3 +281,21 @@ func assertCoverageArgErrors(t *testing.T, tool string, args map[string]any) {
 		}
 	}
 }
+
+func TestVerifyRunToolWorktree(t *testing.T) {
+	dir := coverageRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "wip.txt"), []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload, text, isErr := callJSON(t, "tb_verify_run", map[string]any{
+		"cwd": dir, "worktree": true, "test_cmd": "test -f wip.txt", "max_iter": 1,
+	})
+	if isErr || payload["verdict"] != "PASS" {
+		t.Fatalf("tb_verify_run worktree: isErr=%v text=%s", isErr, text)
+	}
+	if _, text, isErr := callJSON(t, "tb_verify_run", map[string]any{
+		"cwd": dir, "worktree": true, "head": "HEAD", "test_cmd": "true",
+	}); !isErr {
+		t.Fatalf("expected error combining worktree and head: %s", text)
+	}
+}

@@ -151,9 +151,9 @@ type VerifyConfig struct {
 	// CoverageCmd and CoveragePattern feed the coverage ruler (R4).
 	CoverageCmd     string `yaml:"coverage_cmd,omitempty"`
 	CoveragePattern string `yaml:"coverage_pattern,omitempty"`
-	// RequireEnv lists environment variable names that must be set and allowed
-	// for child commands before verify runs build/lint/test commands.
-	RequireEnv []string `yaml:"require_env,omitempty"`
+	// RequireEnv lists environment variables that must be set, allowed, and
+	// optionally satisfy a path/exec check before verify runs build/lint/test commands.
+	RequireEnv []RequireEnvSpec `yaml:"require_env,omitempty"`
 }
 
 // VerifyCheck is a named extra gate: exit 0 passes.

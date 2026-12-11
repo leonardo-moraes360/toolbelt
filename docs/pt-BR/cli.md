@@ -1086,6 +1086,7 @@ Flags:
   --skip-unavailable       Graceful skip (SKIPPED verdict) if browser/refs/screens are unavailable (default: true)
   --base <ref>             Base ref
   --head <ref>             Head ref (build/lint/test run at this commit)
+  --worktree               Avalia mudanças não commitadas do worktree (staged, unstaged e untracked) contra --base (default HEAD) em vez de --head
   --ticket <path>          Ticket with Scope (exception to custom `protected_paths` in guard.yaml)
   --output <path> / -o     JSON output file
   --json                   JSON output (global flag)
@@ -1099,7 +1100,11 @@ nesse SHA, roda `build_cmd` / `lint_cmd` / `test_cmd` / `hidden_test_cmd` nele e
 remove o worktree ao terminar (também em erro ou sinal). O JSON inclui
 `head_sha` e `workdir` (o diretório em que os comandos rodaram). Se
 `head == HEAD` e o worktree estiver sujo, emite aviso — os comandos rodam no
-worktree atual e podem ver mudanças não commitadas.
+worktree atual e podem ver mudanças não commitadas. Com `--worktree`, o verify
+avalia mudanças não commitadas do worktree (staged, unstaged e untracked não
+ignorados) diretamente no worktree atual contra `--base` (`--base` assume `HEAD`
+por padrão, mantendo a ancoragem R0 do config em `--base`); `--worktree` não pode
+ser combinado com `--head` (exit 2).
 
 Processos filhos do verify (`sh -c` de `test_cmd`/`build_cmd`/`lint_cmd`/`hidden_test_cmd`)
 recebem só uma **allowlist** de ambiente (PATH, HOME, LANG, TMPDIR, GOPATH/GOCACHE,
@@ -1225,10 +1230,14 @@ verify:
   checks:
     - name: audit              # [a-z0-9-]{1,32}, único
       cmd: "pnpm audit --prod"
-  require_env: [PAPRIKA_CHROMIUM]   # vars de ambiente obrigatórias antes de build/test
+  require_env:
+    - PAPRIKA_CHROMIUM              # string simples: não vazia e permitida
+    - name: PAPRIKA_CHROMIUM        # forma estruturada com kind e hint opcionais
+      kind: exec                    # nonempty (default) | path | exec
+      hint: "export PAPRIKA_CHROMIUM=$(which chromium)"
 ```
 
-**Pré-checagem `verify.require_env`:** lista nomes de variáveis de ambiente (`[A-Za-z_][A-Za-z0-9_]*`) que precisam estar definidas (não vazias) e autorizadas a chegar aos comandos filhos (via allowlist embutida, `env.allow`/`--env`, ou `env.pass`/`--pass-env` para nomes com cara de segredo) antes de build/lint/test rodarem. Variáveis ausentes ou bloqueadas abortam na hora com `verdict: FAIL`, `iterations: 0` e `missing_env` no JSON, citando apenas os nomes das variáveis (nunca os valores). Como as demais chaves de `verify:`, `verify.require_env` é lida da ref base (R0).
+**Pré-checagem `verify.require_env`:** aceita nomes de variáveis como string (`[A-Za-z_][A-Za-z0-9_]*`) ou entradas estruturadas `{name, kind, hint}` que precisam estar definidas (não vazias) e autorizadas a chegar aos comandos filhos (via allowlist embutida, `env.allow`/`--env`, ou `env.pass`/`--pass-env` para nomes com cara de segredo) antes de build/lint/test rodarem. O campo opcional `kind` valida o valor localmente sem nunca imprimi-lo: `nonempty` (padrão), `path` (caminho existe) ou `exec` (arquivo regular executável; modo `0111` em Unix, arquivo regular no Windows). O `hint` opcional é redigido e incluído nos diagnósticos quando a checagem falha. Variáveis não satisfeitas abortam na hora com `verdict: FAIL`, `iterations: 0` e `missing_env` no JSON, citando apenas os nomes das variáveis (nunca os valores). Como as demais chaves de `verify:`, `verify.require_env` é lida da ref base (R0).
 
 **Etapas da régua `tests`.** Cada iteração roda, nesta ordem: build → typecheck →
 lint → checks nomeados → testes visíveis → testes ocultos. Build, typecheck, lint e
@@ -1241,15 +1250,13 @@ sobrescreve um check, `--skip-check name` pula um e `--no-checks` pula todos (`-
 que precisa de rede (ex. `govulncheck`) pertence ao CI, ou é pulado localmente com
 `--skip-check`.
 
-Chaves JSON novas, todas `omitempty` (uma execução com a config e as flags de hoje
-imprime as mesmas chaves de antes): `typecheck_ran`, `typecheck_passed`, `checks`
-(`[{name, passed, reason}]`), `config_source` (`none`, só sem arquivo no base), `warnings`,
-`overrides` e `skip_kind`. `overrides` lista, em ordem, toda chave do verify que uma flag ou
+Chaves JSON aditivas (`omitempty` quando ausentes): `typecheck_ran`, `typecheck_passed`, `checks`
+(`[{name, passed, duration_ms, counts, reason}]`), `steps`
+(`[{name, ran, passed, duration_ms, counts, reason}]` para cada sub-etapa executada — `build`, `typecheck`, `lint`, `check:<nome>`, `visible`, `hidden` — mesmo quando `passed: true`), `config_source` (`none`, só sem arquivo no base), `warnings`,
+`overrides` e `skip_kind`. Quando um runner emite um resumo reconhecível (`go test`, `vitest`/`jest`, `playwright`, `pytest`, `cargo test`), `counts` reporta `{passed, failed, skipped, total}` para que agentes provem quantos testes rodaram (e detectem suítes que executam 0 testes silenciosamente). Strings de `reason` passam por `internal/secrets.Redact`. O modo texto exibe também `Typecheck` e `Check <nome>` junto de `Build`/`Lint`/`Visible`/`Hidden` com duração e contagens quando presentes, e imprime avisos / `Warning: overrides applied: …` no stderr. `overrides` lista, em ordem, toda chave do verify que uma flag ou
 argumento MCP definiu com valor diferente do da config confiável (base/global/`-c`), ex.
 `test_cmd`, e todo toggle de skip que desligou uma etapa configurada (`no_typecheck`,
 `skip_checks:govulncheck`, `no_checks`; um check adicionado ou substituído é `checks:<nome>`).
-O modo texto (também no `tb stack`) imprime os avisos e `Warning: overrides applied: …` no
-stderr.
 
 **Os comandos do verify vêm do ref base.** A seção `verify:` é lida de
 `git show <base>:.toolbelt/config.yaml`, mesclada sobre a config global e os
@@ -2358,7 +2365,7 @@ Checagens executadas:
 - **`git`**: raiz do repositório git, branch ativa, histórico de commits e estado do worktree (`fail` fora de um repositório git; `warn` sem commits ainda).
 - **`config`**: presença de `.toolbelt/config.yaml` (ou `-c`), validade do YAML, validação das chaves `verify.*`, chaves desconhecidas, checagem de symlink e diretórios `bench.tasks_dir` / `bench.fixtures_dir` ausentes quando `bench:` está configurado.
 - **`verify_toolchain`**: verifica se os executáveis referenciados por `verify.test_cmd`, `build_cmd`, `typecheck_cmd`, `lint_cmd`, `hidden_test_cmd` e `verify.checks` existem no `PATH` (ou como caminhos executáveis relativos ao repo) sem executá-los.
-- **`verify_env`**: verifica presença de `verify.require_env` e alcance através da allowlist/`env.pass` do `execenv` (mostrando apenas os nomes das variáveis, nunca os valores).
+- **`verify_env`**: verifica presença de `verify.require_env`, alcance através da allowlist/`env.pass` do `execenv` e alvos opcionais `kind: path|exec`, exibindo `hint` redigido em caso de falha (mostrando apenas os nomes das variáveis, nunca os valores).
 - **`invariants`**: executa a verificação de integridade de `.toolbelt/invariants.yaml` (`tb mem check`).
 - **`sandbox`**: verifica suporte a Landlock no Linux (aviso fail-closed quando indisponível).
 - **`mcp`**: verifica o estado opcional de registro de `tb mcp` em `.mcp.json` (nunca lê ou imprime env/args de outros servidores).

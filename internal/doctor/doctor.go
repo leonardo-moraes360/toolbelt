@@ -428,13 +428,26 @@ func checkVerifyEnv(cfg *config.Config, o *Options) Check {
 	if len(rep.BlockedSecret) > 0 {
 		details["blocked_secret"] = rep.BlockedSecret
 	}
+	if len(rep.InvalidPath) > 0 {
+		details["invalid_path"] = rep.InvalidPath
+	}
+	if len(rep.InvalidExec) > 0 {
+		details["invalid_exec"] = rep.InvalidExec
+	}
+	if len(rep.Hints) > 0 {
+		details["hints"] = rep.Hints
+	}
 
 	if !rep.OK() {
+		hint := "export missing variables, verify path/exec targets, and ensure non-secrets are in env.allow (or secrets in env.pass)"
+		if custom := rep.FormatHints(); custom != "" {
+			hint = custom
+		}
 		return Check{
 			Name:    "verify_env",
 			Status:  StatusFail,
 			Summary: rep.FormatError(),
-			Hint:    "export missing variables and ensure non-secrets are in env.allow (or secrets in env.pass)",
+			Hint:    hint,
 			Details: details,
 		}
 	}

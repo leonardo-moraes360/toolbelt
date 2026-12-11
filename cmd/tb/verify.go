@@ -28,6 +28,7 @@ var verifyRunCmd = &cobra.Command{
 func init() {
 	verifyRunCmd.Flags().String("base", "", "base ref")
 	verifyRunCmd.Flags().String("head", "", "head ref")
+	verifyRunCmd.Flags().Bool("worktree", false, "evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against --base instead of --head")
 	verifyRunCmd.Flags().String("ticket", "", "ticket with Scope (exception to custom protected_paths in guard.yaml)")
 	verifyRunCmd.Flags().String("test-cmd", "", "visible tests command line")
 	verifyRunCmd.Flags().String("hidden-test-cmd", "", "hidden tests command line (runs even without tests/hidden/; if the dir exists and the cmd is empty: detects the toolchain or marks N/A)")
@@ -115,6 +116,15 @@ func verifyRunConfig(cmd *cobra.Command) (verify.Config, error) {
 	}
 	if v, _ := cmd.Flags().GetString("head"); v != "" {
 		cfg.HeadRef = v
+	}
+	if worktree, _ := cmd.Flags().GetBool("worktree"); worktree {
+		if cmd.Flags().Changed("head") {
+			return cfg, &verify.UsageError{Msg: "--worktree cannot be combined with --head"}
+		}
+		cfg.Worktree = true
+		if !cmd.Flags().Changed("base") {
+			cfg.BaseRef = "HEAD"
+		}
 	}
 	if v, _ := cmd.Flags().GetString("ticket"); v != "" {
 		cfg.TicketPath = v
@@ -289,20 +299,77 @@ func printTestsSummary(payload any) {
 	if res.WorkDir != "" {
 		fmt.Printf("Workdir: %s\n", res.WorkDir)
 	}
-	if res.BuildRan {
-		fmt.Printf("Build: %v\n", res.BuildPassed)
-	}
-	if res.LintRan {
-		fmt.Printf("Lint: %v\n", res.LintPassed)
-	}
+	printVerifyGatesSummary(res)
 	hidden := "n/a"
 	if res.HiddenPassed != nil {
 		hidden = fmt.Sprintf("%v", *res.HiddenPassed)
 	}
-	fmt.Printf("Visible: %v  Hidden: %s (available: %v)\n", res.VisiblePassed, hidden, res.HiddenAvailable)
+	fmt.Printf("Visible: %v%s  Hidden: %s%s (available: %v)\n",
+		res.VisiblePassed, formatStepMeta(findStep(res.Steps, "visible")),
+		hidden, formatStepMeta(findStep(res.Steps, "hidden")),
+		res.HiddenAvailable)
 	if res.Reason != "" && res.Verdict != verify.VerdictPass {
 		fmt.Printf("Reason: %s\n", res.Reason)
 	}
+}
+
+func printVerifyGatesSummary(res *verify.Result) {
+	if res.BuildRan {
+		fmt.Printf("Build: %v%s\n", res.BuildPassed, formatStepMeta(findStep(res.Steps, "build")))
+	}
+	if res.TypecheckRan && res.TypecheckPassed != nil {
+		fmt.Printf("Typecheck: %v%s\n", *res.TypecheckPassed, formatStepMeta(findStep(res.Steps, "typecheck")))
+	}
+	if res.LintRan {
+		fmt.Printf("Lint: %v%s\n", res.LintPassed, formatStepMeta(findStep(res.Steps, "lint")))
+	}
+	for i := range res.Checks {
+		c := &res.Checks[i]
+		fmt.Printf("Check %s: %v%s\n", c.Name, c.Passed, formatDurationCounts(c.DurationMs, c.Counts))
+	}
+}
+
+func findStep(steps []verify.StepOutcome, name string) *verify.StepOutcome {
+	for i := range steps {
+		if steps[i].Name == name {
+			return &steps[i]
+		}
+	}
+	return nil
+}
+
+func formatStepMeta(step *verify.StepOutcome) string {
+	if step == nil {
+		return ""
+	}
+	return formatDurationCounts(step.DurationMs, step.Counts)
+}
+
+func formatDurationCounts(ms int64, counts *verify.TestCounts) string {
+	if counts == nil {
+		return fmt.Sprintf(" (%dms)", ms)
+	}
+	return fmt.Sprintf(" (%dms, %s)", ms, formatTestCounts(counts))
+}
+
+func formatTestCounts(c *verify.TestCounts) string {
+	if c.Total == 0 {
+		return "0 tests"
+	}
+	parts := make([]string, 0, 3)
+	if c.Passed > 0 {
+		parts = append(parts, fmt.Sprintf("%d passed", c.Passed))
+	}
+	if c.Failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed", c.Failed))
+	}
+	if c.Skipped > 0 {
+		parts = append(parts, fmt.Sprintf("%d skipped", c.Skipped))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("%d total", c.Total)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func printVisualReport(rep *verify.VisualReport) {

@@ -196,6 +196,7 @@ func registerVerifyTools() {
 				"cwd":              {Type: "string", Description: "Repository directory"},
 				"base":             {Type: "string", Description: "Ref base"},
 				"head":             {Type: "string", Description: "Ref head"},
+				"worktree":         {Type: "boolean", Description: "Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against base instead of head", Default: false},
 				"test_cmd":         {Type: "string", Description: "Visible tests command line"},
 				"hidden_test_cmd":  {Type: "string", Description: "Hidden tests command line"},
 				"build_cmd":        {Type: "string", Description: "Build command (empty to skip)"},
@@ -592,11 +593,22 @@ func verifyConfigFromArgs(cwd string, args map[string]any) (verify.Config, error
 		AllowUnsandboxed: trusted.Sandbox.AllowUnsandboxed,
 		ToolName:         "tb_verify_run",
 	}
-	if v := StringArg(args, "base"); v != "" {
-		cfg.BaseRef = v
+	baseArg := StringArg(args, "base")
+	headArg := StringArg(args, "head")
+	if baseArg != "" {
+		cfg.BaseRef = baseArg
 	}
-	if v := StringArg(args, "head"); v != "" {
-		cfg.HeadRef = v
+	if headArg != "" {
+		cfg.HeadRef = headArg
+	}
+	if BoolArg(args, "worktree", false) {
+		if headArg != "" {
+			return cfg, &verify.UsageError{Msg: "worktree cannot be combined with head"}
+		}
+		cfg.Worktree = true
+		if baseArg == "" {
+			cfg.BaseRef = "HEAD"
+		}
 	}
 	o, err := verifyOverridesFromArgs(args)
 	if err != nil {

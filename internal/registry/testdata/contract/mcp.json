@@ -2622,6 +2622,11 @@
           "typecheck_cmd": {
             "type": "string",
             "description": "Typecheck command (empty to skip)"
+          },
+          "worktree": {
+            "type": "boolean",
+            "description": "Evaluate uncommitted working-tree changes (staged, unstaged, and untracked) against base instead of head",
+            "default": false
           }
         }
       },
