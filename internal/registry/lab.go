@@ -160,11 +160,36 @@ func redactError(err error) error {
 	return errors.New(redactText(err.Error()))
 }
 
-func redactNode(n lab.Node) lab.Node {
-	n.Image = redactText(n.Image)
-	n.Build = redactText(n.Build)
-	n.Playbook = redactText(n.Playbook)
-	return n
+func redactSlice(in []string) []string {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = redactText(s)
+	}
+	return out
+}
+
+func redactNode(n *lab.Node) lab.Node {
+	out := *n
+	out.Image = redactText(out.Image)
+	out.Build = redactText(out.Build)
+	out.Playbook = redactText(out.Playbook)
+	out.Command = redactSlice(out.Command)
+	out.Exec = redactSlice(out.Exec)
+	if len(out.Mounts) > 0 {
+		mounts := make([]lab.Mount, len(out.Mounts))
+		for i, m := range out.Mounts {
+			mounts[i] = lab.Mount{
+				Source:   redactText(m.Source),
+				Target:   redactText(m.Target),
+				ReadOnly: m.ReadOnly,
+			}
+		}
+		out.Mounts = mounts
+	}
+	return out
 }
 
 func redactLab(l *lab.Lab) *lab.Lab {
@@ -173,9 +198,10 @@ func redactLab(l *lab.Lab) *lab.Lab {
 	}
 	cp := *l
 	cp.Class = redactText(cp.Class)
-	cp.Nodes.Target = redactNode(cp.Nodes.Target)
-	cp.Nodes.Red = redactNode(cp.Nodes.Red)
-	cp.Nodes.Blue = redactNode(cp.Nodes.Blue)
+	cp.Network.Allow = redactSlice(cp.Network.Allow)
+	cp.Nodes.Target = redactNode(&cp.Nodes.Target)
+	cp.Nodes.Red = redactNode(&cp.Nodes.Red)
+	cp.Nodes.Blue = redactNode(&cp.Nodes.Blue)
 	cp.Limits.CPUs = redactText(cp.Limits.CPUs)
 	cp.Limits.Memory = redactText(cp.Limits.Memory)
 	cp.Limits.Timeout = redactText(cp.Limits.Timeout)
@@ -197,6 +223,7 @@ func redactState(st *lab.State) *lab.State {
 		return nil
 	}
 	cp := *st
+	cp.EgressAllow = redactSlice(cp.EgressAllow)
 	cp.LastVerdict = redactVerdict(st.LastVerdict)
 	return &cp
 }

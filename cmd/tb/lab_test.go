@@ -140,9 +140,9 @@ func TestLabNewAndRunNewClassesCLI(t *testing.T) {
 	}
 }
 
-// withoutPodman points PATH at a directory holding only git, so tb finds no
-// podman whether or not the machine has one (runners ship it). Without this
-// the fail-closed path never ran on CI.
+// withoutPodman points PATH at a directory holding only git and sets
+// TB_LAB_PODMAN_DISABLE=1 so tb fails closed deterministically even on hosts
+// that ship /usr/bin/podman.
 func withoutPodman(t *testing.T, env []string) []string {
 	t.Helper()
 	bin := t.TempDir()
@@ -151,13 +151,13 @@ func withoutPodman(t *testing.T, env []string) []string {
 			t.Skipf("cannot stub PATH: %v", err)
 		}
 	}
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env)+2)
 	for _, e := range env {
 		if !strings.HasPrefix(e, "PATH=") {
 			out = append(out, e)
 		}
 	}
-	return append(out, "PATH="+bin)
+	return append(out, "PATH="+bin, "TB_LAB_PODMAN_DISABLE=1")
 }
 
 func TestLabUpPodmanFailsClosedCLI(t *testing.T) {
@@ -180,6 +180,10 @@ func TestLabUpPodmanFailsClosedCLI(t *testing.T) {
 	// Nothing provisioned.
 	if lst, _ := runLab(t, tbBin, dir, env, "verify", "--json"); !strings.Contains(string(lst), `"provisioned":null`) && !strings.Contains(string(lst), `"provisioned":[]`) {
 		t.Errorf("podman fail-closed must provision nothing: %s", lst)
+	}
+	// --node flag on sandbox/absent state fails clearly.
+	if out, err := runLab(t, tbBin, dir, env, "logs", "demo", "--node", "target"); err == nil || !strings.Contains(string(out), "podman tier") {
+		t.Errorf("logs --node without podman state should error clearly: err=%v out=%s", err, out)
 	}
 }
 

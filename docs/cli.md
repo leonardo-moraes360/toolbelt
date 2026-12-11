@@ -566,9 +566,9 @@ With `TB_GRAPH=on`, each playbook is a `playbook:<name>` graph node and every re
 
 ---
 
-### `tb lab` — Isolated red+blue labs (✓ Phase 1 + Phase 2A sandbox tier, ADR-017)
+### `tb lab` — Isolated red+blue labs (✓ Phase 1 + Phase 2A sandbox + Phase 2B rootless Podman driver, ADR-017)
 
-Ephemeral, isolated environments that prove a red technique works **and** its paired blue check detects it, against a lab-local target — never the host, never a third party. Isolation is tiered: a single-step lab runs on the existing sandbox (Landlock, in-process pure-Go targets for all 8 blue-checked classes: `sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`, `rce`, `insecure-deserialization`, `jwt`); a multi-service topology runs on rootless Podman. The **Podman tier fails closed** (clear remediation) when Podman is unavailable rather than degrading isolation. Manifests live at `labs/<name>/lab.yaml` (versioned); runtime state lives outside the repo. `tb lab` shares the one-time authorized-use notice with `tb red`.
+Ephemeral, isolated environments that prove a red technique works **and** its paired blue check detects it, against a lab-local target — never the host, never a third party. Isolation is tiered: a single-step lab runs on the existing sandbox (Landlock, in-process pure-Go targets for all 8 blue-checked classes: `sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`, `rce`, `insecure-deserialization`, `jwt`); a multi-service topology runs on rootless, daemonless Podman with cgroups v2 resource caps, an `--internal` egress-deny network by default, zero host secret propagation, and guaranteed teardown + orphan detection. Both tiers **fail closed** (clear remediation) when their isolation engine is unavailable rather than degrading isolation. Manifests live at `labs/<name>/lab.yaml` (versioned); runtime state lives outside the repo. `tb lab` shares the one-time authorized-use notice with `tb red`.
 
 ```bash
 tb lab new demo --class sql-injection
@@ -576,15 +576,16 @@ tb lab new xss-demo --class xss
 tb lab list
 tb lab status sqli
 tb lab up sqli
-tb lab up sqli --tier podman
+tb lab up sqli-podman --tier podman
 tb lab run sqli
 tb lab logs sqli
+tb lab logs sqli-podman --node target
 tb lab export sqli --to ./lab-artifacts
 tb lab down sqli
 tb lab verify
 ```
 
-`tb lab run` reports a verdict the agent can act on: `attack=reproduced|failed` and `defense=detected|missed`. `tb lab export <name> --to <dir>` writes a scoped, secret-redacted artifact bundle (`lab.yaml`, `bundle.json`, `summary.md`, plus `verdict.json` and `logs.txt` when a run exists; refuses path traversal, symlinks, and FIFOs; `--json` emits `lab-export/1.0`). MCP exposes `tb_lab_list`, `tb_lab_status`, `tb_lab_run` (sandbox-only fail-closed), and `tb_lab_verify`; `tb stack lab` runs repository sandbox-tier labs as an opt-in stack op (fails on `defense=missed` unless `--warn-only`, and fails closed when Landlock is unavailable). The Podman topology driver and cgroups v2 resource caps remain in the Podman topology phase. See [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
+`tb lab run` reports a verdict the agent can act on: `attack=reproduced|failed` and `defense=detected|missed`. The sandbox seed `labs/sqli/lab.yaml` reports `attack=reproduced defense=detected`, and `labs/sqli-podman/` provides an auditable in-repo Containerfile seed for the multi-node rootless Podman topology. `tb lab export <name> --to <dir>` writes a scoped, secret-redacted artifact bundle (`lab.yaml`, `bundle.json`, `summary.md`, plus `verdict.json` and `logs.txt` when a run exists; refuses path traversal, symlinks, and FIFOs; `--json` emits `lab-export/1.0`). MCP exposes `tb_lab_list`, `tb_lab_status`, `tb_lab_run` (sandbox-only fail-closed), and `tb_lab_verify`; `tb stack lab` runs repository sandbox-tier labs as an opt-in stack op (skipping non-sandbox manifests, failing on `defense=missed` unless `--warn-only`, and failing closed when Landlock is unavailable). See [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
 
 ---
 

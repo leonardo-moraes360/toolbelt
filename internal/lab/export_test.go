@@ -242,4 +242,22 @@ func TestVerifyAuditsOrphansAndInvalid(t *testing.T) {
 	if !slices.Equal(rep.Invalid, []string{"broken"}) {
 		t.Errorf("invalid = %v, want [broken]", rep.Invalid)
 	}
+
+	// MergePodman folds checked Podman orphan reports into VerifyReport.
+	cleanRep := &VerifyReport{Provisioned: []string{}, Orphans: []string{}, Invalid: []string{}, Clean: true}
+	cleanRep.MergePodman(&PodmanVerifyReport{Checked: false})
+	if cleanRep.PodmanChecked || !cleanRep.Clean {
+		t.Fatalf("unchecked Podman report must not alter Clean: %+v", cleanRep)
+	}
+	cleanRep.MergePodman(&PodmanVerifyReport{Checked: true})
+	if !cleanRep.PodmanChecked || !cleanRep.Clean {
+		t.Fatalf("checked clean Podman report must remain clean: %+v", cleanRep)
+	}
+	cleanRep.MergePodman(&PodmanVerifyReport{
+		Checked: true,
+		Orphans: []PodmanOrphan{{Kind: "container", Name: "tb-lab-old-target", Lab: "old"}},
+	})
+	if cleanRep.Clean || len(cleanRep.PodmanOrphans) != 1 {
+		t.Fatalf("Podman orphans must mark report unclean: %+v", cleanRep)
+	}
 }

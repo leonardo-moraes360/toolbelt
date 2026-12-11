@@ -49,36 +49,44 @@ func RunSandbox(l *Lab) (*Verdict, error) {
 		return nil, err
 	}
 
-	corpus, err := secplay.Load()
-	if err != nil {
-		return nil, err
-	}
-	checks, err := corpus.ChecksForClass(l.Class)
+	out := sc.Run()
+
+	defense, matched, err := matchBlueChecks(l.Class, out.Observable)
 	if err != nil {
 		return nil, fmt.Errorf("lab %q: %w", l.Name, err)
 	}
 
-	out := sc.Run()
+	return &Verdict{
+		Lab:          l.Name,
+		Class:        l.Class,
+		Tier:         TierSandbox,
+		Attack:       out.Attack,
+		Defense:      defense,
+		MatchedCheck: matched,
+		Detail:       out.Detail,
+		Observable:   out.Observable,
+	}, nil
+}
 
-	v := &Verdict{
-		Lab:        l.Name,
-		Class:      l.Class,
-		Tier:       TierSandbox,
-		Attack:     out.Attack,
-		Defense:    DefenseMissed,
-		Detail:     out.Detail,
-		Observable: out.Observable,
+// matchBlueChecks evaluates the class's registered secplay blue checks against
+// an observable string (used by both the sandbox and Podman tiers).
+func matchBlueChecks(class, observable string) (Defense, string, error) {
+	corpus, err := secplay.Load()
+	if err != nil {
+		return DefenseMissed, "", err
+	}
+	checks, err := corpus.ChecksForClass(class)
+	if err != nil {
+		return DefenseMissed, "", err
 	}
 	for _, c := range checks {
 		re, err := regexp.Compile(c.Pattern)
 		if err != nil {
-			return nil, fmt.Errorf("blue check %q: bad pattern: %w", c.ID, err)
+			return DefenseMissed, "", fmt.Errorf("blue check %q: bad pattern: %w", c.ID, err)
 		}
-		if re.MatchString(out.Observable) {
-			v.Defense = DefenseDetected
-			v.MatchedCheck = c.ID
-			break
+		if re.MatchString(observable) {
+			return DefenseDetected, c.ID, nil
 		}
 	}
-	return v, nil
+	return DefenseMissed, "", nil
 }

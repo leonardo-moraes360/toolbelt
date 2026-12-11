@@ -2,11 +2,11 @@
 
 # Spec: red/blue isolated labs (`tb lab`)
 
-Author: toolbelt · Status: Phase 1 + Phase 2A implemented (sandbox tier, 8 pure-Go classes, export, MCP, stack op) · Date: 2026-11-20 · Decision: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companion: [AppSec playbooks](appsec-playbooks.md)
+Author: toolbelt · Status: Phase 1 + Phase 2A + Phase 2B implemented (sandbox 8 classes, export, MCP, stack op, rootless Podman driver) · Date: 2026-11-20 · Decision: [ADR-017](../adr/017-appsec-red-blue-labs.md) · Companion: [AppSec playbooks](appsec-playbooks.md)
 
-## Implementation status (Phase 1 + Phase 2A)
+## Implementation status (Phase 1 + Phase 2A + Phase 2B)
 
-The **sandbox tier** ships: `tb lab new|list|status|up|run|logs|export|down|verify`, the `labs/<name>/lab.yaml`
+The **sandbox tier (Phase 1 + Phase 2A)** ships: `tb lab new|list|status|up|run|logs|export|down|verify`, the `labs/<name>/lab.yaml`
 manifest, tier resolution, and **8 pure-Go in-process scenarios** covering every blue-checked AppSec class
 in `internal/secplay/corpus/blue/` (`sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`, `rce`,
 `insecure-deserialization`, `jwt`). Each scenario reproduces its vulnerability class in miniature and
@@ -17,13 +17,25 @@ by an import-guard test), satisfying the no-egress / no-host-secret defaults by 
 Phase 2A adds:
 - **`tb lab export NAME --to DIR`**: opt-in, scoped artifact export (`lab.yaml`, `bundle.json`, `summary.md`, plus `verdict.json` and `logs.txt` when a verdict exists) with `internal/secrets.Redact` redaction, path-traversal/symlink/FIFO rejection, and a versioned `lab-export/1.0` JSON envelope.
 - **MCP `tb_lab_*` tools**: `tb_lab_list` (`lab-list/1.0`), `tb_lab_status` (`lab-status/1.0`), `tb_lab_run` (`lab-run/1.0`, sandbox-only fail-closed via `ProbeSandbox`, never degrading isolation), and `tb_lab_verify` (`lab-verify/1.0`), annotated for MCP and supporting `response_format` (`concise` | `detailed`) on list/status/run.
-- **`tb stack lab`**: opt-in parallel stack op that discovers and runs repository sandbox-tier labs fail-closed via Landlock, failing when a lab reports `defense=missed` (unless `--warn-only`) or an error (never bypassing fail-closed Landlock checks).
+- **`tb stack lab`**: opt-in parallel stack op that discovers and runs repository sandbox-tier labs fail-closed via Landlock (skipping non-sandbox manifests rather than downgrading), failing when a lab reports `defense=missed` (unless `--warn-only`) or an error (never bypassing fail-closed Landlock checks).
 
-The **Podman topology tier fails closed**: `tb lab up --tier podman` (or `auto` resolving to podman)
-refuses with a remediation when rootless Podman is absent, and never silently downgrades. Remaining
-Podman topology items (target/red/blue internal-network driver, cgroups v2 resource caps A6, rootless
-provisioning A7, full network-namespace egress-deny test A2, and in-repo Containerfile seed images) live
-in the Podman topology phase.
+The **Podman topology tier (Phase 2B driver)** ships:
+- Fail-closed probe (`ProbePodman`) resolving `podman` from fixed system paths before `PATH` and
+  requiring `Host.Security.Rootless == true` (A7), `Host.CgroupsVersion == "v2"`, and delegated
+  `cpu`/`memory`/`pids` controllers (A6); never silently downgrades isolation (A1).
+- Strict manifest validation (`ValidatePodman`): digest-pinned images (`@sha256:...`) or in-repo
+  `build:` contexts confined to the repository root (rejecting path traversal and symlink escapes),
+  bounded `limits` (`cpus`, `memory`, `pids`, `timeout`), `network.egress: deny` by default (explicit
+  `allow` list audited in logs/state), and read-only confined mounts only (refusing `secrets.Denied`
+  paths).
+- Multi-node lifecycle (`UpPodman`, `StatusPodman`, `RunPodman`, `LogsPodman --node`, `DownPodman`,
+  `VerifyPodman`): `--internal` egress-deny network (A2), hardened containers (`--cap-drop=ALL`,
+  `--security-opt=no-new-privileges`, `--read-only`, `--tmpfs`), cgroups v2 caps, clean subprocess
+  environment + `secrets.Redact` on outputs/logs (A5), automatic rollback on partial `up` failures,
+  convergent teardown and Podman orphan detection integrated into `tb lab verify` (A3).
+- In-repo auditable Containerfile seed at `labs/sqli-podman/` (`lab.yaml` + `Containerfile` + minimal
+  target/red/blue scripts). Live rootless Podman integration tests run when `TB_LAB_PODMAN_LIVE=1`
+  on a host with rootless Podman + cgroups v2.
 
 ## Overview
 

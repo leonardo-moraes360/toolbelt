@@ -510,7 +510,17 @@ func TestJSONOutputSnakeCaseKeys(t *testing.T) {
 			Files: []string{"bundle.json", "lab.yaml", "summary.md"}, ExportedAt: "2026-12-10T00:00:00Z",
 		},
 		&lab.VerifyReport{
-			Provisioned: []string{"sqli"}, Orphans: []string{}, Invalid: []string{}, Clean: true,
+			Provisioned:   []string{"sqli"},
+			Orphans:       []string{},
+			Invalid:       []string{},
+			PodmanChecked: true,
+			PodmanOrphans: []lab.PodmanOrphan{{Kind: "container", ID: "c1", Name: "tb-lab-sqli-target", Lab: "sqli"}},
+			Clean:         false,
+		},
+		&lab.PodmanStatus{
+			Lab: "sqli-podman", Network: "tb-lab-sqli-podman", Healthy: true,
+			Nodes:  []lab.PodmanNodeStatus{{Role: "target", Container: "tb-lab-sqli-podman-target", State: "running"}},
+			Limits: &lab.Limits{CPUs: "1.0", Memory: "256m", PIDs: 128, Timeout: "5m"},
 		},
 		&registry.LabListResult{
 			Count: 1,

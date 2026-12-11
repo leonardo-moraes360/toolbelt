@@ -567,9 +567,9 @@ Com `TB_GRAPH=on`, cada playbook é um nó `playbook:<nome>` no grafo e todo pla
 
 ---
 
-### `tb lab` — Labs red+blue isolados (✓ Fase 1 + Fase 2A tier sandbox, ADR-017)
+### `tb lab` — Labs red+blue isolados (✓ Fase 1 + Fase 2A sandbox + Fase 2B driver Podman rootless, ADR-017)
 
-Ambientes efêmeros e isolados que provam que uma técnica red funciona **e** que o check blue par detecta, contra um alvo local do lab — nunca o host, nunca um terceiro. O isolamento é escalonado: um lab de passo único roda no sandbox existente (Landlock, alvos Go puro in-process para todas as 8 classes com checks blue: `sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`, `rce`, `insecure-deserialization`, `jwt`); uma topologia multi-serviço roda em Podman rootless. O **tier Podman falha fechado** (remediação clara) quando o Podman não está disponível, em vez de degradar o isolamento. Os manifestos ficam em `labs/<nome>/lab.yaml` (versionados); o estado de execução fica fora do repo. `tb lab` compartilha o aviso único de uso autorizado com `tb red`.
+Ambientes efêmeros e isolados que provam que uma técnica red funciona **e** que o check blue par detecta, contra um alvo local do lab — nunca o host, nunca um terceiro. O isolamento é escalonado: um lab de passo único roda no sandbox existente (Landlock, alvos Go puro in-process para todas as 8 classes com checks blue: `sql-injection`, `xss`, `ssrf`, `ssti`, `xxe`, `rce`, `insecure-deserialization`, `jwt`); uma topologia multi-serviço roda em Podman rootless e daemonless com limites de recursos via cgroups v2, rede `--internal` com egress negado por padrão, zero propagação de segredos do host e teardown garantido com detecção de órfãos. Ambos os tiers **falham fechado** (remediação clara) quando o motor de isolamento está indisponível, em vez de degradar o isolamento. Os manifestos ficam em `labs/<nome>/lab.yaml` (versionados); o estado de execução fica fora do repo. `tb lab` compartilha o aviso único de uso autorizado com `tb red`.
 
 ```bash
 tb lab new demo --class sql-injection
@@ -577,15 +577,16 @@ tb lab new xss-demo --class xss
 tb lab list
 tb lab status sqli
 tb lab up sqli
-tb lab up sqli --tier podman
+tb lab up sqli-podman --tier podman
 tb lab run sqli
 tb lab logs sqli
+tb lab logs sqli-podman --node target
 tb lab export sqli --to ./lab-artifacts
 tb lab down sqli
 tb lab verify
 ```
 
-`tb lab run` reporta um veredito acionável: `attack=reproduced|failed` e `defense=detected|missed`. `tb lab export <nome> --to <dir>` grava um pacote escopado de artefatos com redação de segredos (`lab.yaml`, `bundle.json`, `summary.md`, além de `verdict.json` e `logs.txt` quando existe execução; recusa path traversal, symlinks e FIFOs; `--json` emite `lab-export/1.0`). O MCP expõe `tb_lab_list`, `tb_lab_status`, `tb_lab_run` (somente sandbox fail-closed) e `tb_lab_verify`; `tb stack lab` executa os labs tier sandbox do repositório como uma op opt-in do stack (falha em `defense=missed` salvo com `--warn-only`, e falha fechado quando Landlock está indisponível). O driver de topologia Podman e os limites por cgroups v2 permanecem na fase de topologia Podman. Veja [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
+`tb lab run` reporta um veredito acionável: `attack=reproduced|failed` e `defense=detected|missed`. O seed sandbox `labs/sqli/lab.yaml` reporta `attack=reproduced defense=detected`, e `labs/sqli-podman/` fornece um seed auditável com Containerfile no repo para a topologia multi-nó em Podman rootless. `tb lab export <nome> --to <dir>` grava um pacote escopado de artefatos com redação de segredos (`lab.yaml`, `bundle.json`, `summary.md`, além de `verdict.json` e `logs.txt` quando existe execução; recusa path traversal, symlinks e FIFOs; `--json` emite `lab-export/1.0`). O MCP expõe `tb_lab_list`, `tb_lab_status`, `tb_lab_run` (somente sandbox fail-closed) e `tb_lab_verify`; `tb stack lab` executa os labs tier sandbox do repositório como uma op opt-in do stack (pulando manifestos fora do sandbox, falhando em `defense=missed` salvo com `--warn-only` e falhando fechado quando Landlock está indisponível). Veja [docs/specs/red-blue-labs.md](specs/red-blue-labs.md).
 
 ---
 

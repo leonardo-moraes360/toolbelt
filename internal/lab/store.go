@@ -99,9 +99,14 @@ func List(root string) ([]string, error) {
 // State is the ephemeral runtime record of a provisioned lab. It lives outside
 // the repo (private state), never versioned.
 type State struct {
-	Name          string    `json:"name"`
-	Tier          Tier      `json:"tier"`
-	ProvisionedAt time.Time `json:"provisioned_at"`
+	Name          string            `json:"name"`
+	Tier          Tier              `json:"tier"`
+	ProvisionedAt time.Time         `json:"provisioned_at"`
+	Network       string            `json:"network,omitempty"`
+	Egress        Egress            `json:"egress,omitempty"`
+	EgressAllow   []string          `json:"egress_allow,omitempty"`
+	Nodes         map[string]string `json:"nodes,omitempty"`
+	Limits        *Limits           `json:"limits,omitempty"`
 	// LastVerdict is the most recent run's result, surfaced by `tb lab logs`.
 	LastVerdict *Verdict `json:"last_verdict,omitempty"`
 }
@@ -282,12 +287,27 @@ func Provisioned(root string) ([]string, error) {
 	return names, nil
 }
 
-// VerifyReport summarizes live runtime state vs. manifests under a repo root.
+// VerifyReport summarizes live runtime state vs. manifests under a repo root,
+// and optionally Podman orphan resources when Podman is checked.
 type VerifyReport struct {
-	Provisioned []string `json:"provisioned"`
-	Orphans     []string `json:"orphans"`
-	Invalid     []string `json:"invalid"`
-	Clean       bool     `json:"clean"`
+	Provisioned   []string       `json:"provisioned"`
+	Orphans       []string       `json:"orphans"`
+	Invalid       []string       `json:"invalid"`
+	PodmanChecked bool           `json:"podman_checked,omitempty"`
+	PodmanOrphans []PodmanOrphan `json:"podman_orphans,omitempty"`
+	Clean         bool           `json:"clean"`
+}
+
+// MergePodman folds a PodmanVerifyReport into the report and recomputes Clean.
+func (r *VerifyReport) MergePodman(p *PodmanVerifyReport) {
+	if p == nil || !p.Checked {
+		return
+	}
+	r.PodmanChecked = true
+	if len(p.Orphans) > 0 {
+		r.PodmanOrphans = p.Orphans
+		r.Clean = false
+	}
 }
 
 // Verify audits provisioned lab state against manifests under root.
