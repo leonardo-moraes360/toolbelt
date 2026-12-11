@@ -95,6 +95,38 @@ func TestCompareSemver(t *testing.T) {
 	}
 }
 
+func TestIsDev(t *testing.T) {
+	cases := []struct {
+		v    string
+		want bool
+	}{
+		{"", true},
+		{"dev", true},
+		{"DEV", true},
+		{"(devel)", true},
+		{"0.0.0-20261211105925-afe9f1fc4e2e", true},
+		{"v0.0.0-20261211105925-afe9f1fc4e2e", true},
+		{"v0.0.0-20261211105925-afe9f1fc4e2e+dirty", true},
+		{"0.0.0-20261211105925-afe9f1fc4e2e+dirty", true},
+		{"v0.0.0-20261211105925-afe9f1fc4e2eabcd", true},
+		{"0.0.0-2026121110592-afe9f1fc4e2e", false},
+		{"0.0.0-20261211105925-afe9f1fc4e2", false},
+		{"0.0.0-20261211105925-zzzzzzzzzzzz", false},
+		{"0.0.0-0.20261211105925-afe9f1fc4e2e", false},
+		{"0.0.0-rc.1", false},
+		{"v0.0.1", false},
+		{"v0.1.0", false},
+		{"v1.0.0-rc.3", false},
+		{"v1.0.0-rc.4", false},
+		{"v1.2.3-0.20261211105925-afe9f1fc4e2e", false},
+	}
+	for _, tc := range cases {
+		if got := IsDev(tc.v); got != tc.want {
+			t.Errorf("IsDev(%q) = %v, want %v", tc.v, got, tc.want)
+		}
+	}
+}
+
 func TestSatisfiesMin(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -111,6 +143,10 @@ func TestSatisfiesMin(t *testing.T) {
 		{"rc fails against final", "1.0.0-rc.4", "1.0.0", false, "older than required min_version 1.0.0"},
 		{"dev build warns transparently", "dev", "1.0.0-rc.4", true, "development build (dev)"},
 		{"devel build warns transparently", "(devel)", "1.0.0-rc.4", true, "development build ((devel))"},
+		{"untagged pseudo-version warns transparently", "0.0.0-20261211105925-afe9f1fc4e2e", "1.0.0-rc.4", true, "development build (0.0.0-20261211105925-afe9f1fc4e2e)"},
+		{"dirty untagged pseudo-version warns transparently", "v0.0.0-20261211105925-afe9f1fc4e2e+dirty", "1.0.0-rc.4", true, "development build (v0.0.0-20261211105925-afe9f1fc4e2e+dirty)"},
+		{"post-tag pseudo-version is not dev and satisfies", "v1.2.3-0.20261211105925-afe9f1fc4e2e", "1.0.0-rc.4", true, ""},
+		{"older minor real version fails", "v0.1.0", "1.0.0-rc.4", false, "older than required min_version 1.0.0-rc.4"},
 		{"invalid min fails", "1.1.0", "not-semver", false, "invalid min_version"},
 		{"unrecognized current fails", "custom-build", "1.0.0", false, "unrecognized tb version"},
 	}

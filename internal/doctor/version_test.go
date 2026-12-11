@@ -56,6 +56,15 @@ func TestCheckVersionScenarios(t *testing.T) {
 			wantHint:       "v1.0.0-rc.4",
 		},
 		{
+			name:           "untagged pseudo-version warns without failing",
+			minVersion:     "1.0.0-rc.4",
+			currentVersion: "0.0.0-20261211105925-afe9f1fc4e2e",
+			wantStatus:     StatusWarn,
+			wantOK:         true,
+			wantSummary:    "development build (0.0.0-20261211105925-afe9f1fc4e2e)",
+			wantHint:       "v1.0.0-rc.4",
+		},
+		{
 			name:           "older rc fails with upgrade instructions",
 			minVersion:     "1.0.0-rc.4",
 			currentVersion: "1.0.0-rc.3",

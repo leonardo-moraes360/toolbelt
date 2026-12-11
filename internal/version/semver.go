@@ -239,21 +239,51 @@ func compareNumericStrings(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// IsDev reports whether v represents an unversioned local development build.
+// IsDev reports whether v represents an unversioned local development build,
+// including Go's untagged base-zero pseudo-versions
+// (v0.0.0-YYYYMMDDHHMMSS-<12+hex>[+dirty]).
 func IsDev(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
+	s := strings.ToLower(strings.TrimSpace(v))
+	switch s {
 	case "", "dev", "(devel)":
 		return true
 	default:
-		return false
+		return isUntaggedPseudoVersion(s)
 	}
 }
 
+func isUntaggedPseudoVersion(s string) bool {
+	s = strings.TrimPrefix(s, "v")
+	s = strings.TrimSuffix(s, "+dirty")
+	rest, ok := strings.CutPrefix(s, "0.0.0-")
+	if !ok {
+		return false
+	}
+	ts, hash, ok := strings.Cut(rest, "-")
+	if !ok {
+		return false
+	}
+	return len(ts) == 14 && isAllDigits(ts) && len(hash) >= 12 && isAllLowerHex(hash)
+}
+
+func isAllLowerHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // SatisfiesMin checks whether current satisfies the minimum SemVer constraint
-// minVer. For local development builds ("dev" / "(devel)"), it returns (true,
-// warningReason) so developers are warned transparently without hard failures.
-// When current is a SemVer older than minVer, or minVer is invalid, it returns
-// (false, reason).
+// minVer. For local development builds ("dev", "(devel)", or untagged 0.0.0
+// Go pseudo-versions), it returns (true, warningReason) so developers are
+// warned transparently without hard failures. When current is a SemVer older
+// than minVer, or minVer is invalid, it returns (false, reason).
 func SatisfiesMin(current, minVer string) (ok bool, reason string) {
 	minTrim := strings.TrimSpace(minVer)
 	if minTrim == "" {

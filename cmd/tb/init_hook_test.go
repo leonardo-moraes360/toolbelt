@@ -113,31 +113,53 @@ func TestDoctorCLI_MinVersion(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
-	tbBin := buildTB(t)
 	dir := envelopeRepo(t)
 	tbDir := filepath.Join(dir, ".toolbelt")
 	if err := os.MkdirAll(tbDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
+	// Default build (whether tagged, dev, or untagged 0.0.0 Go pseudo-version
+	// in a shallow CI checkout) must not fail when min_version is 1.0.0-rc.4.
+	defaultBin := buildTB(t)
 	writeDoctorMinVersion(t, tbDir, "1.0.0-rc.4")
-	out, code := runTBJSON(t, tbBin, dir, nil, "doctor", "--json")
-	if code != 0 {
-		t.Fatalf("tb doctor --json with satisfied min_version exit %d, want 0\n%s", code, out)
+	outDefault, codeDefault := runTBJSON(t, defaultBin, dir, nil, "doctor", "--json")
+	if codeDefault != 0 {
+		t.Fatalf("tb doctor --json with default build exit %d, want 0\n%s", codeDefault, outDefault)
 	}
-	assertDoctorHasVersionStatus(t, out, "ok", "warn")
+	assertDoctorHasVersionStatus(t, outDefault, true, "ok", "warn")
+
+	// Untagged 0.0.0 Go pseudo-version warns transparently (exit 0) even
+	// against a high min_version.
+	pseudoBin := buildTBWithVersion(t, "0.0.0-20261211105925-afe9f1fc4e2e")
+	writeDoctorMinVersion(t, tbDir, "99.0.0")
+	outPseudo, codePseudo := runTBJSON(t, pseudoBin, dir, nil, "doctor", "--json")
+	if codePseudo != 0 {
+		t.Fatalf("untagged pseudo-version build should warn, not fail: exit %d\n%s", codePseudo, outPseudo)
+	}
+	assertDoctorHasVersionStatus(t, outPseudo, true, "warn")
+
+	// Release-versioned binary is deterministic regardless of git clone depth:
+	// ok when satisfied, fail (exit 1) with upgrade hint when older.
+	relBin := buildTBWithVersion(t, "1.0.0-rc.4")
+	writeDoctorMinVersion(t, tbDir, "1.0.0-rc.4")
+	outOK, codeOK := runTBJSON(t, relBin, dir, nil, "doctor", "--json")
+	if codeOK != 0 {
+		t.Fatalf("tb doctor --json with satisfied min_version exit %d, want 0\n%s", codeOK, outOK)
+	}
+	assertDoctorHasVersionStatus(t, outOK, true, "ok")
 
 	writeDoctorMinVersion(t, tbDir, "99.0.0")
-	outHigh, codeHigh := runTBJSON(t, tbBin, dir, nil, "doctor", "--json")
-	if strings.Contains(string(outHigh), `"current": "dev"`) {
-		if codeHigh != 0 {
-			t.Fatalf("dev build should warn, not fail: exit %d\n%s", codeHigh, outHigh)
-		}
-		return
+	outFail, codeFail := runTBJSON(t, relBin, dir, nil, "doctor", "--json")
+	if codeFail != 1 || !strings.Contains(string(outFail), "v99.0.0") {
+		t.Fatalf("tb doctor --json with min_version 99.0.0 exit %d, want 1 with v99.0.0 hint:\n%s", codeFail, outFail)
 	}
-	if codeHigh != 1 || !strings.Contains(string(outHigh), "v99.0.0") {
-		t.Fatalf("tb doctor --json with min_version 99.0.0 exit %d, want 1 with v99.0.0 hint:\n%s", codeHigh, outHigh)
-	}
+	assertDoctorHasVersionStatus(t, outFail, false, "fail")
+}
+
+func buildTBWithVersion(t *testing.T, ver string) string {
+	t.Helper()
+	return buildTBArgs(t, "-ldflags", "-X github.com/leonardo-moraes360/toolbelt/internal/version.Version="+ver)
 }
 
 func writeDoctorMinVersion(t *testing.T, tbDir, minVer string) {
@@ -148,7 +170,7 @@ func writeDoctorMinVersion(t *testing.T, tbDir, minVer string) {
 	}
 }
 
-func assertDoctorHasVersionStatus(t *testing.T, out []byte, allowed ...string) {
+func assertDoctorHasVersionStatus(t *testing.T, out []byte, wantOK bool, allowed ...string) {
 	t.Helper()
 	var rep struct {
 		OK     bool `json:"ok"`
@@ -160,8 +182,8 @@ func assertDoctorHasVersionStatus(t *testing.T, out []byte, allowed ...string) {
 	if err := json.Unmarshal(out, &rep); err != nil {
 		t.Fatalf("unmarshal doctor json: %v\n%s", err, out)
 	}
-	if !rep.OK {
-		t.Fatalf("expected ok=true: %s", out)
+	if rep.OK != wantOK {
+		t.Fatalf("expected ok=%v: %s", wantOK, out)
 	}
 	for _, c := range rep.Checks {
 		if c.Name != "version" {
