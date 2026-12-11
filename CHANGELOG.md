@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0-rc.7] - 2026-12-11
+## [1.0.0-rc.8] - 2026-12-11
 
 ### Added
 - `tb doctor`, `verify.require_env` & `tb init` ergonomics: `tb doctor` (`--json`) checks repository health across `git`, `config` (including SemVer 2.0.0 `min_version` validation), `version`, `verify_toolchain`, `verify_env`, `invariants`, `sandbox`, and `mcp`; `verify.require_env` enforces required environment variables against the allowlist/pass policy before verify runs, with optional `kind: path|exec` checks and redacted `hint` guidance; `tb init` gains `--register-mcp` (`.mcp.json` registration), `--import-agents` (rule import from agent policy docs), and `--claude-hook` (`.claude/hooks/ensure-tb.sh` installer) (#202, #216, #223, #225)
@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tb egm`: pure-Go lineage matching (`internal/egm/match.go`) now splits CamelCase identifiers, expands PT/EN function stopwords and combines stemmed tokens with extracted code/ID entities, cutting paraphrase miss rate on the R0 corpus from 24.1% to 17.2% while holding wrong merges at 3.1% (dogfood #31, #34, #218)
 - `tb version` / `tb doctor`: untagged `0.0.0` Go pseudo-versions are treated as `dev` builds rather than failing `min_version` checks (#225)
 - Tests & release gate: replaced fixed sleep windows in `internal/busrun` tests with condition polling to eliminate `-race` flakes (#212), and hardened `scripts/native-gate.sh` to filter orphan `???` lines emitted by `strace -f` when a Go runtime thread exits mid-syscall
+- Release workflow: Windows smoke runners (`windows-2025` and `windows-11-arm`) fall back to `powershell.exe Expand-Archive` when `unzip` is unavailable in Git Bash; the `v1.0.0-rc.7` tag stopped at this smoke gate before publishing any artifact (`rc.8` carries all `rc.7` changes)
 
 ### Security
 - MCP `tb_verify_run` and `tb_stack`: verification commands now run under fail-closed Linux Landlock confinement and restrict `env.pass` to trusted config via `TrustedEnvPassOnly` (#203, #220)

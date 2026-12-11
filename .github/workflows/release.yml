@@ -144,7 +144,15 @@ jobs:
           if command -v shasum >/dev/null; then got="$(shasum -a 256 <"$asset")"; else got="$(sha256sum <"$asset")"; fi
           [[ -n "$want" && "${got%% *}" == "$want" ]] || { echo "checksum mismatch for $asset"; exit 1; }
           mkdir x
-          if [[ "${{ matrix.ext }}" == zip ]]; then unzip -q "$asset" -d x; else tar -xzf "$asset" -C x; fi
+          if [[ "${{ matrix.ext }}" == zip ]]; then
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q "$asset" -d x
+            else
+              ASSET="$asset" powershell.exe -NoProfile -Command 'Expand-Archive -LiteralPath $env:ASSET -DestinationPath x -Force'
+            fi
+          else
+            tar -xzf "$asset" -C x
+          fi
 
       - name: tb version names the engine
         run: |

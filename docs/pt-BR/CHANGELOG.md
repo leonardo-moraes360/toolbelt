@@ -9,7 +9,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não Lançado]
 
-## [1.0.0-rc.7] - 2026-12-11
+## [1.0.0-rc.8] - 2026-12-11
 
 ### Adicionado
 - `tb doctor`, `verify.require_env` e ergonomia do `tb init`: `tb doctor` (`--json`) verifica a saúde do repositório em `git`, `config` (incluindo validação SemVer 2.0.0 de `min_version`), `version`, `verify_toolchain`, `verify_env`, `invariants`, `sandbox` e `mcp`; `verify.require_env` exige variáveis de ambiente sob a política de allowlist/pass antes de rodar o verify, com validação opcional `kind: path|exec` e orientação `hint` redigida; `tb init` ganha `--register-mcp` (registro em `.mcp.json`), `--import-agents` (importação de regras de documentos de política de agentes) e `--claude-hook` (instalador de `.claude/hooks/ensure-tb.sh`) (#202, #216, #223, #225)
@@ -44,6 +44,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 - `tb egm`: o matching de linhagem em Go puro (`internal/egm/match.go`) agora divide identificadores CamelCase, expande stopwords PT/EN e combina tokens com stemming e entidades de código/IDs extraídas, reduzindo a taxa de perda por paráfrase no corpus R0 de 24,1% para 17,2% mantendo merges errados em 3,1% (dogfood #31, #34, #218)
 - `tb version` / `tb doctor`: pseudo-versões Go sem tag começando em `0.0.0` são tratadas como builds `dev` em vez de falharem a checagem de `min_version` (#225)
 - Testes e gate de release: janelas fixas de sleep nos testes de `internal/busrun` substituídas por polling de condição para eliminar flakes sob `-race` (#212), e `scripts/native-gate.sh` blindado para filtrar linhas órfãs `???` emitidas pelo `strace -f` quando uma thread do runtime Go encerra no meio de uma syscall
+- Workflow de release: os runners de smoke do Windows (`windows-2025` e `windows-11-arm`) usam `powershell.exe Expand-Archive` como fallback quando `unzip` não está disponível no Git Bash; a tag `v1.0.0-rc.7` parou nesse gate de smoke antes de publicar qualquer artefato (`rc.8` carrega todas as mudanças da `rc.7`)
 
 ### Segurança
 - MCP `tb_verify_run` e `tb_stack`: comandos de verificação agora rodam confinados sob Linux Landlock fail-closed e restringem `env.pass` à config confiável via `TrustedEnvPassOnly` (#203, #220)
