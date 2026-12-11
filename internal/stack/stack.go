@@ -162,6 +162,8 @@ type Shared struct {
 	// or the current HEAD commit when Worktree is true).
 	HeadSHA  string
 	Worktree bool
+	// WorktreeDirty is true when Worktree is false and uncommitted changes exist.
+	WorktreeDirty bool
 	// BaseSource says where Base came from (BaseSource* constants).
 	BaseSource string
 	FileConfig *config.Config
@@ -204,6 +206,8 @@ type Result struct {
 	Base            string       `json:"base,omitempty"`
 	BaseSource      string       `json:"base_source,omitempty"`
 	Worktree        bool         `json:"worktree,omitempty"`
+	WorktreeDirty   bool         `json:"worktree_dirty,omitempty"`
+	Warnings        []string     `json:"warnings,omitempty"`
 	Steps           []StepResult `json:"steps"`
 	TotalDurationMs float64      `json:"total_duration_ms"`
 }
@@ -331,6 +335,11 @@ func Run(ctx context.Context, opts *Options) (*Result, error) {
 		return nil, err
 	}
 	out.Base, out.BaseSource, out.Worktree = shared.Base, shared.BaseSource, shared.Worktree
+	if !shared.Worktree && shared.WorktreeDirty {
+		out.WorktreeDirty = true
+		out.Warn = true
+		out.Warnings = append(out.Warnings, worktreeDirtyWarning(shared.BaseSource))
+	}
 	for i := range out.Steps {
 		out.Warn = out.Warn || out.Steps[i].Warn
 	}
@@ -567,6 +576,11 @@ func Prepare(ctx context.Context, opts *Options) (*Shared, error) {
 	}
 
 	shared := &Shared{RepoDir: repo, Base: base, Head: head, HeadSHA: headSHA, Worktree: opts.Worktree, BaseSource: baseSource}
+	if !opts.Worktree {
+		if dirty, err := git.WorktreeDirty(repo); err == nil && dirty {
+			shared.WorktreeDirty = true
+		}
+	}
 	if fileCfg, err := config.Load(); err == nil {
 		shared.FileConfig = fileCfg
 	}
@@ -1076,9 +1090,12 @@ const (
 	BaseSourceParent    = "parent"
 )
 
-// defaultBranchCandidates are tried in order; the first one that resolves
-// is the default branch.
-var defaultBranchCandidates = []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"}
+func worktreeDirtyWarning(baseSource string) string {
+	if baseSource == BaseSourceParent {
+		return "worktree_dirty: uncommitted changes exist in the working tree and are not covered by the committed range (base fell back to HEAD~1); commit your changes or re-run with --worktree"
+	}
+	return "worktree_dirty: uncommitted changes exist in the working tree and are not covered by the committed range; commit your changes or re-run with --worktree"
+}
 
 // resolveEffectiveBase picks the base. An explicit ref other than HEAD~1
 // is used as is. Otherwise the ticket's base_commit wins; then, only when
@@ -1096,7 +1113,7 @@ func resolveEffectiveBase(repo, base, head, ticket string, worktree bool) (ref, 
 		return t.BaseCommit, BaseSourceTicket
 	}
 	if base == "" {
-		if mb, ok := defaultBranchMergeBase(repo, head); ok {
+		if mb, ok := gitref.DefaultBranchMergeBase(repo, head); ok {
 			return mb, BaseSourceMergeBase
 		}
 		if worktree {
@@ -1104,33 +1121,6 @@ func resolveEffectiveBase(repo, base, head, ticket string, worktree bool) (ref, 
 		}
 	}
 	return gitref.DefaultBase, BaseSourceParent
-}
-
-// defaultBranchMergeBase returns the merge-base of head with the first
-// default-branch candidate that exists. ok is false when none exists, the
-// histories are unrelated, or head is already on that branch (the
-// merge-base is head itself, which would check an empty diff).
-func defaultBranchMergeBase(repo, head string) (string, bool) {
-	headSHA, err := gitref.Resolve(repo, head)
-	if err != nil {
-		return "", false
-	}
-	for _, ref := range defaultBranchCandidates {
-		refSHA, err := gitref.Resolve(repo, ref)
-		if err != nil {
-			continue
-		}
-		out, err := git.Output(repo, "merge-base", "--end-of-options", refSHA, headSHA)
-		if err != nil {
-			return "", false
-		}
-		mb := strings.TrimSpace(string(out))
-		if mb == "" || mb == headSHA {
-			return "", false
-		}
-		return mb, true
-	}
-	return "", false
 }
 
 func ExitCode(res *Result) int {

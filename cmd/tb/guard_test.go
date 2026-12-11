@@ -150,6 +150,11 @@ func TestResolveGuardRange(t *testing.T) {
 		t.Fatalf("range A..B: got %q %q err=%v", base, head, err)
 	}
 
+	base, head, err = resolveGuardRange(cmd, []string{"main...HEAD"})
+	if err != nil || base != "main" || head != "HEAD" {
+		t.Fatalf("range A...B: got %q %q err=%v", base, head, err)
+	}
+
 	_ = cmd.Flags().Set("base", "b1")
 	_ = cmd.Flags().Set("head", "h1")
 	base, head, err = resolveGuardRange(cmd, nil)
@@ -157,8 +162,92 @@ func TestResolveGuardRange(t *testing.T) {
 		t.Fatalf("flags: got %q %q err=%v", base, head, err)
 	}
 
-	if _, _, err := resolveGuardRange(cmd, []string{"sem-range"}); err == nil {
-		t.Fatal("range inválido deveria falhar")
+	for _, bad := range []string{"sem-range", "a....b", "...HEAD", "main..."} {
+		if _, _, err := resolveGuardRange(cmd, []string{bad}); err == nil {
+			t.Fatalf("invalid range %q should fail", bad)
+		}
+	}
+}
+
+func setupDivergedGuardRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.email", "t@t")
+	run("config", "user.name", "t")
+	write("a.go", "package a\n")
+	write("a_test.go", "package a\n")
+	run("add", "-A")
+	run("commit", "-m", "base")
+
+	run("checkout", "-b", "feature")
+	if err := os.Remove(filepath.Join(dir, "a_test.go")); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "-A")
+	run("commit", "-m", "remove test in commit 1")
+	write("a.go", "package a\nfunc X() {}\n")
+	run("add", "-A")
+	run("commit", "-m", "safe edit in commit 2")
+
+	run("checkout", "main")
+	write("tests/hidden/sentinel.txt", "main-only\n")
+	run("add", "-A")
+	run("commit", "-m", "main post-fork commit")
+	run("checkout", "feature")
+	return dir
+}
+
+func decodeGuardJSON(t *testing.T, out []byte) guard.CheckResult {
+	t.Helper()
+	var res guard.CheckResult
+	if err := json.Unmarshal(extractJSONObject(out), &res); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, out)
+	}
+	return res
+}
+
+func TestGuardCheckThreeDotAndDefaultMergeBase(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	tbBin := buildTB(t)
+	dir := setupDivergedGuardRepo(t)
+
+	out, err := runGuardFlags(tbBin, dir, "--json")
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
+		t.Fatalf("default guard check must catch commit-1 test_deletion via merge-base, got %v\n%s", err, out)
+	}
+	res := decodeGuardJSON(t, out)
+	if len(res.Violations) != 1 || res.Violations[0].Type != guard.ViolationTestDeletion {
+		t.Fatalf("want only test_deletion (not main's protected path), got %+v", res.Violations)
+	}
+
+	out3, err3 := runGuardErr(tbBin, dir, "main...HEAD", "--json")
+	if ee, ok := err3.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
+		t.Fatalf("three-dot main...HEAD must exit 1, got %v\n%s", err3, out3)
+	}
+	res3 := decodeGuardJSON(t, out3)
+	if res3.BaseRef != res.BaseRef || len(res3.Violations) != 1 || res3.Violations[0].Type != guard.ViolationTestDeletion {
+		t.Fatalf("three-dot result mismatch: got %+v want base=%s", res3, res.BaseRef)
 	}
 }
 

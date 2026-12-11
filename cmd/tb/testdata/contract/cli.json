@@ -924,6 +924,11 @@
           "name": "ticket",
           "type": "string",
           "default": "rd.md"
+        },
+        {
+          "name": "worktree",
+          "type": "bool",
+          "default": "false"
         }
       ]
     },
@@ -1780,6 +1785,11 @@
           "name": "ticket",
           "type": "string",
           "default": "rd.md"
+        },
+        {
+          "name": "worktree",
+          "type": "bool",
+          "default": "false"
         }
       ]
     },

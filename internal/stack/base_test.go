@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/leonardo-moraes360/toolbelt/internal/gitref"
 )
 
 // branchRepo builds main with two commits and a feature branch with two
@@ -17,7 +19,7 @@ func branchRepo(t *testing.T) (dir, mainTip string) {
 	runGit(t, dir, "checkout", "-q", "-B", "main")
 	// git init's branch depends on init.defaultBranch (master on CI runners):
 	// leave main as the only default-branch candidate.
-	for _, b := range defaultBranchCandidates {
+	for _, b := range gitref.DefaultBranchCandidates {
 		if b != "main" && !strings.Contains(b, "/") {
 			_ = exec.Command("git", "-C", dir, "branch", "-q", "-D", b).Run()
 		}
