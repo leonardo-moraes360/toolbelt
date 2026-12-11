@@ -13,6 +13,8 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/leonardo-moraes360/toolbelt/internal/version"
 )
 
 const DefaultConfigDir = ".toolbelt"
@@ -20,6 +22,11 @@ const DefaultConfigDir = ".toolbelt"
 const DefaultConfigFile = "config.yaml"
 
 type Config struct {
+	// MinVersion declares the minimum SemVer version of tb required by this
+	// repository (e.g. "1.0.0-rc.4" or "v1.1.0"). Checked by `tb doctor` and
+	// consumed by `.claude/hooks/ensure-tb.sh` (`tb init --claude-hook`).
+	MinVersion string `yaml:"min_version,omitempty"`
+
 	Sandbox SandboxConfig `yaml:"sandbox,omitempty"`
 
 	Graph GraphConfig `yaml:"graph"`
@@ -537,13 +544,28 @@ func LocalConfigPath() string {
 	return filepath.Join(DefaultConfigDir, DefaultConfigFile)
 }
 
+// ValidateMinVersion validates that MinVersion, when non-empty, is a valid
+// SemVer 2.0.0 string (optional leading "v", optional prerelease).
+func (c *Config) ValidateMinVersion() error {
+	if strings.TrimSpace(c.MinVersion) == "" {
+		return nil
+	}
+	if _, err := version.ParseSemver(c.MinVersion); err != nil {
+		return fmt.Errorf("invalid min_version %q: %w", c.MinVersion, err)
+	}
+	return nil
+}
+
 func loadFromFile(path string, cfg *Config) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	warnUnknownKeys(path, data)
-	return yaml.Unmarshal(data, cfg)
+	if err := yaml.Unmarshal(data, cfg); err != nil {
+		return err
+	}
+	return cfg.ValidateMinVersion()
 }
 
 func LoadFile(path string) (*Config, error) {

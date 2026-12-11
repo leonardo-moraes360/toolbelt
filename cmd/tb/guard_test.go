@@ -294,9 +294,16 @@ func TestGuardCheckWorktreeCLI(t *testing.T) {
 
 func buildTB(t *testing.T) string {
 	t.Helper()
+	return buildTBArgs(t)
+}
+
+func buildTBArgs(t *testing.T, extra ...string) string {
+	t.Helper()
 	root := findModuleRoot(t)
 	tbBin := filepath.Join(t.TempDir(), "tb")
-	build := exec.Command("go", "build", "-o", tbBin, "./cmd/tb")
+	args := append([]string{"build", "-o", tbBin}, extra...)
+	args = append(args, "./cmd/tb")
+	build := exec.Command("go", args...)
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build tb: %v\n%s", err, out)

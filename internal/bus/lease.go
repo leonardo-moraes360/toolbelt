@@ -43,10 +43,12 @@ func migrateV1(tx *sql.Tx, now int64) error {
 	return err
 }
 
-// touch renews the caller's lease.
-func touch(tx *sql.Tx, m Member, now int64) error {
-	_, err := tx.Exec(`UPDATE agents SET last_seen = ? WHERE channel = ? AND name = ?`, now, m.Channel, m.Name)
-	return err
+// touch renews the caller's lease and keeps its recorded tb_version current.
+func (s *Store) touch(tx *sql.Tx, m Member, now int64) error {
+	if _, err := tx.Exec(`UPDATE agents SET last_seen = ? WHERE channel = ? AND name = ?`, now, m.Channel, m.Name); err != nil {
+		return err
+	}
+	return stampCardTBVersion(tx, m.Channel, m.Name, s.currentTBVersion())
 }
 
 // leaseOf returns an agent's last_seen, clamped to now (a clock stepped
@@ -90,7 +92,7 @@ func (s *Store) claimThreadWithOptions(m Member, thread, marker string, opt Clai
 		if err != nil {
 			return err
 		}
-		if err := touch(tx, m, now); err != nil {
+		if err := s.touch(tx, m, now); err != nil {
 			return err
 		}
 		taskPaths, err := taskPathsOf(tx, m.Channel, thread)
@@ -286,7 +288,7 @@ func (s *Store) Complete(m Member, thread string, epoch int64, result json.RawMe
 		if err := checkCompletable(&cur, m, thread, epoch); err != nil {
 			return err
 		}
-		if err := touch(tx, m, now); err != nil {
+		if err := s.touch(tx, m, now); err != nil {
 			return err
 		}
 		msg, err := insertMessage(tx, m.Channel, m.ID(), "topic:board", thread, "", TypeTaskResult, "",
@@ -365,7 +367,7 @@ func (s *Store) Heartbeat(m Member) (HeartbeatResult, error) {
 		if err != nil {
 			return err
 		}
-		if err := touch(tx, m, now); err != nil {
+		if err := s.touch(tx, m, now); err != nil {
 			return err
 		}
 		res = HeartbeatResult{LeaseEndsAt: fromNS(now + int64(ch.Lease)), HeartbeatInterval: (ch.Lease / 3).String(),
@@ -477,10 +479,11 @@ type queryer interface {
 // AgentLease is an agent in status: no Agent Card (its session field is a
 // vendor resume handle), no token.
 type AgentLease struct {
-	Name     string    `json:"name"`
-	Role     Role      `json:"role"`
-	Alive    bool      `json:"alive"`
-	LastSeen time.Time `json:"last_seen"`
+	Name      string    `json:"name"`
+	Role      Role      `json:"role"`
+	Alive     bool      `json:"alive"`
+	LastSeen  time.Time `json:"last_seen"`
+	TBVersion string    `json:"tb_version,omitempty"`
 }
 
 // ClaimLease is an open claim in status.
@@ -522,11 +525,12 @@ func claimOutcome(state, prevOwner, releasedBy string) *string {
 
 // LeaseStatus is R8's status.
 type LeaseStatus struct {
-	Channel  string       `json:"channel"`
-	Lease    string       `json:"lease"`
-	ClosedAt *time.Time   `json:"closed_at,omitempty"`
-	Agents   []AgentLease `json:"agents"`
-	Claims   []ClaimLease `json:"claims"`
+	Channel      string        `json:"channel"`
+	Lease        string        `json:"lease"`
+	ClosedAt     *time.Time    `json:"closed_at,omitempty"`
+	Agents       []AgentLease  `json:"agents"`
+	Claims       []ClaimLease  `json:"claims"`
+	VersionDrift *VersionDrift `json:"version_drift,omitempty"`
 }
 
 // Status lists agents' liveness and open claims (R8), reading only. Both
@@ -547,6 +551,7 @@ func (s *Store) Status(channel string) (LeaseStatus, error) {
 	if err != nil {
 		return LeaseStatus{}, err
 	}
+	st.VersionDrift = detectVersionDrift(st.Agents, s.currentTBVersion())
 	claims, err := openClaims(tx, channel)
 	if err != nil {
 		return LeaseStatus{}, err
@@ -572,7 +577,7 @@ func (s *Store) Status(channel string) (LeaseStatus, error) {
 
 // agentLeases fills st.Agents and returns liveness by agent ID.
 func agentLeases(tx *sql.Tx, st *LeaseStatus, lease time.Duration, now int64) (map[string]bool, error) {
-	rows, err := tx.Query(`SELECT name, role, last_seen FROM agents WHERE channel = ? ORDER BY name`, st.Channel)
+	rows, err := tx.Query(`SELECT name, role, last_seen, card FROM agents WHERE channel = ? ORDER BY name`, st.Channel)
 	if err != nil {
 		return nil, err
 	}
@@ -581,11 +586,13 @@ func agentLeases(tx *sql.Tx, st *LeaseStatus, lease time.Duration, now int64) (m
 	for rows.Next() {
 		var a AgentLease
 		var ls sql.NullInt64
-		if err := rows.Scan(&a.Name, &a.Role, &ls); err != nil {
+		var card string
+		if err := rows.Scan(&a.Name, &a.Role, &ls, &card); err != nil {
 			return nil, err
 		}
 		v := min(ls.Int64, now)
 		a.LastSeen, a.Alive = fromNS(v), ls.Valid && now < v+int64(lease)
+		a.TBVersion = extractCardTBVersion(card)
 		alive[AgentID(a.Name)] = a.Alive
 		st.Agents = append(st.Agents, a)
 	}
