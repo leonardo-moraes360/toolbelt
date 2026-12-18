@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-18
+
 ### Added
-- `tb mcp`: support for MCP `2026-07-28` (`server/discover` and per-request `_meta`), MCP `2025-03-26` (JSON-RPC batching), concurrent tool dispatch, and cooperative handler cancellation via `notifications/cancelled`
+- `tb mcp`: support for MCP `2026-07-28` (`server/discover` and per-request `_meta`), MCP `2025-03-26` (JSON-RPC batching), concurrent tool dispatch, and cooperative handler cancellation via `notifications/cancelled` (#232)
 
 ### Changed
-- `tb mcp`: migrated `internal/mcp` from the custom stdio JSON-RPC loop to the official `github.com/modelcontextprotocol/go-sdk` (`v1.9.1`, pure Go, stdio-only) while preserving `internal/registry`, `--defer` / `TB_MCP_DEFER`, explicit tool annotations, deterministic alphabetical tool order, and v1.0 stateless stdio compatibility; unknown tools in `tools/call` now return JSON-RPC `-32602` (invalid params) per the MCP specification
+- `tb mcp`: migrated `internal/mcp` from the custom stdio JSON-RPC loop to the official `github.com/modelcontextprotocol/go-sdk` (`v1.9.1`, pure Go, stdio-only) while preserving `internal/registry`, `--defer` / `TB_MCP_DEFER`, explicit tool annotations, deterministic alphabetical tool order, and v1.0 stateless stdio compatibility; unknown tools in `tools/call` now return JSON-RPC `-32602` (invalid params) per the MCP specification (#232)
 
 ## [1.0.0] - 2026-12-18
 

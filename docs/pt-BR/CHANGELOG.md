@@ -9,11 +9,13 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não Lançado]
 
+## [1.1.0] - 2026-12-18
+
 ### Adicionado
-- `tb mcp`: suporte ao MCP `2026-07-28` (`server/discover` e `_meta` por requisição), MCP `2025-03-26` (batching JSON-RPC), despacho concorrente de ferramentas e cancelamento cooperativo de handlers via `notifications/cancelled`
+- `tb mcp`: suporte ao MCP `2026-07-28` (`server/discover` e `_meta` por requisição), MCP `2025-03-26` (batching JSON-RPC), despacho concorrente de ferramentas e cancelamento cooperativo de handlers via `notifications/cancelled` (#232)
 
 ### Alterado
-- `tb mcp`: migração de `internal/mcp` do loop JSON-RPC stdio próprio para o SDK oficial `github.com/modelcontextprotocol/go-sdk` (`v1.9.1`, Go puro, apenas stdio), preservando `internal/registry`, `--defer` / `TB_MCP_DEFER`, anotações explícitas, ordem alfabética determinística e compatibilidade stateless v1.0 em stdio; ferramentas desconhecidas em `tools/call` passam a retornar JSON-RPC `-32602` (parâmetros inválidos) conforme a especificação MCP
+- `tb mcp`: migração de `internal/mcp` do loop JSON-RPC stdio próprio para o SDK oficial `github.com/modelcontextprotocol/go-sdk` (`v1.9.1`, Go puro, apenas stdio), preservando `internal/registry`, `--defer` / `TB_MCP_DEFER`, anotações explícitas, ordem alfabética determinística e compatibilidade stateless v1.0 em stdio; ferramentas desconhecidas em `tools/call` passam a retornar JSON-RPC `-32602` (parâmetros inválidos) conforme a especificação MCP (#232)
 
 ## [1.0.0] - 2026-12-18
 
