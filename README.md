@@ -129,7 +129,7 @@ Each archive also publishes an SBOM (`.sbom.json`) and the workflow attaches an 
 go install github.com/leonardo-moraes360/toolbelt/cmd/tb@latest
 ```
 
-> `go install` with a module version (e.g. `@v1.0.0-rc.4` or `@latest`) embeds the real release version via Go's `debug.ReadBuildInfo()` (only local builds outside a tagged module fall back to `dev`). Prefer the GitHub Release archive when you want cosign/SLSA signature verification and the native embedding engine.
+> `go install` with a module version (e.g. `@v1.0.0` or `@latest`) embeds the real release version via Go's `debug.ReadBuildInfo()` (only local builds outside a tagged module fall back to `dev`). Prefer the GitHub Release archive when you want cosign/SLSA signature verification and the native embedding engine.
 
 ### Cloud / CI sessions (Claude Code hook)
 
@@ -331,4 +331,4 @@ This project is in **Phase 3 (in progress)**: besides verify/guard/mem/graph/rev
 | `tb watchdog` | ✅ | Worker alerts and control (`status`/`alerts`/`kill`); runs inside the router loop |
 | `tb merge` | ✅ | Atomically merges `done` tickets; `fail` (default), `last_wins`, `semantic` or `prompt` (MCP `tb_merge` takes all but `prompt`) |
 | `tb bus` | 🟡 | Local bus between agents (ADR-013): `channel`/`invite`/`join`/`send`/`recv`/`claim`/`complete`/`heartbeat`/`watchdog`/`log` over `.toolbelt/bus/bus.db`; lease with epoch fencing (B2); `tb bus run` wakes the agent (`exec`/`harness`/`notify` adapters); `tb bus discover` catalogs local agents |
-| `tb mcp` | ✅ | Stateless MCP server (stdio); 52 tools: mem/verify/review/drift/guard/stack, vault (`tb_vault_*`), graph (`search`/`callers`/`deps`/`impact`/`explain`/`path`/`index`; requires `TB_GRAPH=on`), ticket/board/router/watchdog/merge and bus (`tb_bus_join`/`send`/`recv`/`claim`/`complete`/`heartbeat`/`status`), and red/blue playbooks (`tb_red_*`, `tb_blue_*`, `tb_sec_pair`); `--bus-as` binds the connection to a bus session |
+| `tb mcp` | ✅ | Stateless MCP server (stdio); 62 tools: mem/verify/review/drift/guard/stack, vault (`tb_vault_*`), graph (`search`/`callers`/`deps`/`impact`/`explain`/`path`/`index`; requires `TB_GRAPH=on`), ticket/board/router/watchdog/merge, bus (`tb_bus_*`), red/blue playbooks and lab (`tb_red_*`, `tb_blue_*`, `tb_sec_pair`, `tb_lab_*`), and `tb_tools_search`; `--bus-as` binds the connection to a bus session |

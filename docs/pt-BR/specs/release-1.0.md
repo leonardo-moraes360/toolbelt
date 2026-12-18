@@ -2,7 +2,7 @@
 
 # Plano de prontidão da 1.0.0 — spec
 
-Status: **rascunho** (2026-11-22; atualizado em 2026-11-27 para o `v1.0.0-rc.5`, ver G6 e O20). As decisões do dono em [§6](#6-decisões-para-o-dono) estão resolvidas.
+Status: **pronto para `v1.0.0`** (2026-11-22; atualizado em 2026-11-27 para o `v1.0.0-rc.5` e em 2026-12-18 para promoção da `v1.0.0`, ver O20–O22). As decisões do dono em [§6](#6-decisões-para-o-dono) estão resolvidas.
 
 ## 1. Escopo
 
@@ -286,7 +286,7 @@ Ordem entre trilhas: C, G, B, K, D começam já. J e S começam já, mas se seri
 
 ## 6. Decisões para o dono
 
-Status: todas as recomendações O1–O19 aprovadas pelo dono em 2026-11-22; O20 aprovada em 2026-11-27.
+Status: todas as recomendações O1–O19 aprovadas pelo dono em 2026-11-22; O20 aprovada em 2026-11-27; O21–O22 aprovadas em 2026-12-18.
 
 | # | Decisão | Recomendação | Motivo |
 |---|---------|--------------|--------|
@@ -310,6 +310,8 @@ Status: todas as recomendações O1–O19 aprovadas pelo dono em 2026-11-22; O20
 | O18 | `tb stack` sobre mudanças não commitadas (dogfood #13): na 1.0? | adiar para a 1.1; documentar que o `stack` compara commits | é um modo de entrada novo, não uma correção |
 | O19 | Duração do período de uso do rc (E8) | 7 dias, pelo menos um rc | o dono é o principal usuário; uma semana cobre um ciclo completo de trabalho neste repositório |
 | O20 | Base padrão do `tb stack`: manter `HEAD~1` ou usar o merge-base com a branch padrão (G6)? | merge-base, com `HEAD~1` como último recurso; sai como `v1.0.0-rc.5` | com `HEAD~1` uma branch com vários commits passa no gate só pelo último commit; depois da 1.0 mudar o padrão de uma flag é breaking. Além disso, o `main` recebeu um commit que não é só docs (#189) depois do rc.4, então o §7.5 já exigia um rc novo |
+| O21 | Promover `v1.0.0` direto da `main` após o PR #229 (bump minor/patch em `go.mod`/`go.sum`) e o PR #230 (ADR-021 só docs), ou cortar `v1.0.0-rc.9`? | promover direto para `v1.0.0` | o PR #229 é um bump minor/patch do Dependabot (`golang.org/x/sys` 0.50.0→0.51.0, `modernc.org/sqlite` 1.63.0→1.64.0) com CI verde e zero mudança de API/comportamento; o PR #230 é só docs; a `v1.0.0-rc.8` passou a matriz de release e o soak fechou sem novos achados `high` |
+| O22 | Critério de saída E3 (20 execuções consecutivas de `CI` na `main`) vs volume baixo de commits no congelamento (3–4 execuções verdes após o `#227`) | considerar E3 satisfeito | 10 execuções noturnas consecutivas verdes de `Stress` (`-race -count=10`), 7 consecutivas verdes de `Native fuzz (nightly)`, 7 verdes de `Native advisories` e `CI` verde em todo commit desde a correção do gate de `strace` no `#227`; o congelamento mantém o volume de commits na `main` baixo |
 
 ## 7. Passos da release
 

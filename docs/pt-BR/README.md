@@ -129,7 +129,7 @@ Cada archive também publica um SBOM (`.sbom.json`) e o workflow anexa atestaç�
 go install github.com/leonardo-moraes360/toolbelt/cmd/tb@latest
 ```
 
-> `go install` com uma versão de módulo (ex.: `@v1.0.0-rc.4` ou `@latest`) embute a versão real do release via `debug.ReadBuildInfo()` do Go (apenas builds locais fora de um módulo taggeado caem para `dev`). Prefira o binário do GitHub Release quando precisar de verificação de assinatura cosign/SLSA e da engine nativa de embeddings.
+> `go install` com uma versão de módulo (ex.: `@v1.0.0` ou `@latest`) embute a versão real do release via `debug.ReadBuildInfo()` do Go (apenas builds locais fora de um módulo taggeado caem para `dev`). Prefira o binário do GitHub Release quando precisar de verificação de assinatura cosign/SLSA e da engine nativa de embeddings.
 
 ### Sessões na nuvem / CI (hook do Claude Code)
 
@@ -331,4 +331,4 @@ Este projeto está na **Fase 3 (em andamento)**: além de verify/guard/mem/graph
 | `tb watchdog` | ✅ | Alertas e controle dos workers (`status`/`alerts`/`kill`); roda dentro do loop do router |
 | `tb merge` | ✅ | Integra tickets `done` de forma atômica; `fail` (padrão), `last_wins`, `semantic` ou `prompt` (o MCP `tb_merge` aceita todas menos `prompt`) |
 | `tb bus` | 🟡 | Barramento local entre agentes (ADR-013): `channel`/`invite`/`join`/`send`/`recv`/`claim`/`complete`/`heartbeat`/`watchdog`/`log` sobre `.toolbelt/bus/bus.db`; lease com fencing por epoch (B2); `tb bus run` acorda o agente (adapters `exec`/`harness`/`notify`); `tb bus discover` cataloga os agentes locais |
-| `tb mcp` | ✅ | Servidor MCP stateless (stdio); 52 tools: mem/verify/review/drift/guard/stack, vault (`tb_vault_*`), graph (`search`/`callers`/`deps`/`impact`/`explain`/`path`/`index`; exige `TB_GRAPH=on`), ticket/board/router/watchdog/merge e bus (`tb_bus_join`/`send`/`recv`/`claim`/`complete`/`heartbeat`/`status`) e playbooks red/blue (`tb_red_*`, `tb_blue_*`, `tb_sec_pair`); `--bus-as` prende a conexão a uma sessão do bus |
+| `tb mcp` | ✅ | Servidor MCP stateless (stdio); 62 tools: mem/verify/review/drift/guard/stack, vault (`tb_vault_*`), graph (`search`/`callers`/`deps`/`impact`/`explain`/`path`/`index`; exige `TB_GRAPH=on`), ticket/board/router/watchdog/merge, bus (`tb_bus_*`), playbooks red/blue e lab (`tb_red_*`, `tb_blue_*`, `tb_sec_pair`, `tb_lab_*`) e `tb_tools_search`; `--bus-as` prende a conexão a uma sessão do bus |
