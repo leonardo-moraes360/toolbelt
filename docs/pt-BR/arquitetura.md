@@ -1014,7 +1014,7 @@ Veja a documentação completa em [docs/pt-BR/pesquisa/](pesquisa/):
 | **verify** | Suíte held-out composta que o gerador nunca vê; gap visível/oculto como KPI | pendente |
 | **guard** | Monitor de trajetória (nota de suspeita); padrões de trapaça além de apagar testes | pendente |
 | **benchmark** | `tb bench --impossible` para detectar trapaça; pass^k além de pass@1; fronteira custo×acurácia | pendente |
-| **protocolo** | `tb mcp` nasce stateless (MCP 2026-07-28); ferramentas como arquivos + busca adiada | pendente |
+| **protocolo** | `tb mcp` nasce stateless (MCP 2026-07-28); ferramentas como arquivos + busca adiada | parcial: `tb mcp` sobre o `modelcontextprotocol/go-sdk` oficial com `2026-07-28` (`server/discover`), despacho concorrente, `notifications/cancelled` e `--defer` + `tb_tools_search`; ferramentas como arquivos ainda pendente |
 | **router** | Mandate com commit base e arquivos; escopos disjuntos para paralelismo; watchdog de desperdício | parcialmente em [ADR-009](adr/009-router-e-workers.md) |
 
 **Nota**: propostas marcadas como "pendente" estão documentadas em [achados.md](pesquisa/achados.md) mas ainda não têm ADR.
