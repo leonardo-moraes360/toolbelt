@@ -187,9 +187,9 @@ graph TB
 
 ## Open questions for the owner
 
-1. **Q1 — Studio repository layout:** should Toolbelt Studio live in a separate directory/entrypoint inside this monorepo (e.g. <!-- tb:egm-planned --> `studio/` + `cmd/tb-studio`) or in a sibling repository (`toolbelt-studio`) to keep this repo's Go+cgo CI fast and minimal?
+1. **Q1 — Studio repository layout (Decided 2026-12-18):** lives in this monorepo as `studio/` + `internal/studio/` + `cmd/tb-studio` (pure Go stdlib with embedded static assets, zero cgo and zero external dependencies; see [docs/studio.md](../studio.md)).
 2. **Q2 — macOS sandbox backend:** start with `sandbox-exec` (Seatbelt) for zero external dependencies, or require a lightweight container runtime (Podman / Apple Container) for stronger isolation?
-3. **Q3 — Studio delivery model:** local loopback web app opened in the user's browser (zero notarization cost, fastest MVP) vs. native desktop shell (Tauri/Wails, better native UX, higher signing/packaging cost)?
+3. **Q3 — Studio delivery model (Decided 2026-12-18):** local loopback (`127.0.0.1`) web app opened in the user's browser first (per-session 256-bit token + strict `Host`/`Origin` validation, zero notarization overhead); native desktop shell deferred until after web MVP validation.
 4. **Q4 — Maintenance policy for experimental modules during Phases 1–3:** formally place `red`/`blue`/`lab`, `bus`, and `bench` in bugfix-only maintenance mode while Phases 1–3 execute?
 5. **Q5 — Bridge strategy order:** start with pure MCP-composition Skills for GitHub/Figma/Vercel (zero bridge binaries to maintain) and only build dedicated bridge binaries where MCP is insufficient (such as CI/headless PR automation)?
 
