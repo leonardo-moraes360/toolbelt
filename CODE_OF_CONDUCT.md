@@ -34,11 +34,11 @@ Community leaders have the right and responsibility to remove, edit, or reject c
 
 ## Scope
 
-This Code of Conduct applies within all community spaces, and also applies when an individual is officially representing the community in public spaces. Examples of representing our community include using an official email address, posting via an official social media account, or acting as an appointed representative at an online or offline event.
+This Code of Conduct applies within all community spaces (issues, pull requests, discussions, documentation, and companion spaces around `toolbelt`), and also applies when an individual is officially representing the community in public spaces. Examples of representing our community include using an official email address, posting via an official social media account, or acting as an appointed representative at an online or offline event.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported through the **GitHub Private Vulnerability Reporting** system (repository Security tab) or directly to the repository owner via a private issue.
+Report abusive, harassing, or otherwise unacceptable behavior privately to the repository maintainer via the repository's **Security → Report a vulnerability** form (marked as a Code of Conduct report) or through the contact details listed on the maintainer's [GitHub profile](https://github.com/leonardo-moraes360).
 
 All complaints will be reviewed and investigated promptly and fairly.
 

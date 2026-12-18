@@ -34,11 +34,11 @@ Os líderes da comunidade têm o direito e a responsabilidade de remover, editar
 
 ## Escopo
 
-Este Código de Conduta se aplica em todos os espaços da comunidade e também se aplica quando um indivíduo está representando oficialmente a comunidade em espaços públicos. Exemplos de representação de nossa comunidade incluem usar um endereço de e-mail oficial, postar por meio de uma conta oficial de mídia social ou atuar como representante designado em um evento online ou offline.
+Este Código de Conduta se aplica em todos os espaços da comunidade (issues, pull requests, discussões, documentação e espaços ligados ao `toolbelt`), e também quando um indivíduo representa oficialmente a comunidade em espaços públicos. Exemplos de representação incluem usar um endereço de e-mail oficial, postar em uma conta oficial de mídia social ou atuar como representante designado em um evento online ou offline.
 
 ## Aplicação
 
-Instâncias de comportamento abusivo, de assédio ou de outra forma inaceitável podem ser reportadas através do sistema de **Private Vulnerability Reporting do GitHub** (aba Security do repositório) ou diretamente ao owner do repositório através de issue privada.
+Reporte comportamentos abusivos, de assédio ou inaceitáveis de forma privada ao mantenedor pelo formulário **Security → Report a vulnerability** do repositório (indicando que se trata de um relato de Código de Conduta) ou pelos contatos listados no [perfil do GitHub do mantenedor](https://github.com/leonardo-moraes360).
 
 Todas as reclamações serão revisadas e investigadas prontamente e de forma justa.
 

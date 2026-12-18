@@ -1,0 +1,79 @@
+---
+import Head from "../components/Head.astro";
+import "../styles/tokens.css";
+import { siteOrigin } from "../lib/seo";
+import { UI } from "../lib/ui";
+
+const ui = UI.en;
+const origin = siteOrigin(Astro.site);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <script is:inline>
+      try {
+        const t = localStorage.getItem("toolbelt-theme");
+        document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+      } catch {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <Head
+      lang="en"
+      title={`404 · toolbelt`}
+      description={ui.notFoundBody}
+      page="404.html"
+      alternates={[]}
+      noindex
+    />
+    <style>
+      main {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 32px;
+        text-align: center;
+      }
+      .box {
+        max-width: 460px;
+        padding: 36px 28px;
+        border-radius: 16px;
+        background: var(--surface-card);
+        border: 1px solid var(--border-subtle);
+      }
+      .code {
+        margin: 0 0 8px;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--brand-pink-text);
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 32px;
+      }
+      p {
+        margin: 0 0 22px;
+        color: var(--text-secondary);
+      }
+      .cta {
+        display: inline-block;
+        padding: 11px 20px;
+        border-radius: 10px;
+        background: var(--brand-cyan);
+        color: var(--text-on-accent);
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="box">
+        <p class="code">404</p>
+        <h1>{ui.notFoundTitle}</h1>
+        <p>{ui.notFoundBody}</p>
+        <a class="cta" href={`${origin}/`}>{ui.notFoundCta}</a>
+      </div>
+    </main>
+  </body>
+</html>

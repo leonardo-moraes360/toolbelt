@@ -1,0 +1,133 @@
+---
+import Docs from "../layouts/Docs.astro";
+import { GROUPS, HOME, type DocEntry, type Lang } from "../docs.config";
+import { renderDoc, type Heading } from "../lib/markdown";
+import { href } from "../lib/paths";
+import { UI } from "../lib/ui";
+
+interface Props {
+  entry: DocEntry;
+  lang: Lang;
+}
+
+const { entry, lang } = Astro.props;
+const ui = UI[lang];
+const page = entry.out[lang];
+const isHome = entry === HOME;
+const doc = isHome ? null : renderDoc(entry.src[lang], page, lang);
+
+const homeHeadings: Heading[] = isHome
+  ? [
+      { depth: 2, id: "init", text: ui.step1Title },
+      { depth: 2, id: "mcp", text: ui.step2Title },
+      { depth: 2, id: "verify", text: ui.step3Title },
+      { depth: 2, id: "commands", text: ui.tableTitle },
+      { depth: 2, id: "all-docs", text: ui.everything },
+    ]
+  : [];
+
+const mcpJson = `{
+  "mcpServers": {
+    "toolbelt": {
+      "command": "tb",
+      "args": ["mcp", "--defer"]
+    }
+  }
+}`;
+---
+<Docs
+  lang={lang}
+  entry={entry}
+  title={doc?.title || entry.title[lang]}
+  description={doc?.description}
+  headings={isHome ? homeHeadings : doc?.headings}
+  src={isHome ? undefined : entry.src[lang]}
+>
+  {isHome ? (
+    <>
+      <h1>{ui.homeTitle}</h1>
+      <p class="home-lead">{ui.homeLead}</p>
+
+      <div class="callout">
+        <div class="callout-bar" aria-hidden="true"></div>
+        <div>
+          <p class="callout-title">{ui.calloutTitle}</p>
+          <p>{ui.calloutBody}</p>
+        </div>
+      </div>
+
+      <h2 id="init"><a class="anchor" href="#init">#</a>{ui.step1Title}</h2>
+      <p>{ui.step1Body}</p>
+      <figure class="code">
+        <figcaption data-pagefind-ignore>
+          <span>shell</span>
+          <button type="button" class="copy" data-copied={ui.copied}>{ui.copy}</button>
+        </figcaption>
+        <pre><code>{`tb init --register-mcp --claude-hook --write-agents\ntb doctor`}</code></pre>
+      </figure>
+
+      <h2 id="mcp"><a class="anchor" href="#mcp">#</a>{ui.step2Title}</h2>
+      <p>{ui.step2Body}</p>
+      <figure class="code">
+        <figcaption data-pagefind-ignore>
+          <span>.mcp.json</span>
+          <button type="button" class="copy" data-copied={ui.copied}>{ui.copy}</button>
+        </figcaption>
+        <pre><code>{mcpJson}</code></pre>
+      </figure>
+
+      <h2 id="verify"><a class="anchor" href="#verify">#</a>{ui.step3Title}</h2>
+      <p>{ui.step3Body}</p>
+      <figure class="code">
+        <figcaption data-pagefind-ignore>
+          <span>shell · output</span>
+          <button type="button" class="copy" data-copied={ui.copied}>{ui.copy}</button>
+        </figcaption>
+        <pre><code>{`$ tb stack verify guard review drift --worktree
+PASS  verify  48 tests · 84.2% cov · 0 visual diffs · WCAG AA
+PASS  guard   0 violations (protected paths & skips clean)
+PASS  drift   4 files match rd.md scope
+PASS  review  fresh context · 16 invariants checked
+verdict: PASS (v: stack/1.0 · merge-base main · exit 0)`}</code></pre>
+      </figure>
+
+      <h2 id="commands"><a class="anchor" href="#commands">#</a>{ui.tableTitle}</h2>
+      <div class="table">
+        <table>
+          <thead>
+            <tr>
+              <th>{ui.tableCols[0]}</th>
+              <th>{ui.tableCols[1]}</th>
+              <th>{ui.tableCols[2]}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ui.tableRows.map(([cmd, tier, purpose]) => (
+              <tr>
+                <td><code>{cmd}</code></td>
+                <td><span class:list={["tier-pill", tier]}>{tier}</span></td>
+                <td>{purpose}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="all-docs"><a class="anchor" href="#all-docs">#</a>{ui.everything}</h2>
+      <div class="doc-groups">
+        {GROUPS.map((g) => (
+          <section class="doc-group-card">
+            <h3>{g.title[lang]}</h3>
+            <ul>
+              {g.items.map((e) => (
+                <li><a href={href(page, e.out[lang])}>{e.title[lang]}</a></li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </>
+  ) : (
+    <Fragment set:html={doc!.html} />
+  )}
+</Docs>

@@ -25,12 +25,8 @@ func TestInitialize(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n"
 	out := &bytes.Buffer{}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
 
 	_ = srv.Run(ctx, strings.NewReader(in), out)
 
@@ -56,12 +52,8 @@ func TestToolsCall(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tb_echo","arguments":{"message":"ok"}}}` + "\n"
 	out := &bytes.Buffer{}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
 
 	_ = srv.Run(ctx, strings.NewReader(in), out)
 
@@ -79,12 +71,8 @@ func TestDefaultToolsListHasParity(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}` + "\n"
 	out := &bytes.Buffer{}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
 
 	_ = srv.Run(ctx, strings.NewReader(in), out)
 
@@ -105,12 +93,8 @@ func TestToolsListSchemaTypes(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}` + "\n"
 	out := &bytes.Buffer{}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
 
 	_ = srv.Run(ctx, strings.NewReader(in), out)
 

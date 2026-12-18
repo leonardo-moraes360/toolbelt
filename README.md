@@ -9,7 +9,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License"></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white" alt="Go Version"></a>
-  <a href="docs/arquitetura.md"><img src="https://img.shields.io/badge/Status-Phase%203%20in%20progress-yellow" alt="Status"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.1.0-0CD7FF" alt="Release v1.1.0"></a>
   <a href="https://github.com/leonardo-moraes360/toolbelt/actions"><img src="https://github.com/leonardo-moraes360/toolbelt/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://modelcontextprotocol.io/"><img src="https://img.shields.io/badge/Protocol-MCP-purple" alt="MCP"></a>
   <a href="https://m8ven.ai/mcp/leonardo-moraes360-toolbelt-fa03ue?s=readme"><img src="https://m8ven.ai/badge/mcp/leonardo-moraes360-toolbelt-fa03ue?v=ac65034c346c6c7522ef08b6df2496ef" alt="M8ven Score"></a>
@@ -17,18 +17,150 @@
 </p>
 
 <p align="center">
-  A toolbelt for AI coding agents, unified under a single command and protocol.
+  Ship what your coding agents build, with proof. One local binary and MCP server for specs, isolated worktrees, verification, and project memory.
 </p>
 
-## 🎯 Goals
+---
 
-| Goal | How toolbelt helps |
-|------|-------------------|
-| **Save tokens** | Queryable knowledge graph avoids grepping files; context assembled under a token budget; compact memory with summaries and extracted facts |
-| **Improve accuracy** | Landlock filesystem isolation (fail-closed); seccomp network filter for the embedding child; allowlisted child environment; anti-cheat protections; separation between implementer and evaluator |
-| **Increase speed** | Parallel execution with goroutines; delegation through `tb router` and the `tb bus` roles (router, supervisor, worker, reviewer); BM25-ranked graph search |
+AI coding agents move fast, burn tokens grepping files, forget rules after context compaction, and sometimes get tests to pass by editing the tests or drifting outside the task.
 
-## 🏗️ Architecture
+`toolbelt` (`tb`) puts the checks and context layer in one local binary. It works with Claude Code, Cursor, Codex, and Antigravity over the CLI or stdio MCP, and it stays **100% local**: `tb` does not talk to GitHub or any external API.
+
+## How it works
+
+You can use `tb` across four steps from rough idea to merged PR:
+
+1. **Specify before coding.** Turn a short brief into a scoped spec with `tb egm brainstorm` and `tb egm draft`, or write a local `rd.md` ticket listing allowed paths (`## Scope`), forbidden paths (`## Forbidden`), and acceptance checks. To start from a GitHub issue or PR, export it outside `tb` with `gh issue view` or `gh pr view` ([details](docs/cli.md#local-first-no-github)).
+2. **Build in isolated worktrees.** Spin up clean git worktrees with `tb workspace` or queue parallel tasks with `tb ticket` and `tb router`, so competing prototypes and agents never step on each other.
+3. **Verify everything in one pass.** Run `tb stack verify guard review drift --worktree` to execute your build, typecheck, lint, test suite, coverage floor, headless visual/WCAG 2.2 checks, scope drift check, anti-cheat guard, and fresh-context review before opening a PR.
+4. **Keep rules and product memory.** Pin non-negotiable rules in `.toolbelt/invariants.yaml` (`tb mem`) so context compaction never drops them, store product decisions and notes in an Obsidian-compatible Markdown vault (`tb vault`), and query code relationships on demand (`tb graph`).
+
+## Quick start
+
+Initialize your repository, register the MCP server, and run a health check:
+
+```bash
+tb init --register-mcp --claude-hook --write-agents
+tb doctor
+```
+
+Run a full check against your uncommitted working tree:
+
+```bash
+tb stack verify guard review drift --worktree
+```
+
+To expose `tb` to an MCP client without loading all 62 tool schemas upfront, run `tb mcp --defer` so the agent discovers tools on demand with `tb_tools_search` and keeps responses compact with `response_format: concise`:
+
+```json
+{
+  "mcpServers": {
+    "toolbelt": {
+      "command": "tb",
+      "args": ["mcp", "--defer"],
+      "env": {
+        "TB_GRAPH": "on"
+      }
+    }
+  }
+}
+```
+
+## Installation
+
+### Signed binaries (GitHub Releases)
+
+Download the archive for your OS and architecture (`linux`, `darwin`, or `windows` × `amd64`/`arm64`) from [GitHub Releases](https://github.com/leonardo-moraes360/toolbelt/releases), verify the signature and checksum, then move `tb` onto your `PATH`. Signature verification requires [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/).
+
+```bash
+VERSION=v1.1.0
+ASSET=toolbelt_1.1.0_linux_amd64.tar.gz
+BASE="https://github.com/leonardo-moraes360/toolbelt/releases/download/${VERSION}"
+
+curl -sLO "${BASE}/${ASSET}"
+curl -sLO "${BASE}/checksums.txt"
+curl -sLO "${BASE}/checksums.txt.sigstore.json"
+
+cosign verify-blob \
+  --certificate-identity "https://github.com/leonardo-moraes360/toolbelt/.github/workflows/release.yml@refs/tags/${VERSION}" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --bundle checksums.txt.sigstore.json \
+  checksums.txt
+
+sha256sum -c --ignore-missing checksums.txt
+tar -xzf "${ASSET}" tb
+sudo mv tb /usr/local/bin/
+tb version
+```
+
+Each release also publishes an SBOM (`.sbom.json`) and SLSA build provenance (`gh attestation verify`).
+
+### Via Go
+
+```bash
+go install github.com/leonardo-moraes360/toolbelt/cmd/tb@latest
+```
+
+`go install` with a module version embeds the tagged release version via Go's `debug.ReadBuildInfo()`. Use the GitHub Release archive when you want cosign/SLSA verification and the native local embedding engine.
+
+### Cloud and CI sessions (Claude Code hook)
+
+Pin `min_version` in `.toolbelt/config.yaml` and generate the `SessionStart` hook:
+
+```bash
+tb init --claude-hook
+```
+
+This creates `.claude/hooks/ensure-tb.sh`, verifies SHA-256 checksums against GitHub Releases (falling back to `go install` if releases are unreachable), and adds the hook to `.claude/settings.json`. Run `tb doctor` to check the installed binary against `min_version`.
+
+### Build from source
+
+```bash
+git clone https://github.com/leonardo-moraes360/toolbelt.git
+cd toolbelt
+make build
+./bin/tb version
+```
+
+## Under the hood: engineering, security, and multi-agent
+
+Beneath the day-to-day workflow, the same `tb` binary ships a frozen `1.x` core for high-rigor repositories:
+
+- **Fail-closed isolation (`tb sandbox`).** On Linux, Landlock confines child processes to the worktree and a private `HOME`/`TMPDIR`, env vars go through an allowlist, and the local embedding child runs under a seccomp filter that blocks network sockets. Without Landlock, sandboxed commands refuse to run unless you opt in with `--allow-unsandboxed` ([ADR-004](docs/adr/004-sandbox-isolamento.md)).
+- **Tamper-resistant verification (`tb verify`, `tb guard`).** Verification reads `verify.*`, `env.*`, `.toolbelt/guard.yaml`, and `.toolbelt/thresholds.yaml` from the committed base ref so a PR cannot relax its own tests or coverage floor. `tb guard` flags deleted tests, added skips, protected-path edits, and config tampering.
+- **On-demand code graph and local vectors (`tb graph`).** Disabled by default (`TB_GRAPH=on` or `--enable`). Indexes Go, JavaScript/TypeScript, Python, Rust, frameworks, skills, and docs into `graph.json` with BM25 search, `callers`/`deps`/`impact`, `explain`/`path`, and optional local semantic/hybrid search powered by a vendored `llama.cpp` child ([ADR-011](docs/adr/011-grafo-sob-demanda.md), [ADR-018](docs/adr/018-cgo-componentes-nativos.md)).
+- **Parallel delegation and atomic merge (`tb ticket`, `tb router`, `tb merge`).** Run worker agents in isolated worktrees with model tiers, spend accounting, waste-loop watchdogs, and atomic merge strategies (`fail`, `last_wins`, `semantic`, `prompt`) plus post-merge `--verify` gates and receipts.
+- **Local multi-vendor bus (`tb bus`).** Coordinate agents from different providers over a local SQLite bus (`bus/0.1`) with single-use invites, epoch-fenced leases, delegation trees (`tb bus tree`), and zero tokens spent while idle ([ADR-013](docs/adr/013-barramento-multi-vendor.md), [ADR-020](docs/adr/020-agent-hierarchy-a2a.md)).
+- **AppSec playbooks and isolated labs (`tb red`, `tb blue`, `tb lab`).** Run defensive checks against your repository or exercise 8 vulnerability classes in isolated local sandboxes and rootless Podman labs ([ADR-017](docs/adr/017-appsec-red-blue-labs.md)).
+- **Benchmarks (`tb bench`).** Run A/B comparisons with `pass^k`, Wilson confidence intervals, Welch t-tests, Pareto frontiers, and `--impossible` anti-cheat fixtures ([docs/benchmark.md](docs/benchmark.md)).
+
+### Common engineering commands
+
+```bash
+# Inspect code structure on demand without grepping
+TB_GRAPH=on tb graph index
+TB_GRAPH=on tb graph search HandleRequest
+TB_GRAPH=on tb graph impact
+
+# Manage tickets, parallel workers, and verified merges locally
+tb ticket create --title "Create User model" --scope "src/models/**"
+tb ticket create --title "JWT signing" --dep TKT-001
+tb router run --agent-cmd "my-agent --task-file $TB_TICKET_FILE"
+tb board list
+tb merge --strategy semantic --verify --dry-run TKT-001 TKT-002
+
+# Coordinate agents over the local bus (only a human creates channels and invites)
+tb bus channel create feature-x --owner claude-main --ttl 2h
+tb bus invite feature-x --role worker
+tb bus join feature-x --invite K7Q2-9XMD --name codex-1 --vendor openai
+tb bus recv --channel feature-x --as codex-1 --wait 20s
+
+# Compare configs A/B
+tb bench compare --config-a bench/ab/graph-off.yaml \
+                 --config-b bench/ab/graph-on.yaml --fake
+```
+
+## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -73,262 +205,87 @@
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-See the full documentation in [docs/arquitetura.md](docs/arquitetura.md).
+Read the full breakdown in [docs/arquitetura.md](docs/arquitetura.md).
 
-## 🌐 Site
+## Site
 
-Public landing: [https://leonardo-moraes360.github.io/toolbelt/](https://leonardo-moraes360.github.io/toolbelt/) (source in [`site/`](site/); guide in [`docs/site.md`](docs/site.md)).
+Landing page: [https://leonardo-moraes360.github.io/toolbelt/](https://leonardo-moraes360.github.io/toolbelt/) (source in [`site/`](site/), publishing notes in [docs/site.md](docs/site.md)).
 
-## 📚 Documentation
+## Documentation
 
-| Document | Description |
-|----------|-------------|
-| [docs/arquitetura.md](docs/arquitetura.md) | Detailed architecture with Mermaid diagrams |
-| [docs/cli.md](docs/cli.md) | `tb` command tree (implemented commands, with stability tier) |
-| [docs/bus-protocolo.md](docs/bus-protocolo.md) · [docs/bus-harness.md](docs/bus-harness.md) | Local `tb bus` (`bus/0.1` protocol and `tb bus run` harness) |
-| [docs/benchmark.md](docs/benchmark.md) | KPIs and evaluation methodology |
-| [docs/site.md](docs/site.md) | Landing page and GitHub Pages deploy |
-| [docs/adr/](docs/adr/) | Architecture Decision Records (ADRs) |
-| [docs/pesquisa/](docs/pesquisa/) | Primary sources, top 10, and research findings (2026-11) |
-| [docs/campo/SINTESE.md](docs/campo/SINTESE.md) | Field study across 20 repos + improvement ranking |
-| [docs/identidade-visual.md](docs/identidade-visual.md) | Logo, Synthwave palette, and theme tokens |
+| Document | Contents |
+|----------|----------|
+| [docs/cli.md](docs/cli.md) | Complete `tb` command tree with `stable` / `experimental` tiers and exit codes |
+| [docs/arquitetura.md](docs/arquitetura.md) | System architecture and Mermaid diagrams |
+| [docs/specs/product-builder.md](docs/specs/product-builder.md) | Post-1.0 two-layer Product Builder roadmap ([ADR-021](docs/adr/021-product-builder-layer.md)) |
+| [docs/specs/release-1.0.md](docs/specs/release-1.0.md) | Frozen `1.x` stability contract |
+| [docs/bus-protocolo.md](docs/bus-protocolo.md) · [docs/bus-harness.md](docs/bus-harness.md) | Local multi-vendor bus (`bus/0.1`) and `tb bus run` harness |
+| [docs/benchmark.md](docs/benchmark.md) | KPIs and A/B evaluation methodology |
+| [docs/release.md](docs/release.md) | Release verification, cosign, SLSA, and SBOM workflow |
+| [docs/site.md](docs/site.md) | Static landing page and GitHub Pages setup |
+| [docs/identidade-visual.md](docs/identidade-visual.md) | Logo, Synthwave palette, WCAG contrast tables, and design tokens |
+| [docs/adr/](docs/adr/README.md) | Architecture Decision Records (ADR-001 through ADR-021) |
+| [docs/campo/SINTESE.md](docs/campo/SINTESE.md) | Field study across 20 public repositories |
+| [docs/pesquisa/](docs/pesquisa/) | Primary research sources and design findings |
 
-## 🚀 Installation
+## Project status and roadmap
 
-### Binaries (GitHub Releases)
+`toolbelt` is at **`v1.1.0`** with a frozen `1.x` contract for stable commands, JSON envelopes (`v: "<kind>/1.0"`), exit codes, and MCP tools (62 tools over the official `modelcontextprotocol/go-sdk`, including MCP `2026-07-28` support).
 
-Download the archive from the [Releases page](https://github.com/leonardo-moraes360/toolbelt/releases) for your OS/arch (`linux`, `darwin`, or `windows` × `amd64`/`arm64`), verify checksum and signature, extract it, and put `tb` on your `PATH`. Requires [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/).
+### Shipped in 1.0 and 1.1
 
-```bash
-# Example (Linux amd64) — adjust VERSION/ASSET to the desired release
-VERSION=v0.0.5
-ASSET=toolbelt_0.0.5_linux_amd64.tar.gz
-BASE="https://github.com/leonardo-moraes360/toolbelt/releases/download/${VERSION}"
+- **Core verification and memory:** `tb init`, `tb doctor`, `tb verify` (`tests`, `coverage`, deterministic `visual` + WCAG 2.2 rulers), `tb guard`, `tb review`, `tb drift`, `tb stack` (`--worktree`), `tb mem` (invariants, `snapshot`, `retention`), `tb sandbox` (Linux Landlock + seccomp).
+- **Code graph and local search:** `tb graph` (BM25, `callers`/`deps`/`impact`/`explain`/`path`, Go method IDs and line ranges, `NodeSkill`, opt-in local `llama.cpp` vector index with recall@10 semantic 0.670 / hybrid 0.568 vs lexical 0.273 on 44 intent queries).
+- **Spec review and knowledge vault:** `tb egm` (Phases A, A.2, B, and C: `brainstorm`, `draft`, `review`, `drift-report`, `bootstrap`, symbol-level drift, living-doc policies) and `tb vault` (Phases A and B: frontmatter, wikilinks, `[[inv:<id>]]`, `refs:`, ontology concepts).
+- **Parallel delegation, merge, and bus:** `tb workspace`, `tb ticket`, `tb board`, `tb router` (model tiers, spend accounting, wave scheduling), `tb watchdog`, `tb merge` (`fail`, `last_wins`, `semantic`, `prompt`, `--verify`, `receipts`), and `tb bus` (B0–B5 including delegation trees, `tasks`, `release`, `--dep`, `--path`).
+- **AppSec and benchmarking:** `tb red`, `tb blue`, `tb lab` (8 vulnerability classes + rootless Podman driver), and `tb bench` (`pass^k`, Wilson CIs, Welch t-test, `--impossible` anti-cheat mode).
+- **MCP server:** `tb mcp` on `modelcontextprotocol/go-sdk` v1.9.1 with `--defer`, `tb_tools_search`, `response_format: concise`, batching, and `notifications/cancelled`.
 
-curl -sLO "${BASE}/${ASSET}"
-curl -sLO "${BASE}/checksums.txt"
-curl -sLO "${BASE}/checksums.txt.sigstore.json"
+### What is next (post-1.0)
 
-cosign verify-blob \
-  --certificate-identity "https://github.com/leonardo-moraes360/toolbelt/.github/workflows/release.yml@refs/tags/${VERSION}" \
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  --bundle checksums.txt.sigstore.json \
-  checksums.txt
+Work after `v1.1.0` follows the two-layer **Product Builder** roadmap proposed in [ADR-021](docs/adr/021-product-builder-layer.md) and [docs/specs/product-builder.md](docs/specs/product-builder.md):
 
-sha256sum -c --ignore-missing checksums.txt
-tar -xzf "${ASSET}" tb
-sudo mv tb /usr/local/bin/
-tb version
-```
+- **Layer 1 (`tb` core, strictly additive):** cross-platform fail-closed sandboxes for macOS and Windows, builder onboarding presets, Prototype vs. Ship lifecycle workflows, Markdown readiness reports (`--format md`), and local launch-readiness checks.
+- **Layer 2 (outside `tb` core):** official portable `SKILL.md` pack, external SaaS bridges / MCP-composition workflows, and a separate visual companion UI (Toolbelt Studio) built over `tb --json` and `.toolbelt/`.
+- **Remaining small items:** `tb run`, `tb proc`, and `tb serve` remain planned (use `tb sandbox run` and `tb mcp` today); `tb agent` and `tb md` were dropped ([ADR-020](docs/adr/020-agent-hierarchy-a2a.md)); bubblewrap, cgroups, and a SQLite/FTS5 code index are not planned.
 
-Each archive also publishes an SBOM (`.sbom.json`) and the workflow attaches an SLSA provenance attestation (verify with `gh attestation verify`).
+### Command summary
 
-### Via Go
+| Command | Tier | What it does |
+|---------|------|--------------|
+| `tb init` | stable | Detects toolchain, writes `.toolbelt/config.yaml`, registers `.mcp.json` (`--register-mcp`), imports agent rules, installs Claude hook (`--claude-hook`) |
+| `tb doctor` | stable | Checks git, config, `min_version`, toolchain, required env vars, invariants, sandbox, and MCP health |
+| `tb version` | stable | Prints version, commit, build time, OS/arch, and native embedding engine |
+| `tb verify` | stable | Runs `tests`, `coverage`, and `visual` (screenshot + WCAG 2.2) rulers anchored to the base ref |
+| `tb guard` | stable | Checks diffs for anti-cheat patterns, deleted tests, added skips, protected paths, and verify-config edits |
+| `tb review` | stable | Fresh-context review against local `rd.md` / ticket and project invariants |
+| `tb drift` | stable | Detects out-of-scope edits, base-commit drift, and pinned-patch drift against `rd.md` |
+| `tb stack` | stable | Runs verify, guard, review, and drift (plus optional vault/egm/seccheck/lab) with shared context |
+| `tb mem` | stable | Pins invariants outside compaction (`add`/`list`/`show`/`edit`/`retire`/`search`/`check`/`snapshot`/`retention`) |
+| `tb sandbox` | stable | Runs commands inside Landlock filesystem isolation (`check`/`run`) |
+| `tb graph` | stable | On-demand code, docs, and skills graph with BM25 and opt-in local vector search (`TB_GRAPH=on`) |
+| `tb workspace` | stable | Manages isolated git worktrees (`create`/`list`/`remove`; alias `ws`) |
+| `tb ticket` | stable | Manages local work tickets in `.toolbelt/tickets/` |
+| `tb merge` | stable | Atomically merges finished tickets (`fail`, `last_wins`, `semantic`, `prompt`) with `--verify` and receipts |
+| `tb mcp` | stable | Stateless stdio MCP server (62 tools, `--defer`, `response_format: concise`, `--bus-as`) |
+| `tb board` · `tb router` · `tb watchdog` | experimental | Local ticket board, foreground multi-worker scheduler, and health/waste watchdogs |
+| `tb bus` | experimental | Local SQLite multi-vendor bus (`channel`/`invite`/`join`/`send`/`recv`/`claim`/`complete`/`tasks`/`release`/`tree`/`run`/`discover`) |
+| `tb egm` | experimental | Spec brainstorming, drafting, review loops, drift reports, and CI trust receipts |
+| `tb vault` | experimental | Obsidian-compatible Markdown vault with frontmatter, wikilinks, invariant links, and `refs:` |
+| `tb red` · `tb blue` · `tb lab` | experimental | AppSec offensive/defensive playbooks, repo checks, and isolated vulnerability labs |
+| `tb bench` | experimental | Benchmark runner and statistical A/B comparison harness |
+| `tb tools` | experimental | BM25 search over the `tb` MCP tool catalog |
 
-```bash
-go install github.com/leonardo-moraes360/toolbelt/cmd/tb@latest
-```
+## Contributing
 
-> `go install` with a module version (e.g. `@v1.0.0` or `@latest`) embeds the real release version via Go's `debug.ReadBuildInfo()` (only local builds outside a tagged module fall back to `dev`). Prefer the GitHub Release archive when you want cosign/SLSA signature verification and the native embedding engine.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the branch workflow, Conventional Commits, ADR process, development setup, and documentation translation rules.
 
-### Cloud / CI sessions (Claude Code hook)
+## Inspirations
 
-Declare `min_version` in `.toolbelt/config.yaml` as the single source of truth and generate the official `SessionStart` hook:
+- [Graphify](https://github.com/Graphify-Labs/graphify) — mapping codebases into queryable knowledge graphs ([ADR-006](docs/adr/006-inspiracoes-graphify-obsidian.md), [ADR-014](docs/adr/014-graphify-reimplementacao.md))
+- [Obsidian](https://obsidian.md/) — local-first Markdown vaults with wikilinks and backlinks ([ADR-006](docs/adr/006-inspiracoes-graphify-obsidian.md), [ADR-016](docs/adr/016-vault-fase-a.md))
+- [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model) — fresh-context review, author/reviewer separation, and drift detection ([ADR-007](docs/adr/007-inspiracao-elephant-goldfish.md), [ADR-015](docs/adr/015-egm-nativo.md))
 
-```bash
-tb init --claude-hook
-```
-
-This creates `.claude/hooks/ensure-tb.sh` (verifying SHA-256 checksums from GitHub Releases with an explicit `go install` fallback when releases are blocked) and merges the `SessionStart` hook into `.claude/settings.json`. Run `tb doctor` to check the installed `tb` binary against `min_version`.
-
-### Local build
-
-```bash
-git clone https://github.com/leonardo-moraes360/toolbelt.git
-cd toolbelt
-make build
-./bin/tb version
-```
-
-## 📖 Quick Start
-
-`tb` is **100% local**: it **does not talk to GitHub**. `review` / `drift` /
-`verify --ticket` / `stack` read an `rd.md` (or `--ticket`) from disk. To
-start from an issue/PR, export the text with `gh issue view` / `gh pr view` and
-build the file (scope, forbidden, acceptance) — details in
-[docs/cli.md](docs/cli.md#local-first-no-github).
-
-```bash
-# Initializes local config (detects toolchain → test/build/lint_cmd)
-tb init
-
-# If AGENTS.md/CLAUDE.md exists, init reads and registers short command hints
-# (filters long fences; never overwrites). Seed AGENTS.md citing test_cmd
-# (and build/lint if present):
-tb init --write-agents
-
-# Shows version
-tb version
-
-# Lists available benchmark tasks
-tb bench list
-
-# Runs benchmark with built-in fake agent (works in any repo)
-tb bench run --fake
-
-# Runs benchmark with external agent ({prompt} with safe quoting)
-tb bench run --agent "cursor-agent {prompt} --workdir {workdir}" -r 3
-
-# Without --agent: uses bench.default_agent from .toolbelt/config.yaml
-# Without -t/-f: uses bench.tasks_dir / fixtures_dir (CLI flag > YAML > default)
-tb bench run -r 1
-
-# Generates report from existing results
-tb bench report --input bench/results/2026-01-01-120000.jsonl
-
-# Compares two benchmarks (success, time, tokens)
-tb bench compare --before results-v1.jsonl --after results-v2.jsonl
-
-# A/B comparison between configs/feature flags
-tb bench compare --config-a bench/ab/graph-off.yaml \
-                 --config-b bench/ab/graph-on.yaml --fake
-
-# Drift/review against local ticket (no issue/PR fetch)
-tb drift --ticket rd.md
-tb review --ticket rd.md
-tb guard check HEAD~1..HEAD
-
-# Phase 3: tickets -> router/workers -> merge (all local)
-tb ticket create --title "Criar modelo User" --scope "src/models/**"
-tb ticket create --title "JWT signing" --dep TKT-001
-tb router run --agent-cmd "meu-agente --task-file $TB_TICKET_FILE"
-tb board list
-tb watchdog alerts
-tb merge --dry-run TKT-001 TKT-002
-tb merge TKT-001 TKT-002
-
-# Local bus between agents (ADR-013); only the human creates channels/invites
-tb bus channel create feature-x --owner claude-main --ttl 2h
-tb bus invite feature-x --role worker
-tb bus join feature-x --invite K7Q2-9XMD --name grok-1 --vendor xai
-tb bus recv --channel feature-x --as grok-1 --wait 20s
-```
-
-## 🗺️ Roadmap / Status
-
-### Phase 0 (completed) ✅
-- [x] CLI skeleton with Cobra (`tb version`, `tb init`, `tb help`)
-- [x] Hierarchical configuration (global + local)
-- [x] Structured logging with slog and Synthwave theme
-- [x] `tb bench` harness to measure baseline
-- [x] Benchmark fixtures
-- [x] Deterministic fake agent for CI
-- [x] GitHub Actions CI
-- [x] Makefile, golangci-lint, goreleaser
-- [x] GitHub Releases via GoReleaser (`v*` tags)
-
-### Phase 1 (completed) ✅
-- [x] `tb mcp` — stateless MCP server
-- [x] Worktrees + Landlock sandbox
-- [x] `tb guard` / `tb verify` (tests ruler)
-- [x] `tb mem` — invariants outside compaction (`show`/`edit`/`retire`/`search` + `--ref`)
-
-### Phase 2 (in progress)
-- [x] `tb bench compare` A/B (configs/feature flags, token/time/success metrics)
-- [x] On-demand `tb graph` (CLI + MCP) with A/B graph-on vs graph-off
-- [x] `tb review` — fresh-context review against ticket/rd.md + invariants (+ `--approved-sha` / patch-id)
-- [x] `tb drift` — drift detection (scope / base commit / pinned patch)
-- [x] Markdown Scope parser (`## Scope` / lists) and globs with mid-path `**`
-- [x] Visual ruler: screenshot + headless browser (graceful skip; `skipped` aggregated in report)
-- [x] CLI docs aligned with real commands/flags (`docs/cli.md` / README)
-- [x] MCP with field-loop parity (`mem` / `verify` / `review` / `drift` / `guard`)
-- [x] `tb stack` — stacks verify/review/drift/guard with shared diff/index/memory (+ MCP `tb_stack`)
-- [x] Landing page in [`site/`](site/) + GitHub Pages ([docs/site.md](docs/site.md) · [live site](https://leonardo-moraes360.github.io/toolbelt/))
-- [x] Agent hierarchy / A2A / `tb md`: decided in [ADR-020](docs/adr/020-agent-hierarchy-a2a.md). A2A is the A2A-shaped `bus/0.1` envelope on the local bus, with no HTTP or socket in `tb` (a bridge is an ordinary bus agent the human runs); the hierarchy is `tb router` + the bus roles; `tb md` and `tb agent` are dropped. B5 below (delegation trees) is built
-
-### Planned (not implemented) and dropped
-- Planned: `tb run` and `tb proc` (run and supervise commands; today use `tb sandbox run`), `tb serve` (today `tb mcp` over stdio), and EGM Phase C item C6 (deferred after 1.0).
-- Dropped: `tb agent` and `tb md` ([ADR-020](docs/adr/020-agent-hierarchy-a2a.md)). Not built and not planned: bubblewrap, cgroups, a SQLite/FTS5 code index.
-
-### Input for the next phase (field study)
-- Field study of `tb` across 20 public repositories (reports in [`docs/campo/`](docs/campo/) + improvement synthesis in [`docs/campo/SINTESE.md`](docs/campo/SINTESE.md)), as prioritized input for upcoming product PRs.
-
-### Phase 3 (in progress)
-- [x] Router/Workers for scalable task delegation (`tb router run`, foreground, workers in isolated worktrees, fail-closed sandbox)
-- [x] Direct delivery — follow-ups go straight to the owning worker
-- [x] `tb ticket` / `tb board` — work ticket management
-- [x] `tb router` / `tb watchdog` — delegation control and health
-- [x] `tb merge` — aggregation of worker results (`fail` | `last_wins` | `semantic` | `prompt`)
-- [x] Optional vector index ([spec](docs/specs/vector-index.md), [ADR-018](docs/adr/018-cgo-componentes-nativos.md)): V0 (cgo release, vendored llama.cpp, C/C++ quality gate), V1 (`tb graph index --vectors`, `tb graph search --mode semantic|hybrid`) and V2 (MCP `mode`/`vectors`, warm embedding child, recall evaluation) done; recall@10 on 44 intent queries over this repository (all-MiniLM-L6-v2 Q8_0): lexical 0.273, semantic 0.670, hybrid 0.568 ([dogfood](docs/campo/dogfood.md) #45)
-- [x] Graphify: in-house reimplementation ([ADR-014](docs/adr/014-graphify-reimplementacao.md)) — `tb graph explain`/`path`
-- [x] `tb graph search` with BM25 ranking (title/path/package, camelCase/`snake_case` splitting, multi-term)
-- [x] Obsidian-compatible Markdown vault, Phase A (`tb vault`, [ADR-016](docs/adr/016-vault-fase-a.md), [spec](docs/specs/vault.md)): notes with frontmatter and wikilinks, `new`/`list`/`show`/`search`/`links`/`backlinks`/`check`, MCP tools, `tb stack vault`, graph nodes; Q4 (golden fixture checked in real Obsidian) open
-- [x] Elephant-Goldfish Model reimplementation, Phase A (`tb egm`, [ADR-015](docs/adr/015-egm-nativo.md) accepted): R0 spike; deterministic and `llm` engines, arbiter, gate in `tb stack` (`status --at`) and MCP tools
-- [x] `tb egm` next phases: Phase C ([spec](docs/specs/egm-phase-c.md)) slices C1–C5 are implemented (`brainstorm`, `draft`, `draft --update`, symbol citations and symbol-level drift); C6 (graph line ranges and method IDs) and the other ADR-015 Phase C items are deferred after 1.0; Phase B (`drift-report` and `bootstrap`, [spec](docs/specs/egm-drift-bootstrap.md)) is implemented, LLM parts included; Phase A.2 (CI as the trust boundary, [spec](docs/specs/egm-trust.md)) is implemented; R0 item 8 open
-- [x] Local inference: covered by vendored llama.cpp in a sandboxed child ([ADR-018](docs/adr/018-cgo-componentes-nativos.md), [ADR-019](docs/adr/019-cpu-v3-embedding.md)); a Rust component stays possible behind the same child protocol if ever needed
-- [x] Additional rulers for `tb verify` ([spec](docs/specs/verify-rulers.md)): typecheck, named checks, base-ref config, coverage ruler
-- [x] `tb merge` `semantic` (deterministic hunk rules) and `prompt` (sandboxed agent, two-step receipt) strategies ([spec](docs/specs/merge-strategies.md)); `--verify` before advancing stays open (Phase C)
-
-### Multi-vendor bus (`tb bus`, [ADR-013](docs/adr/013-barramento-multi-vendor.md))
-- [x] B0 — `bus/0.1` spec: envelope, Agent Card and invite ([docs/bus-protocolo.md](docs/bus-protocolo.md))
-- [x] B1 — SQLite store, CLI + MCP, single-use invite, `join`/`send`/`recv`/`claim`/`complete`/`log`
-- [x] B2 — lease, heartbeat and watchdog on the bus ([spec](docs/bus-lease.md))
-- [x] B3 — `tb bus run` with `exec`, `harness` and `notify` adapters and `tb bus discover` ([docs/bus-harness.md](docs/bus-harness.md), [docs/bus-notify-discover.md](docs/bus-notify-discover.md))
-- [x] B4 — Phase 3 router/board on top of the bus ([spec](docs/bus-router.md)): bus operations, harness `router_tasks` and router bus slots `b1..bN`
-- [x] B5 — delegation trees ([spec](docs/specs/agent-hierarchy.md), [ADR-020](docs/adr/020-agent-hierarchy-a2a.md)): `task.assign` with a broker-checked `parent`, depth and fan-out limits, `tb bus tree`
-
-## 🤝 Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for details on:
-- Branch and PR workflow
-- Conventional Commits
-- How to propose ADRs
-- Development setup
-
-## 📖 Inspirations
-
-This project was inspired by:
-- **[Graphify](https://github.com/Graphify-Labs/graphify)**: mapping projects into queryable knowledge graphs
-- **[Obsidian](https://obsidian.md/)**: Markdown vault with wikilinks, backlinks, and a local-first graph
-- **[Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)**: review with fresh contexts, author/reviewer separation, drift detection
-
-See the ADRs for details:
-- [ADR-006: Graphify and Obsidian](docs/adr/006-inspiracoes-graphify-obsidian.md)
-- [ADR-007: Elephant-Goldfish Model](docs/adr/007-inspiracao-elephant-goldfish.md)
-- [ADR-008: Adversarial Verification](docs/adr/008-verificacao-adversarial.md)
-- [ADR-009: Router and Workers](docs/adr/009-router-e-workers.md)
-
-## 📄 License
+## License
 
 [Apache License 2.0](LICENSE) — Copyright 2026 Leonardo Moraes
-
-## 📊 Project Status
-
-This project is in **Phase 3 (in progress)**: besides verify/guard/mem/graph/review/drift/MCP and a benchmark harness, it now has tickets, board, router/workers, watchdog, merge and the local `tb bus` (B0–B5 of [ADR-013](docs/adr/013-barramento-multi-vendor.md) and [ADR-020](docs/adr/020-agent-hierarchy-a2a.md)) (scaling gains not yet measured — see [ADR-009](docs/adr/009-router-e-workers.md)). The full architecture is documented in [docs/arquitetura.md](docs/arquitetura.md).
-
-### Implemented Commands
-
-| Command | Status | Description |
-|---------|--------|-------------|
-| `tb version` | ✅ | Shows version, commit, and build time |
-| `tb init` | ✅ | Initializes local config; detects toolchain (`verify.test_cmd` with `PATH` check/fallback; Node/TS via lockfiles + `test`/`build`|`typecheck`/`lint` scripts; no marker → empty `test_cmd` with warning, never `go test` without `go.mod`; `build_cmd` / `lint_cmd`), reads `AGENTS.md`/`CLAUDE.md` (filtered hints) and optionally seeds with `--write-agents` (seed cites detected test/build/lint) |
-| `tb bench run` | ✅ | Runs benchmark |
-| `tb bench list` | ✅ | Lists available tasks |
-| `tb bench report` | ✅ | Generates Markdown report |
-| `tb bench compare` | ✅ | Compares two benchmarks |
-| `tb sandbox` | ✅ | Worktrees + Landlock (Linux) (`check`/`run`) |
-| `tb guard` | ✅ | Anti-cheat check on diff (strict by default / exit ≠ 0 on `SeverityError`; `--warn-only` opt-out) |
-| `tb verify` | ✅ | `tests` + `coverage` + `visual` rulers (`tb verify run`; `--ruler` list, unknown → exit 2; `coverage` ruler: `--coverage-cmd`/`--coverage-pattern`/`--min-coverage`, floor from the base ref's `.toolbelt/thresholds.yaml`; `--build-cmd`/`--lint-cmd`/`--no-build`/`--no-lint`/`--dry-run`; gate steps build → typecheck (`--typecheck-cmd`/`--no-typecheck`) → lint → named checks (`verify.checks`, `--check name=cmd`/`--skip-check`/`--no-checks`); `verify.*` read from the base ref, guard `verify_config_changed`; hidden suite via `--hidden-test-cmd` or toolchain detection in `tests/hidden/` — N/A if not applicable; build/lint cache within the run; `reason`/`error` in JSON; `--base`/`--head` run in the head worktree; fail-fast if command missing/not executable; custom `protected_paths` from `guard.yaml` do not abort the loop — Scope exception via `--ticket`) |
-| `tb mem` | ✅ | Invariants (`add`/`list`/`show`/`edit`/`retire`/`search`/`check`/`init`; `--ref` ADR; soft-retire + `--all`) |
-| `tb graph` | ✅ | On-demand multi-language graph + frameworks + docs (ADR-011); `javascript` covers TypeScript (`ts`/`tsx`); BM25-ranked `search`, `callers`/`deps`/`impact`, `explain`/`path` (ADR-014); opt-in vector index via `index --vectors` and `search --mode semantic|hybrid` (also MCP) |
-| `tb review` | ✅ | Fresh-context review against local ticket/`rd.md` (no GitHub); `--approved-sha` |
-| `tb drift` | ✅ | Scope / base commit / pinned patch drift against `rd.md` (not vault vs code) |
-| `tb stack` | ✅ | Stacks verify/review/drift/guard with shared context (aggregated JSON; MCP `tb_stack`) |
-| `tb workspace` | ✅ | Isolated workspaces via git worktree |
-| `tb ticket` | ✅ | Work tickets in `.toolbelt/tickets/` (`create`/`list`/`show`/`cancel`/`retry`; MCP `tb_ticket_*`) |
-| `tb board` | ✅ | RUNNING/READY/BLOCKED/DONE/FAILED board; `pause`/`resume`/`drain`/`watch` (MCP `tb_board`) |
-| `tb router` | ✅ | Foreground scheduler (`run`/`status`/`config`) with direct delivery; fail-closed sandbox (`--allow-unsandboxed`) |
-| `tb watchdog` | ✅ | Worker alerts and control (`status`/`alerts`/`kill`); runs inside the router loop |
-| `tb merge` | ✅ | Atomically merges `done` tickets; `fail` (default), `last_wins`, `semantic` or `prompt` (MCP `tb_merge` takes all but `prompt`) |
-| `tb bus` | 🟡 | Local bus between agents (ADR-013): `channel`/`invite`/`join`/`send`/`recv`/`claim`/`complete`/`heartbeat`/`watchdog`/`log` over `.toolbelt/bus/bus.db`; lease with epoch fencing (B2); `tb bus run` wakes the agent (`exec`/`harness`/`notify` adapters); `tb bus discover` catalogs local agents |
-| `tb mcp` | ✅ | Stateless MCP server (stdio); 62 tools: mem/verify/review/drift/guard/stack, vault (`tb_vault_*`), graph (`search`/`callers`/`deps`/`impact`/`explain`/`path`/`index`; requires `TB_GRAPH=on`), ticket/board/router/watchdog/merge, bus (`tb_bus_*`), red/blue playbooks and lab (`tb_red_*`, `tb_blue_*`, `tb_sec_pair`, `tb_lab_*`), and `tb_tools_search`; `--bus-as` binds the connection to a bus session |

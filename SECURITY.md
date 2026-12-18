@@ -2,92 +2,84 @@
 
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x | Yes |
-| < 1.0 | No |
+| 1.1.x | Yes |
+| < 1.1 | No |
 
-After 1.0, the latest minor of 1.x is supported; security fixes ship in it and in no older minor. Release candidates (`-rc.N`) are not supported. See how to verify a release in [docs/release.md](docs/release.md).
+Security fixes ship on the latest minor release of the `1.x` line and are not backported to older minors. Release candidates (`-rc.N`) are not supported. See [docs/release.md](docs/release.md) to verify release signatures, checksums, SBOMs, and SLSA provenance.
 
-## Reporting Vulnerabilities
+## Reporting a vulnerability
 
-### How to Report
+Report security vulnerabilities through **GitHub Private Vulnerability Reporting**:
 
-Use **GitHub Private Vulnerability Reporting** to report security vulnerabilities:
-
-1. Go to the repository **Security** tab
-2. Click **Report a vulnerability**
-3. Fill in the form with vulnerability details
+1. Open the repository **Security** tab.
+2. Select **Report a vulnerability**.
+3. Describe the issue and submit the private report.
 
 **Do not open public issues for security vulnerabilities.**
 
-### What to Include in the Report
+### What to include
 
-- Clear description of the vulnerability
-- Steps to reproduce
-- Potential impact
-- Affected version (when applicable)
-- Possible mitigations (if known)
+- Clear description of the vulnerability and the affected component
+- Steps to reproduce or a minimal proof of concept
+- Expected impact
+- Affected version (`tb version`)
+- Suggested mitigation, if you have one
 
-### Expected Response Time
+### Target response times
 
-| Step | Time |
-|------|------|
+| Step | Target |
+|------|--------|
 | Receipt acknowledgment | 48 hours |
 | Initial triage | 7 days |
-| Fix (critical vulnerabilities) | 14 days |
-| Fix (medium/low vulnerabilities) | 30 days |
+| Fix for critical vulnerabilities | 14 days |
+| Fix for medium or low vulnerabilities | 30 days |
 
-These times are targets, not guarantees. Complex vulnerabilities may take longer.
+These are targets, not guarantees. Complex issues may take longer, and we will keep you updated as we work through them.
 
 ## Scope
 
-### In Scope
+### In scope
 
-Vulnerabilities related to:
+`tb` is designed as a 100% local, fail-closed verification and isolation tool. Vulnerabilities in any of the following boundaries are in scope:
 
-- **Sandbox escape**: any way to break out of sandbox isolation (Landlock for the filesystem, fail-closed, plus a seccomp network filter for the embedding child, see [ADR-004](docs/adr/004-sandbox-isolamento.md) and [ADR-018](docs/adr/018-cgo-componentes-nativos.md); bubblewrap is not implemented)
-- **Guardrail bypass**: circumventing anti-cheat protections or capability limits
-- **Privilege escalation**: an agent obtaining permissions beyond its role
-- **Data exfiltration**: leaking secrets or protected data
-- **Command injection**: executing unauthorized commands
-- **Audit log corruption**: modifying or deleting audit records
-- **Benchmark manipulation**: ways to falsify benchmark results
-- **Denial of Service**: crashing or hanging the system
+- **Sandbox escape:** breaking out of Linux Landlock filesystem confinement or the seccomp network filter used by the local embedding child (`tb __graph-embed`), or triggering a silent unsandboxed fallback ([ADR-004](docs/adr/004-sandbox-isolamento.md), [ADR-018](docs/adr/018-cgo-componentes-nativos.md); bubblewrap is not implemented)
+- **Verification and guardrail bypass:** evading anti-cheat checks, base-ref config anchoring (`.toolbelt/config.yaml`, `guard.yaml`, `thresholds.yaml`), or capability limits
+- **Privilege escalation:** an agent gaining permissions outside its assigned role or bus identity
+- **Secret and data leaks:** exposing secrets in logs, prompts, PR summaries, vault refs, or vector indexes
+- **Command injection and path traversal:** executing unauthorized commands or escaping repository/worktree paths via symlinks or crafted inputs
+- **Native shim memory safety:** memory corruption or crashes in the vendored `llama.cpp` embedding bridge (`internal/embed/native`)
+- **Audit and receipt tampering:** corrupting audit logs, merge receipts, or EGM CI receipts
+- **Benchmark manipulation:** falsifying benchmark outcomes or bypassing anti-cheat fixtures
+- **Denial of Service:** inputs that crash or hang `tb` or `tb mcp`
 
-### Out of Scope
+### Out of scope
 
-- Vulnerabilities in dependencies (report directly to maintainers)
-- Incorrect user configurations
-- Attacks that require physical access to the machine
+- Vulnerabilities in third-party dependencies (report them to the upstream maintainers first; we still appreciate a note if `tb` is directly affected)
+- Misconfigured user environments or explicit `--allow-unsandboxed` runs
+- Attacks requiring physical access to the host machine
 - Social engineering
-- Bugs with no security impact
+- General bugs with no security impact (open a regular GitHub issue instead)
 
-## Disclosure Process
+## Disclosure process
 
-1. **We receive** the report via GitHub Private Vulnerability Reporting
-2. **We acknowledge** receipt within 48h
-3. **We investigate** and reproduce the vulnerability
-4. **We develop** a fix on a private branch
-5. **We coordinate** disclosure with the reporter
-6. **We ship** the fix
-7. **We publish** a security advisory
+1. We receive your report through GitHub Private Vulnerability Reporting.
+2. We acknowledge receipt within 48 hours.
+3. We reproduce the issue and assess its impact.
+4. We prepare and test a fix on a private branch.
+5. We coordinate the disclosure timeline with you.
+6. We ship the patched release.
+7. We publish a GitHub Security Advisory.
 
-## Credits
+## Credits and safe harbor
 
-Security researchers who report valid vulnerabilities will be credited in the security advisory (unless they prefer anonymity).
+Researchers who report valid vulnerabilities are credited in the security advisory unless they ask to remain anonymous.
 
-## Commitment
-
-We commit to:
-
-- Not taking legal action against researchers acting in good faith
-- Working with reporters to understand and resolve issues
-- Keeping reporters informed of progress
-- Crediting findings when desired
+When you report in good faith and follow this policy, we will not take legal action against your research, will work with you to understand and resolve the issue, and will keep you informed through disclosure.
 
 ## Contact
 
-For questions about this policy (not for reporting vulnerabilities), open an issue in the repository.
+For general questions about this policy (not vulnerability reports), open a public issue in this repository.

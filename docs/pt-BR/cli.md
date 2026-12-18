@@ -2,15 +2,11 @@
 
 # Árvore de Comandos do `tb`
 
-Este documento descreve a CLI do toolbelt: comandos **implementados** (espelham `tb --help`); itens planejados são marcados no texto, comandos planejados (`tb run`, `tb proc`, `tb serve`) ficam no [roadmap do README](README.md), e `tb md` e `tb agent` saíram. Em caso de divergência, a CLI Cobra é a fonte da verdade.
+Referência da CLI do `tb` (espelha `tb --help`). Itens planejados são marcados no texto; comandos planejados (`tb run`, `tb proc`, `tb serve`) estão no [README](README.md), e `tb md` e `tb agent` foram descartados. Se o texto divergir do binário, a CLI Cobra prevalece.
 
 ## Local-first: sem GitHub
 
-O `tb` **não fala com o GitHub** (nem com outras forges): é **100% local**. Lê o
-git do working tree, arquivos no disco e `.toolbelt/`. Não abre issues, não
-baixa PRs e não chama a API do GitHub. Por isso `tb review`, `tb drift`,
-`tb verify --ticket` e `tb stack` precisam de um **`rd.md`** (ou outro ticket
-local via `--ticket` / argumento posicional) — não de um número de issue.
+O `tb` **não fala com o GitHub** nem com outras forges: é **100% local**. Os comandos leem a árvore git, arquivos no disco e `.toolbelt/`. Integrações com serviços externos ficam em pontes da Camada 2 ou composição MCP ([ADR-021](adr/021-product-builder-layer.md)), então `tb review`, `tb drift`, `tb verify --ticket` e `tb stack` leem um **`rd.md`** local (ou `--ticket <caminho>`) em vez de buscar um número de issue.
 
 ### Como obter ou gerar o `rd.md`
 

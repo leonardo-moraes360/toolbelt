@@ -117,7 +117,9 @@ func TestExecStderrRedactedInAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(h.Close)
-	runFor(t, h, 400*time.Millisecond)
+	runUntil(t, h, testWaitTimeout, func() bool {
+		return countAuditEventsLive(t, e, "wake_attempt_failed") >= 1
+	})
 	a := readAudit(t, e)
 	if !strings.Contains(a, "wake_attempt_failed") || !strings.Contains(a, "not found") {
 		t.Fatalf("audit sem a falha do sh: %s", a)

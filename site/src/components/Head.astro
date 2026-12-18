@@ -1,0 +1,75 @@
+---
+import { fontFaces, PRELOAD } from "../lib/fonts";
+import { rel } from "../lib/paths";
+import { UI } from "../lib/ui";
+import { SITE_NAME, absoluteUrl, graph, siteOrigin, type JsonLd } from "../lib/seo";
+
+interface Props {
+  lang: string;
+  title: string;
+  description: string;
+  page: string;
+  alternates: [string, string][];
+  themeColor?: string;
+  type?: "website" | "article";
+  noindex?: boolean;
+  markdown?: string;
+  jsonLd?: JsonLd[];
+}
+
+const {
+  lang,
+  title,
+  description,
+  page,
+  alternates,
+  themeColor = "#120E1E",
+  type = "website",
+  noindex = false,
+  markdown,
+  jsonLd = [],
+} = Astro.props;
+
+const origin = siteOrigin(Astro.site);
+const url = absoluteUrl(origin, page);
+const fallback = alternates.find(([l]) => l === "en");
+const asset = (path: string) => (page === "404.html" ? `${origin}/${path}` : rel(page, path));
+const fonts = fontFaces((file) => asset(`fonts/${file}`));
+const ogLang = lang === "pt-BR" ? "pt-BR" : "en";
+const image = `${origin}/og/cover.png`;
+const imageAlt = UI[ogLang].ogAlt;
+const locale = (l: string) => (l === "pt-BR" ? "pt_BR" : "en_US");
+---
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{title}</title>
+<meta name="description" content={description} />
+<meta name="robots" content={noindex ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1"} />
+<link rel="canonical" href={url} />
+{alternates.map(([l, p]) => <link rel="alternate" hreflang={l} href={absoluteUrl(origin, p)} />)}
+{fallback && <link rel="alternate" hreflang="x-default" href={absoluteUrl(origin, fallback[1])} />}
+{markdown && <link rel="alternate" type="text/markdown" href={`${origin}/${markdown}`} />}
+<meta property="og:site_name" content={SITE_NAME} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta property="og:type" content={type} />
+<meta property="og:url" content={url} />
+<meta property="og:locale" content={locale(lang)} />
+{alternates.filter(([l]) => l !== lang).map(([l]) => <meta property="og:locale:alternate" content={locale(l)} />)}
+<meta property="og:image" content={image} />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1600" />
+<meta property="og:image:height" content="900" />
+<meta property="og:image:alt" content={imageAlt} />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content={image} />
+<meta name="twitter:image:alt" content={imageAlt} />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="theme-color" content={themeColor} />
+<link rel="icon" href={asset("favicon.ico")} sizes="any" />
+<link rel="icon" href={asset("icon.svg")} type="image/svg+xml" />
+<link rel="apple-touch-icon" href={asset("apple-touch-icon.png")} sizes="256x256" />
+<link rel="preload" href={asset(`fonts/${PRELOAD}`)} as="font" type="font/woff2" crossorigin />
+<style is:inline set:html={fonts} />
+{jsonLd.length > 0 && <script is:inline type="application/ld+json" set:html={graph(jsonLd)} />}

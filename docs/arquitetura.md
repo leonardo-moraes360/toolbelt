@@ -4,7 +4,9 @@
 
 ## Overview
 
-`toolbelt` is a set of tools for AI coding agents, unified under a single binary (`tb`) and protocol. The goal is to provide a safe, efficient, and verifiable environment for autonomous agents to run development tasks.
+`toolbelt` (`tb`) puts spec drafting, isolated worktrees, adversarial verification, project memory, and local code search in a single Go binary and stdio MCP server. It runs 100% locally with no outbound network calls from `tb`.
+
+In the post-1.0 two-layer model ([ADR-021](adr/021-product-builder-layer.md)), this repository is **Layer 1 (the `tb` core engine)**: a frozen `1.x`, fail-closed engine used directly via CLI or MCP. Visual companion UIs, portable `SKILL.md` packs, and external SaaS bridges live above it in **Layer 2**, talking to `tb` only through versioned JSON envelopes (`v: "<kind>/1.0"`), `tb mcp --defer`, and Markdown/YAML files under `.toolbelt/`.
 
 ```mermaid
 graph TB
