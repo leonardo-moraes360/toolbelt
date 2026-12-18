@@ -39,6 +39,7 @@ Each ADR follows this format:
 | [018](018-cgo-componentes-nativos.md) | cgo for native components, starting with vendored llama.cpp, under a C/C++ quality gate | accepted |
 | [019](019-cpu-v3-embedding.md) | AVX2/FMA kernels for the embedding child, guarded at run time | accepted |
 | [020](020-agent-hierarchy-a2a.md) | Agent hierarchy as delegation trees on the local bus; A2A stays an envelope shape, with no network in `tb` | accepted |
+| [021](021-product-builder-layer.md) | Two-layer architecture for the Product Builder path (preserving the 1.0 local-first kernel) | proposed (post-1.0) |
 
 ## How to Propose an ADR
 
