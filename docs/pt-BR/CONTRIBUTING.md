@@ -2,203 +2,167 @@
 
 # Contribuindo para o toolbelt
 
-Obrigado pelo interesse em contribuir! Este documento explica como participar do desenvolvimento.
+Obrigado por querer ajudar a construir o `toolbelt` (`tb`). Seja corrigindo um bug no núcleo em Go, apertando uma checagem de segurança, melhorando a documentação ou propondo um fluxo para Product Builders, este guia explica como as mudanças são revisadas e integradas.
 
-## Status do Projeto
+## Status do projeto e contrato
 
-O toolbelt está em desenvolvimento ativo, pré-1.0 (última versão: v0.0.5). O que já foi lançado está no [CHANGELOG.md](../../CHANGELOG.md); decisões em [docs/adr/](adr/README.md).
+O `toolbelt` está na **linha estável `1.x`** (versão atual: `v1.1.0`). O que já foi entregue está em [docs/pt-BR/CHANGELOG.md](CHANGELOG.md), as decisões arquiteturais ficam em [docs/pt-BR/adr/](adr/README.md) e o contrato de estabilidade está definido em [docs/pt-BR/specs/release-1.0.md](specs/release-1.0.md).
 
-## Fluxo de Branches e PRs
+Considere duas regras antes de abrir um PR:
 
-### Branches
+- **Compatibilidade na linha `1.x`.** Comandos estáveis, flags, códigos de saída, envelopes JSON (`v: "<kind>/1.0"`) e schemas de ferramentas MCP só recebem adições em `1.x`. Qualquer mudança incompatível exige antes uma spec `2.0`. Comandos e ferramentas experimentais podem mudar em releases minor.
+- **Fronteira em duas camadas ([ADR-021](adr/021-product-builder-layer.md)).** O binário `tb` continua 100% local, sem rede e fail-closed. Recursos que precisem de chamadas de rede, OAuth ou interface visual ficam na Camada 2 (Skills, pontes externas ou app separado), nunca dentro de `cmd/tb`.
+
+## Invariantes do projeto
+
+Rode `tb mem list` antes de começar. As regras em `.toolbelt/invariants.yaml` prevalecem sobre atalhos de sessão, incluindo:
+
+- Nunca modifique `tests/hidden/` nem `.toolbelt/thresholds.yaml`.
+- Nunca adicione fallback silencioso sem sandbox (o Landlock segue fail-closed).
+- Nunca ligue o `tb graph` por padrão (`TB_GRAPH=on` ou `--enable`).
+- Nunca adicione dependências cgo fora do shim `llama.cpp` vendorizado e permitido (`internal/embed/native`); o SQLite continua Go puro via `modernc.org/sqlite`.
+- Atualize a documentação em inglês e o espelho `docs/pt-BR/` no mesmo PR.
+
+## Fluxo de branches e PRs
+
+Crie sua branch a partir de `main` usando um prefixo claro:
 
 ```
-main                 # branch principal, sempre estável
-├── feature/*        # novas funcionalidades
-├── fix/*            # correções de bugs
-├── docs/*           # mudanças em documentação
-└── adr/*            # propostas de ADR
+main                 # linha estável de release
+├── feature/*        # recursos aditivos
+├── fix/*            # correções de bug
+├── docs/*           # documentação e site
+├── adr/*            # propostas de ADR
+└── chore/*          # manutenção, CI, releases
 ```
 
-### Fluxo de Trabalho
-
-1. Fork o repositório
-2. Crie um branch a partir de `main`:
+1. Faça fork do repositório e crie uma branch a partir de `main`:
    ```bash
-   git checkout -b feature/minha-feature
+   git checkout -b fix/minha-correcao
    ```
-3. Faça suas mudanças
-4. Commit seguindo Conventional Commits
-5. Push para seu fork
-6. Abra um Pull Request para `main`
+2. Faça mudanças focadas e cobertas por testes.
+3. Rode `make check` localmente (e `tb stack verify guard --worktree` se tiver o `tb` instalado).
+4. Faça commits no padrão Conventional Commits e envie sua branch.
+5. Abra um Pull Request contra `main` explicando o que mudou, por que mudou e como foi validado.
 
-### Revisão de PRs
-
-- Todo PR precisa de pelo menos uma aprovação
-- CI deve passar (quando implementado)
-- PRs devem ser pequenos e focados
-- Descreva claramente o que o PR faz
+Todo PR precisa passar no CI (`go test`, `golangci-lint`, testes de contrato e de espelho de tradução, além do gate nativo de C/C++ ao tocar `internal/embed/native` ou `third_party/llama.cpp`) e receber revisão independente.
 
 ## Conventional Commits
 
-Usamos [Conventional Commits](https://www.conventionalcommits.org/) para mensagens de commit:
+As mensagens de commit seguem [Conventional Commits](https://www.conventionalcommits.org/) em inglês:
 
 ```
-<tipo>[escopo opcional]: <descrição>
+<type>[optional scope]: <description>
 
-[corpo opcional]
+[optional body]
 
-[rodapé opcional]
+[optional footer]
 ```
 
-### Tipos
-
-| Tipo | Descrição |
-|------|-----------|
-| `feat` | Nova funcionalidade |
+| Tipo | Uso |
+|------|-----|
+| `feat` | Novo recurso aditivo |
 | `fix` | Correção de bug |
-| `docs` | Mudanças em documentação |
-| `style` | Formatação, sem mudança de código |
-| `refactor` | Refatoração sem mudança de comportamento |
-| `test` | Adição ou correção de testes |
-| `chore` | Manutenção, build, CI |
+| `docs` | Mudanças de documentação |
+| `style` | Formatação sem mudança de comportamento |
+| `refactor` | Reestruturação interna sem mudança de comportamento |
+| `test` | Adição ou ajuste de testes |
+| `chore` | Build, dependências, CI ou release |
 | `adr` | Proposta ou atualização de ADR |
 
-### Exemplos
+Exemplos:
 
 ```bash
 feat(graph): add callers query
-
-docs(adr): add ADR-007 for vector index
-
-fix(sandbox): handle missing cgroup controller
-
-chore(ci): add golangci-lint workflow
+fix(sandbox): reject missing Landlock kernel support cleanly
+docs(readme): reposition around dual-track workflow
+chore(ci): update golangci-lint pin
 ```
 
-## Como Propor ADRs
+## Propondo um ADR
 
-ADRs (Architecture Decision Records) documentam decisões técnicas importantes.
+Escreva um Architecture Decision Record sempre que uma mudança afetar vários pacotes, envolver trade-off relevante, alterar uma fronteira de confiança ou introduzir um componente novo.
 
-### Quando Criar um ADR
+1. Crie `docs/adr/NNN-titulo-curto.md` e o espelho em `docs/pt-BR/adr/NNN-titulo-curto.md` usando o template em [docs/pt-BR/adr/README.md](adr/README.md).
+2. Liste a entrada tanto em `docs/adr/README.md` quanto em `docs/pt-BR/adr/README.md` com status `proposed`.
+3. Abra um PR na branch `adr/NNN-titulo-curto`.
+4. Depois da revisão e aprovação, altere o status para `accepted`.
 
-- Decisão que afeta múltiplos componentes
-- Trade-off significativo entre alternativas
-- Escolha de tecnologia ou biblioteca
-- Mudança de design arquitetural
-
-### Processo
-
-1. Crie o arquivo em `docs/adr/NNN-titulo.md`
-2. Use o template em [docs/pt-BR/adr/README.md](adr/README.md)
-3. Status inicial: `proposed`
-4. Abra PR no branch `adr/NNN-titulo`
-5. Discussão no PR
-6. Após aprovação, mude status para `accepted`
-
-### Template Resumido
-
-```markdown
-# ADR-NNN: Título
-
-## Status
-proposed
-
-## Contexto
-Por que essa decisão é necessária?
-
-## Decisão
-O que foi decidido?
-
-## Consequências
-Positivas e negativas.
-
-## Alternativas Consideradas
-O que mais foi avaliado?
-```
-
-## Setup de Desenvolvimento
+## Setup de desenvolvimento
 
 ### Requisitos
 
 | Ferramenta | Versão | Uso |
 |------------|--------|-----|
-| Go | conforme `go.mod` (hoje 1.27) | Compilação do binário (`CGO_ENABLED=0`; SQLite via `modernc.org/sqlite`) |
-| golangci-lint | recente | Lint (`make lint`; o CI roda) |
-| Linux com Landlock | kernel ≥ 5.13 | Sandbox (fail-closed) |
+| Go | conforme `go.mod` (hoje 1.27+) | Build Go puro por padrão (`CGO_ENABLED=0`; SQLite via `modernc.org/sqlite`) |
+| `golangci-lint` | atual | Análise estática (`make lint`, igual ao CI) |
+| Linux com Landlock | kernel ≥ 5.13 | Execução do sandbox fail-closed e testes de sandbox |
+| Toolchain C/C++ / Zig (opcional) | fixado em `scripts/` | Necessário apenas ao compilar com `-tags embednative` para o `llama.cpp` vendorizado ([ADR-018](adr/018-cgo-componentes-nativos.md)) |
 
-### Build
+### Build e testes
 
 ```bash
-# Clonar
 git clone https://github.com/leonardo-moraes360/toolbelt.git
 cd toolbelt
 
-# Build (gera bin/tb e bin/fake-agent)
-make build
-
-# Testes
-make test
-
-# Lint
-make lint
-
-# fmt + vet + lint + test
-make check
+make build     # gera bin/tb e bin/fake-agent
+make test      # roda os testes Go
+make lint      # roda o golangci-lint
+make check     # fmt + vet + lint + test
 ```
 
-### Estrutura de Diretórios
+Se você mantém um binário de release verificado em `~/go/bin/tb`, teste alterações locais com `./bin/tb` em vez de sobrescrevê-lo com `make install`.
+
+### Estrutura do repositório
 
 ```
 toolbelt/
 ├── cmd/
-│   ├── tb/              # entrada do CLI (cobra)
-│   └── fake-agent/      # agente fake do bench
-├── internal/            # bench bus busrun config execenv git gitref graph guard
-│                        # log mcp mem merge registry review router sandbox stack
-│                        # ticket verify version workspace
-├── bench/               # tarefas, fixtures e A/B do benchmark
-├── site/                # site estático (GitHub Pages)
-└── docs/                # inglês; traduções em docs/<language_code>/ (pt-BR)
-    ├── arquitetura.md
-    ├── cli.md
-    ├── benchmark.md
-    └── adr/
+│   ├── tb/                # entrada do CLI Cobra e testes de contrato
+│   └── fake-agent/        # agente fake determinístico para benchmarks
+├── internal/              # pacotes principais: bench, bus, busdiscover, busrun, config,
+│                          # contracttest, doctor, egm, embed, envelope, execenv,
+│                          # git, gitref, graph, guard, lab, log, mcp, mdparse, mem,
+│                          # merge, registry, review, router, sandbox, secplay,
+│                          # secrets, stack, ticket, vault, vecsearch, verify,
+│                          # version, workspace
+├── bench/                 # tarefas, fixtures e configs A/B de benchmark
+├── labs/                  # fixtures de laboratórios AppSec (incluindo Podman)
+├── scripts/               # build nativo, hardening, fuzz, SBOM e gates de CI
+├── third_party/llama.cpp/ # subconjunto vendorizado permitido para embeddings locais
+├── site/                  # landing page estática (GitHub Pages)
+└── docs/                  # documentação em inglês (fonte de verdade) + espelho docs/pt-BR/
+    ├── adr/               # Architecture Decision Records
+    ├── specs/             # especificações de features e releases
+    ├── campo/             # estudos de campo e registro de dogfood
+    └── pesquisa/          # notas de pesquisa e fontes primárias
 ```
 
-## Estilo de Código
+## Estilo de código e documentação
 
 ### Go
 
-- Siga [Effective Go](https://golang.org/doc/effective_go)
-- Use `gofmt` / `goimports`
-- Lint com `golangci-lint`
-- Testes junto com código (`foo_test.go`)
+- Siga o [Effective Go](https://go.dev/doc/effective_go).
+- Formate com `gofmt` / `goimports` e mantenha o `golangci-lint` limpo.
+- Coloque testes unitários ao lado do código exercitado (`foo_test.go`).
+- Ao alterar comandos CLI, flags ou ferramentas MCP, verifique se os snapshots de contrato (`cmd/tb/testdata/contract/cli.json`, `internal/registry/testdata/contract/mcp.json`) e `docs/cli.md` precisam de atualização.
 
 ### Documentação
 
-- Markdown para docs
-- Inglês é a **fonte de verdade**; na raiz ficam só as docs em inglês. A tradução em português fica em `docs/pt-BR/` (mesmo caminho relativo; docs da raiz vão direto nela)
-- Ao mudar docs em inglês, atualize a tradução no mesmo PR (ver [docs/TRANSLATION.md](../TRANSLATION.md))
-- Inglês para código (nomes de variáveis, comentários técnicos)
-- Diagramas em Mermaid quando possível
-
-### Commits
-
-- Mensagens em inglês
-- Uma mudança lógica por commit
-- Commits pequenos e frequentes
+- Inglês é a fonte de verdade; os docs na raiz (`README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`) e todos os arquivos em `docs/**/*.md` precisam de seu par em `docs/pt-BR/` no mesmo PR ([docs/pt-BR/TRANSLATION.md](TRANSLATION.md)). O teste `TestDocsTranslationMirrorComplete` cobra isso no CI.
+- Escreva de forma direta e clara. Preserve comandos CLI, flags, nomes de campos JSON e saídas literais do binário sem traduzir.
+- Use diagramas Mermaid quando ajudarem a esclarecer arquitetura ou fluxo de dados.
 
 ## Comunicação
 
-- **Issues**: bugs, features, discussões
-- **PRs**: code review e discussão técnica
-- **Discussions** (se habilitado): perguntas gerais
+- **Issues:** relatos de bugs, propostas de recursos e dúvidas.
+- **Pull Requests:** revisão de código e discussão técnica.
+- **Segurança:** nunca abra issue pública; siga [docs/pt-BR/SECURITY.md](SECURITY.md).
 
-## Código de Conduta
+## Código de conduta
 
-Este projeto segue o [Contributor Covenant 2.1](CODE_OF_CONDUCT.md). Ao participar, você concorda em seguir suas diretrizes.
+Este projeto segue o [Contributor Covenant 2.1](CODE_OF_CONDUCT.md). Participar da comunidade significa concordar com esses padrões.
 
 ## Licença
 
-Ao contribuir, você concorda que suas contribuições serão licenciadas sob a mesma licença do projeto ([Apache 2.0](../../LICENSE)).
+As contribuições são licenciadas sob a [Apache License 2.0](../../LICENSE) do projeto.

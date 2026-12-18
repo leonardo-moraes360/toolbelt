@@ -6,7 +6,7 @@
   <img src="../../assets/logo/toolbelt-logo.png" alt="Logo do Toolbelt" width="256">
 </p>
 
-O toolbelt adota o tema **Synthwave** como identidade visual oficial, inspirado na estética retro-futurista dos anos 80 com tons vibrantes de roxo, magenta, rosa e ciano.
+O toolbelt usa uma identidade visual **Synthwave** derivada da paleta do logo: superfícies em violeta escuro, destaques em roxo e magenta, links e CTAs em ciano e contraste WCAG AA verificado nos modos escuro e claro.
 
 ---
 
@@ -265,11 +265,15 @@ tb run --timeout 30s "go test ./..."
 
 ### Saída de terminal
 
-Não há TUI: o `tb md` saiu ([ADR-016](adr/016-vault-fase-a.md), [ADR-020](adr/020-agent-hierarchy-a2a.md)). Os tokens valem para a saída de terminal (acima), o site e qualquer tema de editor.
+Não há TUI dentro do `tb`: o `tb md` foi descartado ([ADR-016](adr/016-vault-fase-a.md), [ADR-020](adr/020-agent-hierarchy-a2a.md)). Estes tokens valem para a saída de terminal (acima), o site, temas de editor e a interface separada Toolbelt Studio proposta no [ADR-021](adr/021-product-builder-layer.md).
+
+### Superfícies web e Studio (contraste estendido no modo escuro)
+
+Para leitura prolongada na landing page e em interfaces companion, combine os destaques Synthwave (`#0CD7FF`, `#BE2AC6`, `#F9278C`, `#2DD4A7`) com superfícies violeta-obsidiana mais profundas (`#120E1E` no fundo, `#181326` em seções alternadas, `#201B30` em cards, `#0E0B16` em blocos de terminal) e texto claro (`#F7F5FF` primário, `#C4BBD9` secundário), ou alterne para o tema claro (`#F5F3FA` fundo, `#FFFFFF` cards, `#211E2B` texto, `#00579A` destaque).
 
 ### Obsidian (Vault)
 
-Para quem usar o vault `.toolbelt/vault/` no Obsidian, um snippet CSS personalizado pode ser criado baseado nos tokens para manter consistência visual.
+Se você abre `.toolbelt/vault/` no Obsidian, pode adicionar um snippet CSS baseado em `assets/theme/theme.css` para manter a mesma paleta.
 
 ---
 
@@ -297,3 +301,4 @@ assets/
 | Data | Versão | Alteração |
 |------|--------|-----------|
 | 2026-11-15 | 1.0.0 | Criação inicial com logo e tema Synthwave |
+| 2026-12-18 | 1.1.0 | Superfícies escuras de alto contraste para web/Studio e alinhamento com ADR-021 |

@@ -2,15 +2,11 @@
 
 # `tb` Command Tree
 
-This document describes the toolbelt CLI: **implemented** commands (mirrored from `tb --help`); planned items are marked inline, planned commands (`tb run`, `tb proc`, `tb serve`) are listed in the [README roadmap](../README.md), and `tb md` and `tb agent` are dropped. On divergence, the Cobra CLI is the source of truth.
+Reference for the `tb` CLI (mirrored from `tb --help`). Planned items are marked inline; planned commands (`tb run`, `tb proc`, `tb serve`) are listed in [README.md](../README.md), and `tb md` and `tb agent` were dropped. When docs and the binary disagree, the Cobra CLI wins.
 
 ## Local-first: no GitHub
 
-`tb` **does not talk to GitHub** (or other forges): it is **100% local**. It reads
-the working-tree git, files on disk, and `.toolbelt/`. It does not open issues,
-download PRs, or call the GitHub API. That is why `tb review`, `tb drift`,
-`tb verify --ticket`, and `tb stack` need an **`rd.md`** (or another local ticket
-via `--ticket` / a positional argument) — not an issue number.
+`tb` **does not talk to GitHub** or any other forge: it is **100% local**. Commands read your git working tree, files on disk, and `.toolbelt/`. External SaaS integrations belong in Layer-2 bridges or MCP composition ([ADR-021](adr/021-product-builder-layer.md)), so `tb review`, `tb drift`, `tb verify --ticket`, and `tb stack` read a local **`rd.md`** (or `--ticket <path>`) instead of fetching an issue number.
 
 ### How to obtain or generate `rd.md`
 

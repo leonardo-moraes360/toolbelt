@@ -6,7 +6,7 @@
   <img src="../assets/logo/toolbelt-logo.png" alt="Toolbelt Logo" width="256">
 </p>
 
-Toolbelt adopts the **Synthwave** theme as its official visual identity, inspired by 1980s retro-futurist aesthetics with vibrant purple, magenta, pink, and cyan tones.
+Toolbelt uses a **Synthwave** visual identity built from its logo palette: deep violet surfaces, purple/magenta accents, bright cyan links and CTAs, and verified WCAG AA contrast in both dark and light themes.
 
 ---
 
@@ -265,11 +265,15 @@ tb run --timeout 30s "go test ./..."
 
 ### Terminal output
 
-There is no TUI: `tb md` was dropped ([ADR-016](adr/016-vault-fase-a.md), [ADR-020](adr/020-agent-hierarchy-a2a.md)). The tokens apply to terminal output (above), the site and any editor theme.
+There is no TUI inside `tb`: `tb md` was dropped ([ADR-016](adr/016-vault-fase-a.md), [ADR-020](adr/020-agent-hierarchy-a2a.md)). These tokens apply to CLI output (above), the landing page, editor themes, and the separate Toolbelt Studio companion UI proposed in [ADR-021](adr/021-product-builder-layer.md).
+
+### Web and Studio surfaces (extended dark-mode contrast)
+
+For prolonged reading on the landing page and companion UIs, pair the Synthwave accents (`#0CD7FF`, `#BE2AC6`, `#F9278C`, `#2DD4A7`) with deeper violet-obsidian surfaces (`#120E1E` canvas, `#181326` alternating sections, `#201B30` cards, `#0E0B16` terminal blocks) and light text (`#F7F5FF` primary, `#C4BBD9` secondary), or switch to the light theme (`#F5F3FA` canvas, `#FFFFFF` cards, `#211E2B` text, `#00579A` accent).
 
 ### Obsidian (Vault)
 
-For those who use the `.toolbelt/vault/` vault in Obsidian, a custom CSS snippet can be created based on the tokens to keep visual consistency.
+If you open `.toolbelt/vault/` in Obsidian, you can add a CSS snippet built from `assets/theme/theme.css` to keep the same palette.
 
 ---
 
@@ -297,3 +301,4 @@ assets/
 | Date | Version | Change |
 |------|---------|--------|
 | 2026-11-15 | 1.0.0 | Initial creation with logo and Synthwave theme |
+| 2026-12-18 | 1.1.0 | Added high-contrast dark obsidian web/Studio surfaces and ADR-021 alignment |

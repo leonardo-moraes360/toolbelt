@@ -2,15 +2,15 @@
 
 # Benchmark e KPIs
 
-Este documento define a metodologia de benchmark e os KPIs (Key Performance Indicators) para avaliar a eficácia do toolbelt.
+Como o `tb bench` mede se o `toolbelt` realmente ajuda um agente a entregar trabalho mais rápido, gastando menos e com maior confiabilidade.
 
 ## Objetivo
 
-Medir quantitativamente se o toolbelt atinge seus três objetivos:
+Medir três resultados concretos contra um baseline sem `tb`:
 
-1. **Economizar tokens** — menos tokens consumidos por tarefa
-2. **Melhorar a acurácia** — maior taxa de sucesso na primeira tentativa
-3. **Aumentar a velocidade** — menor tempo de execução
+1. Menos tokens gastos por tarefa.
+2. Maior taxa de sucesso na primeira tentativa, sem trapaça.
+3. Menor tempo total até uma mudança verificada.
 
 ---
 

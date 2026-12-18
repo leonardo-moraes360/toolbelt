@@ -2,15 +2,15 @@
 
 # Benchmark and KPIs
 
-This document defines the benchmark methodology and the KPIs (Key Performance Indicators) for evaluating toolbelt effectiveness.
+How `tb bench` measures whether `toolbelt` actually helps an agent finish work faster, cheaper, and more reliably.
 
 ## Objective
 
-Quantitatively measure whether toolbelt achieves its three goals:
+Measure three concrete outcomes against an unassisted baseline:
 
-1. **Save tokens** — fewer tokens consumed per task
-2. **Improve accuracy** — higher first-attempt success rate
-3. **Increase speed** — lower execution time
+1. Fewer tokens spent per task.
+2. Higher first-attempt pass rate without cheating.
+3. Shorter wall-clock time to a verified change.
 
 ---
 

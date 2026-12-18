@@ -2,15 +2,14 @@
 
 # Como publicar um release
 
-O workflow [`.github/workflows/release.yml`](../../.github/workflows/release.yml) publica um GitHub Release com binários `tb` quando uma tag `v*` é enviada ao remoto. A configuração está em [`.goreleaser.yaml`](../../.goreleaser.yaml).
+Enviar uma tag `v*` dispara [`.github/workflows/release.yml`](../../.github/workflows/release.yml) e [`.goreleaser.yaml`](../../.goreleaser.yaml) para compilar, validar, assinar e publicar um GitHub Release do `tb`.
 
 ## Pré-requisitos
 
-- `main` estável (CI verde)
-- Entrada correspondente no [`CHANGELOG.md`](../../CHANGELOG.md)
-- Antes de criar a tag, mova a seção "Unreleased" do [`CHANGELOG.md`](../../CHANGELOG.md) para a versão que está sendo publicada
-- Sem tag local/remota conflitante
-- Sem secrets extras: assinatura cosign é keyless via OIDC do GitHub (`id-token: write`); atestação SLSA usa `attestations: write` + `GITHUB_TOKEN`
+- CI verde na `main`.
+- Entradas correspondentes em [`CHANGELOG.md`](../../CHANGELOG.md) e [`docs/pt-BR/CHANGELOG.md`](CHANGELOG.md), com `[Unreleased]` / `[Não Lançado]` movido para a nova versão antes da tag.
+- Nenhuma tag local ou remota em conflito.
+- Sem secrets extras: a assinatura cosign é keyless via OIDC do GitHub (`id-token: write`), e a atestação SLSA usa `attestations: write` com `GITHUB_TOKEN`.
 
 ## Cortar o release
 
@@ -18,32 +17,31 @@ O workflow [`.github/workflows/release.yml`](../../.github/workflows/release.yml
 git checkout main
 git pull origin main
 
-# Exemplo: primeiro release candidate
-git tag v1.0.0-rc.1
-git push origin v1.0.0-rc.1
+# Exemplo: próximo release minor ou patch
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
-O push da tag dispara o workflow: as verificações do llama.cpp vendorizado e de advisories, `go test ./...` e em seguida GoReleaser (com syft + cosign), que gera:
+O push da tag checa o subconjunto vendorizado do `llama.cpp` e advisories de segurança, roda `go test ./...` e chama o GoReleaser (com syft e cosign) para gerar:
 
-- arquivos `tar.gz` (e `zip` no Windows) para linux/darwin/windows × amd64/arm64
-- SBOM por archive (syft, `*.sbom.json`)
-- `checksums.txt` (inclui archives e SBOMs)
-- assinatura keyless do checksum: `checksums.txt.sigstore.json` (cosign + OIDC)
-- atestação de proveniência SLSA (`actions/attest-build-provenance` sobre `dist/checksums.txt`)
-- changelog a partir dos commits
-- GitHub Release `v1.0.0-rc.1` com a versão injetada via ldflags (`tb version` / MCP `tb_version`), criado como **draft**
+- arquivos `tar.gz` (e `zip` no Windows) para linux/darwin/windows × amd64/arm64;
+- um SBOM por archive (`*.sbom.json`, gerado pelo syft);
+- `checksums.txt` cobrindo archives e SBOMs;
+- assinatura keyless do checksum `checksums.txt.sigstore.json` (cosign + OIDC);
+- atestação de proveniência SLSA (`actions/attest-build-provenance` sobre `dist/checksums.txt`);
+- um GitHub Release em **draft** com a versão injetada via ldflags (`tb version` / MCP `tb_version`).
 
 ## Release candidates (1.0.0)
 
-Uma tag com sufixo `-rc.N` publica um **prerelease** do GitHub que nunca é marcado como `latest` (`release.prerelease: auto` no `.goreleaser.yaml`; o job `publish` passa `--prerelease --latest=false` para tags `-rc.*`). O fluxo, a partir da [spec da 1.0](../specs/release-1.0.md#7-release-steps):
+Uma tag com sufixo `-rc.N` publica um **prerelease** do GitHub que nunca é marcado como `latest` (`release.prerelease: auto` no `.goreleaser.yaml`; o job `publish` passa `--prerelease --latest=false` para tags `-rc.*`). O fluxo, a partir da [spec da 1.0](specs/release-1.0.md#7-passos-da-release):
 
 1. Crie a tag `v1.0.0-rc.1` num `main` verde. O workflow gera o **draft**.
 2. `smoke` e `floors` rodam nos assets do draft (veja abaixo); depois o `publish` o torna público como prerelease.
-3. Instale como em [Verificar um artefato baixado](#verificar-um-artefato-baixado) (sha256 + certificado do bundle) e use neste repositório durante um **soak de 7 dias** (decisão O19). Achados novos vão para o log de [dogfood](../campo/dogfood.md).
+3. Instale como em [Verificar um artefato baixado](#verificar-um-artefato-baixado) (sha256 + certificado do bundle) e use neste repositório durante um **soak de 7 dias** (decisão O19). Achados novos vão para o log de [dogfood](campo/dogfood.md).
 4. Um achado `high` é corrigido no `main`, recebe a tag `v1.0.0-rc.2` (nunca reutilize uma tag) e o soak recomeça. Cada correção ganha o próximo `rc.N`.
 5. Quando os critérios de saída valerem, renomeie `[1.0.0-rc.N]` para `[1.0.0]` no changelog e crie a tag `v1.0.0` no mesmo commit do último rc, ou num descendente só de docs.
 
-As regras de estabilidade e depreciação válidas a partir da 1.0 estão na [lista de congelamento, seção 3](../specs/release-1.0.md#3-freeze-list): um item depreciado continua funcionando, oculto da ajuda e com aviso no stderr, até a 2.0.
+As regras de estabilidade e depreciação válidas a partir da 1.0 estão na [lista de congelamento, seção 3](specs/release-1.0.md#3-lista-de-congelamento): um item depreciado continua funcionando, oculto da ajuda e com aviso no stderr, até a 2.0.
 
 ## Congelamento do contrato
 
@@ -52,7 +50,7 @@ O contrato 1.x tem um snapshot, então qualquer mudança nele aparece como diff 
 - `cmd/tb/testdata/contract/cli.json`: cada caminho de comando, suas flags (tipo, default, abreviação, hidden, deprecated), a anotação `tier` e a tabela de códigos de saída.
 - `internal/registry/testdata/contract/mcp.json`: o `tools/list` do MCP (nome, descrição, schema de entrada, annotations), o `tier` e o tipo de envelope do resultado de cada tool, e todos os kinds de `internal/envelope`.
 
-`TestCLIContract` e `TestMCPContract` rodam no `go test ./...` normal (logo no CI, inclusive no job com `-race`) e falham em qualquer diferença. Se a mudança é intencional, regenere com `go test ./cmd/tb/ -run TestCLIContract -update` e `go test ./internal/registry/ -run TestMCPContract -update` e commite o diff. Um diff numa entrada de tier `stable` é uma quebra de contrato no semver: removê-la ou alterá-la exige o [ciclo de depreciação](specs/release-1.0.md#3-freeze-list) e um release major; acrescentar é mudança minor. `TestExitCodeTableMatchesDocs` mantém a tabela de códigos de saída de `docs/cli.md` e `docs/pt-BR/cli.md` igual às constantes.
+`TestCLIContract` e `TestMCPContract` rodam no `go test ./...` normal (logo no CI, inclusive no job com `-race`) e falham em qualquer diferença. Se a mudança é intencional, regenere com `go test ./cmd/tb/ -run TestCLIContract -update` e `go test ./internal/registry/ -run TestMCPContract -update` e commite o diff. Um diff numa entrada de tier `stable` é uma quebra de contrato no semver: removê-la ou alterá-la exige o [ciclo de depreciação](specs/release-1.0.md#3-lista-de-congelamento) e um release major; acrescentar é mudança minor. `TestExitCodeTableMatchesDocs` mantém a tabela de códigos de saída de `docs/cli.md` e `docs/pt-BR/cli.md` igual às constantes.
 
 ## Artefatos nativos (ADR-018)
 
@@ -70,8 +68,8 @@ Todo binário é compilado com cgo e o llama.cpp vendorizado ([ADR-018](adr/018-
 ## Verificar um artefato baixado
 
 ```bash
-VERSION=v1.0.0-rc.1
-ASSET=toolbelt_1.0.0-rc.1_linux_amd64.tar.gz
+VERSION=v1.1.0
+ASSET=toolbelt_1.1.0_linux_amd64.tar.gz
 BASE="https://github.com/leonardo-moraes360/toolbelt/releases/download/${VERSION}"
 
 curl -sLO "${BASE}/${ASSET}"
@@ -108,4 +106,4 @@ GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC="$PWD/scripts/zig-cc.sh" CXX="$PWD/scri
 scripts/native-gate.sh artifact bin/tb-linux-arm64 internal/embed/native/build/linux_arm64/lib
 ```
 
-Não rode `git push --tags` em massa nem reutilize uma tag já publicada. Para um patch seguinte: `v0.0.6`, e assim por diante.
+Não rode `git push --tags` em massa nem reutilize uma tag publicada. Para um patch seguinte, incremente a versão (`v1.1.1`, e assim por diante).

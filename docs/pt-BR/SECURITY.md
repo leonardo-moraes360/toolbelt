@@ -2,92 +2,84 @@
 
 # Política de Segurança
 
-## Versões Suportadas
+## Versões suportadas
 
 | Versão | Suportada |
 | ------ | --------- |
-| 1.0.x | Sim |
-| < 1.0 | Não |
+| 1.1.x | Sim |
+| < 1.1 | Não |
 
-Depois da 1.0, a última minor da série 1.x é suportada; correções de segurança saem nela e em nenhuma minor anterior. Release candidates (`-rc.N`) não são suportados. Veja como verificar um release em [docs/pt-BR/release.md](release.md).
+Correções de segurança saem na última versão minor da linha `1.x` e não são portadas para minors anteriores. Release candidates (`-rc.N`) não têm suporte. Consulte [docs/pt-BR/release.md](release.md) para verificar assinaturas, checksums, SBOMs e proveniência SLSA de um release.
 
-## Reportando Vulnerabilidades
+## Como reportar uma vulnerabilidade
 
-### Como Reportar
+Reporte vulnerabilidades de segurança pelo **GitHub Private Vulnerability Reporting**:
 
-Use o **GitHub Private Vulnerability Reporting** para reportar vulnerabilidades de segurança:
-
-1. Vá para a aba **Security** do repositório
-2. Clique em **Report a vulnerability**
-3. Preencha o formulário com detalhes da vulnerabilidade
+1. Abra a aba **Security** do repositório.
+2. Clique em **Report a vulnerability**.
+3. Descreva o problema e envie o relatório privado.
 
 **Não abra issues públicas para vulnerabilidades de segurança.**
 
-### O Que Incluir no Relatório
+### O que incluir
 
-- Descrição clara da vulnerabilidade
-- Passos para reproduzir
-- Impacto potencial
-- Versão afetada (quando aplicável)
-- Possíveis mitigações (se conhecidas)
+- Descrição clara da vulnerabilidade e do componente afetado
+- Passos para reproduzir ou uma prova de conceito mínima
+- Impacto esperado
+- Versão afetada (`tb version`)
+- Sugestão de mitigação, se tiver
 
-### Tempo de Resposta Esperado
+### Metas de resposta
 
-| Etapa | Tempo |
-|-------|-------|
+| Etapa | Meta |
+|-------|------|
 | Confirmação de recebimento | 48 horas |
 | Triagem inicial | 7 dias |
-| Correção (vulnerabilidades críticas) | 14 dias |
-| Correção (vulnerabilidades médias/baixas) | 30 dias |
+| Correção para vulnerabilidades críticas | 14 dias |
+| Correção para vulnerabilidades médias ou baixas | 30 dias |
 
-Estes tempos são metas, não garantias. Vulnerabilidades complexas podem levar mais tempo.
+Esses prazos são metas, não garantias. Problemas complexos podem levar mais tempo, e manteremos você atualizado durante o processo.
 
 ## Escopo
 
-### Em Escopo
+### Em escopo
 
-Vulnerabilidades relacionadas a:
+O `tb` foi projetado como uma ferramenta 100% local e fail-closed de verificação e isolamento. Vulnerabilidades em qualquer uma das fronteiras abaixo entram no escopo:
 
-- **Escape de sandbox**: qualquer forma de sair do isolamento do sandbox (Landlock para o filesystem, fail-closed, mais um filtro seccomp de rede para o filho de embedding, veja [ADR-004](adr/004-sandbox-isolamento.md) e [ADR-018](adr/018-cgo-componentes-nativos.md); bubblewrap não está implementado)
-- **Bypass de guardrails**: contornar proteções anti-trapaça ou limites de capacidade
-- **Escalação de privilégios**: agente obtendo permissões além do seu role
-- **Exfiltração de dados**: vazamento de secrets ou dados protegidos
-- **Injeção de comandos**: execução de comandos não autorizados
-- **Corrupção de audit log**: modificar ou apagar registros de auditoria
-- **Manipulação de benchmark**: formas de falsificar resultados de benchmark
-- **Denial of Service**: crashar ou travar o sistema
+- **Escape de sandbox:** sair do isolamento de filesystem via Landlock no Linux ou do filtro seccomp de rede usado pelo processo filho de embeddings (`tb __graph-embed`), ou acionar um fallback silencioso sem sandbox ([ADR-004](adr/004-sandbox-isolamento.md), [ADR-018](adr/018-cgo-componentes-nativos.md); bubblewrap não está implementado)
+- **Bypass de verificação e guardrails:** contornar checagens anti-trapaça, a ancoragem de configuração na referência base (`.toolbelt/config.yaml`, `guard.yaml`, `thresholds.yaml`) ou limites de capacidade
+- **Escalação de privilégios:** agente obter permissões além do seu papel ou identidade no barramento
+- **Vazamento de segredos e dados:** expor segredos em logs, prompts, resumos de PR, referências do vault ou índices vetoriais
+- **Injeção de comandos e travessia de caminhos:** executar comandos não autorizados ou escapar do repositório/worktree via symlinks ou entradas manipuladas
+- **Segurança de memória no shim nativo:** corrupção de memória ou falhas na ponte `llama.cpp` vendorizada (`internal/embed/native`)
+- **Adulteração de auditoria e recibos:** corromper logs de auditoria, recibos de merge ou recibos de CI do EGM
+- **Manipulação de benchmarks:** falsificar resultados de benchmark ou contornar fixtures anti-trapaça
+- **Negação de serviço (DoS):** entradas que derrubem ou travem `tb` ou `tb mcp`
 
-### Fora de Escopo
+### Fora de escopo
 
-- Vulnerabilidades em dependências (reporte diretamente aos mantenedores)
-- Configurações incorretas pelo usuário
-- Ataques que requerem acesso físico à máquina
-- Social engineering
-- Bugs sem impacto de segurança
+- Vulnerabilidades em dependências de terceiros (reporte primeiro aos mantenedores originais; ainda assim agradecemos o aviso se o `tb` for diretamente afetado)
+- Ambientes mal configurados pelo usuário ou execuções explícitas com `--allow-unsandboxed`
+- Ataques que exijam acesso físico à máquina
+- Engenharia social
+- Bugs comuns sem impacto de segurança (abra uma issue pública normalmente)
 
-## Processo de Disclosure
+## Processo de divulgação
 
-1. **Recebemos** o relatório via GitHub Private Vulnerability Reporting
-2. **Confirmamos** recebimento em 48h
-3. **Investigamos** e reproduzimos a vulnerabilidade
-4. **Desenvolvemos** correção em branch privado
-5. **Coordenamos** disclosure com o reporter
-6. **Lançamos** correção
-7. **Publicamos** advisory de segurança
+1. Recebemos o relatório pelo GitHub Private Vulnerability Reporting.
+2. Confirmamos o recebimento em até 48 horas.
+3. Reproduzimos o problema e avaliamos o impacto.
+4. Desenvolvemos e testamos a correção em uma branch privada.
+5. Coordenamos o cronograma de divulgação com quem reportou.
+6. Publicamos o release corrigido.
+7. Publicamos um GitHub Security Advisory.
 
-## Créditos
+## Créditos e safe harbor
 
-Pesquisadores de segurança que reportam vulnerabilidades válidas serão creditados no advisory de segurança (a menos que prefiram anonimato).
+Pesquisadores que reportarem vulnerabilidades válidas recebem crédito no advisory de segurança, a menos que prefiram permanecer anônimos.
 
-## Compromisso
-
-Nos comprometemos a:
-
-- Não tomar ações legais contra pesquisadores agindo de boa fé
-- Trabalhar com reporters para entender e resolver issues
-- Manter reporters informados do progresso
-- Creditar descobertas quando desejado
+Quando você reporta de boa fé seguindo esta política, não tomamos medidas legais contra sua pesquisa, trabalhamos com você para entender e corrigir o problema e mantemos você informado até a divulgação.
 
 ## Contato
 
-Para questões sobre esta política (não para reportar vulnerabilidades), abra uma issue no repositório.
+Para dúvidas gerais sobre esta política (nunca para reportar vulnerabilidades), abra uma issue pública no repositório.

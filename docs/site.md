@@ -1,44 +1,39 @@
 🇺🇸 English | [🇧🇷 Português](pt-BR/site.md)
 
-# Landing page (GitHub Pages)
+# Landing page and docs site (Astro + GitHub Pages)
 
-The static site in [`site/`](../site/) is toolbelt's public landing page (`tb`).
+The [`site/`](../site/) directory builds the public landing page and documentation portal for `toolbelt` (`tb`) as a static site.
 
-Expected URL: <https://leonardo-moraes360.github.io/toolbelt/>
+Live URL: <https://leonardo-moraes360.github.io/toolbelt/>
 
-## Content
+## Stack and structure
 
-- Minimal HTML/CSS/JS, no framework or build step
-- Relative paths (`./styles.css`, `./assets/…`) so it works on the `/toolbelt/` subpath
-- Synthwave theme aligned with [`identidade-visual.md`](identidade-visual.md)
-- Optional PT/EN toggle (pt-BR is the primary language)
+- **Astro (static output)** with `build.format: "preserve"` and relative path helpers (`src/lib/paths.ts`) so every page works both locally and under the `/toolbelt/` GitHub Pages subpath.
+- **Single source of truth for docs:** `src/docs.json` maps the repository's real Markdown files (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `docs/**/*.md`, and their `docs/pt-BR/` twins) into HTML pages via `marked` and `shiki`, plus matching raw `.md` routes, `/llms.txt`, `/llms-full.txt`, `/sitemap.xml`, and `/robots.txt`.
+- **Offline full-text search:** `pagefind` indexes `site/dist` during the build (`Ctrl K` or `/` in the docs header).
+- **Synthwave dark and light themes:** tokens aligned with [identidade-visual.md](identidade-visual.md), self-hosted `Inter` and `JetBrains Mono` fonts via `@fontsource`, and WCAG AA contrast.
+- **Dual-track landing page ([ADR-021](adr/021-product-builder-layer.md)):** EN (`/`) and pt-BR (`/pt-BR/`), leading with the 4-step Product Builder workflow and local MCP setup, followed by an explicit *Under the hood* section.
 
-## Publishing
-
-The [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) workflow publishes the `site/` directory via GitHub Actions:
-
-- triggers on `push` to `main` that changes `site/**` or the workflow itself
-- also via `workflow_dispatch`
-- minimal permissions: `contents: read`, `pages: write`, `id-token: write`
-- concurrency group `pages`
-- actions pinned by version (`configure-pages`, `upload-pages-artifact`, `deploy-pages`)
-
-### Enable Pages on the repository
-
-Pages **still must be enabled manually** by a repository admin. The workflow does **not** use `enablement: true`.
-
-1. Open **Settings → Pages**
-2. Under **Build and deployment → Source**, choose **GitHub Actions**
-3. Merge to `main` (or run the workflow manually) after the site exists in `site/`
-
-Until that is configured, the workflow may fail on the deploy job because the `github-pages` environment is missing — that is expected.
-
-## Local preview
+## Local development
 
 ```bash
 cd site
-python3 -m http.server 8080
-# open http://127.0.0.1:8080/
+pnpm install
+pnpm dev          # local dev server (http://localhost:4321)
+pnpm site:build   # builds site/dist + Pagefind index
+pnpm site:preview # previews the built static output
 ```
 
-Check internal links (`#problema`, `#comandos`, `#mcp`, `#instalar`, `#docs`), the Copy button on command blocks, and layout on a narrow viewport.
+Check anchor links, EN/pt-BR switches, dark/light toggle, Copy buttons, Pagefind search in `/docs/`, and narrow viewports (390px) before pushing changes.
+
+## Publishing
+
+The [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) workflow builds `site/dist` with `pnpm --dir site site:build` and deploys it to GitHub Pages:
+
+- triggers on pushes to `main` touching `site/**`, `docs/**`, `assets/**`, root Markdown docs, or the workflow itself, plus manual `workflow_dispatch`;
+- uses minimal permissions (`contents: read` on build; `pages: write`, `id-token: write` on deploy) and concurrency group `pages`;
+- pins all GitHub Actions by commit SHA.
+
+### First-time Pages setup
+
+A repository admin enables GitHub Pages once under **Settings → Pages → Build and deployment → Source → GitHub Actions** (the workflow does not pass `enablement: true`).
