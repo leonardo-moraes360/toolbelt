@@ -71,3 +71,9 @@ bench/results/
 
 # Native build output (scripts/build-native.sh)
 /internal/embed/native/build/
+
+# Astro site build & dependencies
+site/node_modules/
+site/.astro/
+site/dist/
+

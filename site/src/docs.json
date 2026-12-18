@@ -1,0 +1,194 @@
+[
+  {
+    "title": ["Get started", "Comece aqui"],
+    "items": [
+      "home",
+      {
+        "title": ["Overview & Quick Start", "Visão Geral e Início Rápido"],
+        "src": ["README.md", "docs/pt-BR/README.md"],
+        "out": ["overview.html", "overview.html"]
+      },
+      {
+        "title": ["CLI Command Tree", "Árvore de Comandos CLI"],
+        "src": ["docs/cli.md", "docs/pt-BR/cli.md"],
+        "out": ["cli.html", "cli.html"]
+      },
+      {
+        "title": ["Visual Identity & Tokens", "Identidade Visual e Tokens"],
+        "src": ["docs/identidade-visual.md", "docs/pt-BR/identidade-visual.md"],
+        "out": ["visual-identity.html", "visual-identity.html"]
+      },
+      {
+        "title": ["Landing Page & Publishing", "Site e Publicação"],
+        "src": ["docs/site.md", "docs/pt-BR/site.md"],
+        "out": ["site.html", "site.html"]
+      },
+      {
+        "title": ["Documentation Translation", "Tradução da Documentação"],
+        "src": ["docs/TRANSLATION.md", "docs/pt-BR/TRANSLATION.md"],
+        "out": ["translation.html", "translation.html"]
+      }
+    ]
+  },
+  {
+    "title": ["Architecture & Specs", "Arquitetura e Specs"],
+    "items": [
+      {
+        "title": ["System Architecture", "Arquitetura do Sistema"],
+        "src": ["docs/arquitetura.md", "docs/pt-BR/arquitetura.md"],
+        "out": ["architecture.html", "architecture.html"]
+      },
+      {
+        "title": ["Product Builder Roadmap", "Roadmap Product Builder"],
+        "src": ["docs/specs/product-builder.md", "docs/pt-BR/specs/product-builder.md"],
+        "out": ["specs/product-builder.html", "specs/product-builder.html"]
+      },
+      {
+        "title": ["1.0 Stability Contract", "Contrato de Estabilidade 1.0"],
+        "src": ["docs/specs/release-1.0.md", "docs/pt-BR/specs/release-1.0.md"],
+        "out": ["specs/release-1.0.html", "specs/release-1.0.html"]
+      },
+      {
+        "title": ["Visual Verification (WCAG)", "Verificação Visual (WCAG)"],
+        "src": ["docs/verificacao-visual.md", "docs/pt-BR/verificacao-visual.md"],
+        "out": ["visual-verification.html", "visual-verification.html"]
+      },
+      {
+        "title": ["Verify Rulers", "Réguas do Verify"],
+        "src": ["docs/specs/verify-rulers.md", "docs/pt-BR/specs/verify-rulers.md"],
+        "out": ["specs/verify-rulers.html", "specs/verify-rulers.html"]
+      },
+      {
+        "title": ["Vector Index & Embeddings", "Índice Vetorial e Embeddings"],
+        "src": ["docs/specs/vector-index.md", "docs/pt-BR/specs/vector-index.md"],
+        "out": ["specs/vector-index.html", "specs/vector-index.html"]
+      },
+      {
+        "title": ["Merge Strategies", "Estratégias de Merge"],
+        "src": ["docs/specs/merge-strategies.md", "docs/pt-BR/specs/merge-strategies.md"],
+        "out": ["specs/merge-strategies.html", "specs/merge-strategies.html"]
+      },
+      {
+        "title": ["Markdown Vault", "Vault Markdown"],
+        "src": ["docs/specs/vault.md", "docs/pt-BR/specs/vault.md"],
+        "out": ["specs/vault.html", "specs/vault.html"]
+      },
+      {
+        "title": ["Native EGM (Specs & Review)", "EGM Nativo (Specs e Revisão)"],
+        "src": ["docs/specs/egm-nativo.md", "docs/pt-BR/specs/egm-nativo.md"],
+        "out": ["specs/egm-nativo.html", "specs/egm-nativo.html"]
+      },
+      {
+        "title": ["EGM Trust & CI", "EGM Trust e CI"],
+        "src": ["docs/egm-ci.md", "docs/pt-BR/egm-ci.md"],
+        "out": ["egm-ci.html", "egm-ci.html"]
+      }
+    ]
+  },
+  {
+    "title": ["Multi-Agent, Security & Bench", "Multi-Agente, Segurança e Bench"],
+    "items": [
+      {
+        "title": ["Bus Protocol (bus/0.1)", "Protocolo do Barramento (bus/0.1)"],
+        "src": ["docs/bus-protocolo.md", "docs/pt-BR/bus-protocolo.md"],
+        "out": ["bus-protocol.html", "bus-protocol.html"]
+      },
+      {
+        "title": ["Bus Lease & Watchdog", "Lease e Watchdog do Bus"],
+        "src": ["docs/bus-lease.md", "docs/pt-BR/bus-lease.md"],
+        "out": ["bus-lease.html", "bus-lease.html"]
+      },
+      {
+        "title": ["Bus Harness (tb bus run)", "Harness do Bus (tb bus run)"],
+        "src": ["docs/bus-harness.md", "docs/pt-BR/bus-harness.md"],
+        "out": ["bus-harness.html", "bus-harness.html"]
+      },
+      {
+        "title": ["Bus Notify & Discover", "Notify e Discover no Bus"],
+        "src": ["docs/bus-notify-discover.md", "docs/pt-BR/bus-notify-discover.md"],
+        "out": ["bus-notify-discover.html", "bus-notify-discover.html"]
+      },
+      {
+        "title": ["Bus Router Integration", "Integração Router + Bus"],
+        "src": ["docs/bus-router.md", "docs/pt-BR/bus-router.md"],
+        "out": ["bus-router.html", "bus-router.html"]
+      },
+      {
+        "title": ["Delegation Trees (ADR-020)", "Árvores de Delegação (ADR-020)"],
+        "src": ["docs/specs/agent-hierarchy.md", "docs/pt-BR/specs/agent-hierarchy.md"],
+        "out": ["specs/agent-hierarchy.html", "specs/agent-hierarchy.html"]
+      },
+      {
+        "title": ["AppSec Playbooks (red/blue)", "Playbooks AppSec (red/blue)"],
+        "src": ["docs/specs/appsec-playbooks.md", "docs/pt-BR/specs/appsec-playbooks.md"],
+        "out": ["specs/appsec-playbooks.html", "specs/appsec-playbooks.html"]
+      },
+      {
+        "title": ["Red/Blue Isolated Labs", "Laboratórios Isolados Red/Blue"],
+        "src": ["docs/specs/red-blue-labs.md", "docs/pt-BR/specs/red-blue-labs.md"],
+        "out": ["specs/red-blue-labs.html", "specs/red-blue-labs.html"]
+      },
+      {
+        "title": ["Benchmarks & KPIs", "Benchmarks e KPIs"],
+        "src": ["docs/benchmark.md", "docs/pt-BR/benchmark.md"],
+        "out": ["benchmark.html", "benchmark.html"]
+      }
+    ]
+  },
+  {
+    "title": ["Project & Governance", "Projeto e Governança"],
+    "items": [
+      {
+        "title": ["ADRs Index", "Índice de ADRs"],
+        "src": ["docs/adr/README.md", "docs/pt-BR/adr/README.md"],
+        "out": ["adrs.html", "adrs.html"]
+      },
+      {
+        "title": ["ADR-021: Product Builder Layer", "ADR-021: Camada Product Builder"],
+        "src": ["docs/adr/021-product-builder-layer.md", "docs/pt-BR/adr/021-product-builder-layer.md"],
+        "out": ["adr/021-product-builder-layer.html", "adr/021-product-builder-layer.html"]
+      },
+      {
+        "title": ["ADR-020: Agent Hierarchy & A2A", "ADR-020: Hierarquia e A2A"],
+        "src": ["docs/adr/020-agent-hierarchy-a2a.md", "docs/pt-BR/adr/020-agent-hierarchy-a2a.md"],
+        "out": ["adr/020-agent-hierarchy-a2a.html", "adr/020-agent-hierarchy-a2a.html"]
+      },
+      {
+        "title": ["ADR-018: Native cgo & llama.cpp", "ADR-018: cgo Nativo e llama.cpp"],
+        "src": ["docs/adr/018-cgo-componentes-nativos.md", "docs/pt-BR/adr/018-cgo-componentes-nativos.md"],
+        "out": ["adr/018-cgo-componentes-nativos.html", "adr/018-cgo-componentes-nativos.html"]
+      },
+      {
+        "title": ["ADR-004: Fail-Closed Sandbox", "ADR-004: Sandbox Fail-Closed"],
+        "src": ["docs/adr/004-sandbox-isolamento.md", "docs/pt-BR/adr/004-sandbox-isolamento.md"],
+        "out": ["adr/004-sandbox-isolamento.html", "adr/004-sandbox-isolamento.html"]
+      },
+      {
+        "title": ["Release & Supply Chain", "Releases e Supply Chain"],
+        "src": ["docs/release.md", "docs/pt-BR/release.md"],
+        "out": ["release.html", "release.html"]
+      },
+      {
+        "title": ["Contributing", "Contribuindo"],
+        "src": ["CONTRIBUTING.md", "docs/pt-BR/CONTRIBUTING.md"],
+        "out": ["contributing.html", "contributing.html"]
+      },
+      {
+        "title": ["Security Policy", "Política de Segurança"],
+        "src": ["SECURITY.md", "docs/pt-BR/SECURITY.md"],
+        "out": ["security.html", "security.html"]
+      },
+      {
+        "title": ["Code of Conduct", "Código de Conduta"],
+        "src": ["CODE_OF_CONDUCT.md", "docs/pt-BR/CODE_OF_CONDUCT.md"],
+        "out": ["code-of-conduct.html", "code-of-conduct.html"],
+        "index": false
+      },
+      {
+        "title": ["Changelog", "Changelog"],
+        "src": ["CHANGELOG.md", "docs/pt-BR/CHANGELOG.md"],
+        "out": ["changelog.html", "changelog.html"]
+      }
+    ]
+  }
+]

@@ -1,0 +1,228 @@
+---
+import Head from "../components/Head.astro";
+import "../styles/docs.css";
+import { ENTRIES, GROUPS, type DocEntry, type Lang } from "../docs.config";
+import type { Heading } from "../lib/markdown";
+import { markdownPage } from "../lib/markdown";
+import { RELEASES_URL, REPO, VERSION, href, rel } from "../lib/paths";
+import { absoluteUrl, breadcrumbs, seoTitle, siteOrigin, techArticle } from "../lib/seo";
+import { UI } from "../lib/ui";
+
+interface Props {
+  lang: Lang;
+  entry: DocEntry;
+  title: string;
+  description?: string;
+  headings?: Heading[];
+  src?: string;
+}
+
+const { lang, entry, title, description, headings = [], src } = Astro.props;
+const ui = UI[lang];
+const page = entry.out[lang];
+const root = rel(page, "index.html").replace(/index\.html$/, "") || "./";
+const group = GROUPS.find((g) => g.items.includes(entry));
+const i = ENTRIES.indexOf(entry);
+const prev = ENTRIES[i - 1];
+const next = ENTRIES[i + 1];
+const landing = lang === "en" ? "index.html" : "pt-BR/index.html";
+const docsHome = lang === "en" ? "docs/index.html" : "docs/pt-BR/index.html";
+const docPath = (slug: string) => (lang === "en" ? `docs/${slug}` : `docs/pt-BR/${slug}`);
+const counterpart = entry.out[ui.other];
+const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
+const isHome = entry.slug === "index";
+const pageTitle = isHome ? seoTitle(ui.homeTitle, "toolbelt docs") : seoTitle(title, "toolbelt docs");
+const pageDescription = description || ui.description;
+const origin = siteOrigin(Astro.site);
+const url = absoluteUrl(origin, page);
+const md = markdownPage(page);
+const docsHomeUrl = absoluteUrl(origin, docsHome);
+const crumbs: [string, string][] = [[ui.docs, docsHomeUrl], ...(isHome ? [] : ([[title, url]] as [string, string][]))];
+const jsonLd = [techArticle(origin, url, lang, isHome ? ui.homeTitle : title, pageDescription, `${origin}/${md}`), breadcrumbs(crumbs)];
+---
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <script is:inline>
+      try {
+        const t = localStorage.getItem("toolbelt-theme");
+        document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+      } catch {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <Head
+      lang={lang}
+      title={pageTitle}
+      description={pageDescription}
+      page={page}
+      alternates={[[lang, page], [ui.other, counterpart]]}
+      type={isHome ? "website" : "article"}
+      noindex={!entry.index}
+      markdown={md}
+      jsonLd={jsonLd}
+    />
+  </head>
+  <body data-root={root} data-no-results={ui.noResults}>
+    <a class="skip" href="#content">{ui.skip}</a>
+
+    <header class="top">
+      <div class="top-left">
+        <a class="brand" href={href(page, landing)} aria-label="toolbelt">
+          <img src={rel(page, "assets/logo-64.png")} width="32" height="32" alt="" decoding="async" />
+          <span>toolbelt</span>
+        </a>
+        <a class="badge" href={href(page, docsHome)}>{ui.docs}</a>
+      </div>
+
+      <div class="search" role="search">
+        <label>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input
+            id="search"
+            type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            placeholder={ui.search}
+            aria-label={ui.searchLabel}
+            autocomplete="off"
+            aria-controls="search-results"
+            aria-expanded="false"
+          />
+          <kbd aria-hidden="true">Ctrl K</kbd>
+        </label>
+        <ul id="search-results" class="results" role="listbox" hidden></ul>
+      </div>
+
+      <div class="top-right">
+        <nav class="top-nav" aria-label="Primary">
+          <a href={href(page, docsHome)} class:list={[{ "is-active": isHome || entry.slug === "overview.html" }]}>{ui.guide}</a>
+          <a href={href(page, docPath("cli.html"))} class:list={[{ "is-active": entry.slug === "cli.html" }]}>{ui.cli}</a>
+          <a href={href(page, docPath("architecture.html"))} class:list={[{ "is-active": entry.slug === "architecture.html" }]}>{ui.mcp}</a>
+          <a href={href(page, docPath("adrs.html"))} class:list={[{ "is-active": entry.slug === "adrs.html" || entry.slug.startsWith("adr/") }]}>{ui.adrs}</a>
+        </nav>
+
+        <div class="lang-switch" role="group" aria-label="Language">
+          {lang === "pt-BR" ? (
+            <>
+              <span class="lang-active" aria-current="true">PT</span>
+              <a href={href(page, counterpart)} hreflang="en">EN</a>
+            </>
+          ) : (
+            <>
+              <a href={href(page, counterpart)} hreflang="pt-BR">PT</a>
+              <span class="lang-active" aria-current="true">EN</span>
+            </>
+          )}
+        </div>
+
+        <button class="icon-btn theme-btn" type="button" aria-label={ui.theme} title={ui.theme}>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>
+        </button>
+
+        <a class="gh-btn" href={REPO} rel="noopener noreferrer">GitHub</a>
+
+        <button class="icon-btn menu-btn" type="button" aria-label={ui.menu} aria-controls="sidebar" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class:list={["shell", { "no-toc": toc.length === 0 && !isHome }]}>
+      <nav id="sidebar" class="sidebar" aria-label={ui.nav}>
+        {GROUPS.map((g) => (
+          <>
+            <h2>{g.title[lang]}</h2>
+            <ul>
+              {g.items.map((e) => (
+                <li>
+                  <a href={href(page, e.out[lang])} aria-current={e === entry ? "page" : undefined}>
+                    {e.title[lang]}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </>
+        ))}
+      </nav>
+
+      <main id="content" data-pagefind-body>
+        <div class="crumb-row" data-pagefind-ignore>
+          <p class="crumb">
+            Docs / {group ? group.title[lang] : ui.guide} / {entry.title[lang]}
+          </p>
+          <span class="ver-pill">{VERSION} · stable 1.x</span>
+        </div>
+
+        <slot />
+
+        <nav class="pager" aria-label={`${ui.previous} / ${ui.next}`} data-pagefind-ignore>
+          {prev ? (
+            <a class="prev" href={href(page, prev.out[lang])}>
+              <small>{ui.previous}</small>
+              <strong>← {prev.title[lang]}</strong>
+            </a>
+          ) : (
+            <div></div>
+          )}
+          {next && (
+            <a class="next" href={href(page, next.out[lang])}>
+              <small>{ui.next}</small>
+              <strong>{next.title[lang]} →</strong>
+            </a>
+          )}
+        </nav>
+
+        {src && (
+          <p class="edit" data-pagefind-ignore>
+            <a href={`${REPO}/edit/main/${src}`} rel="noopener noreferrer">{ui.edit}</a>
+          </p>
+        )}
+      </main>
+
+      {(toc.length > 0 || isHome) && (
+        <aside class="toc" aria-labelledby="toc-title">
+          {toc.length > 0 && (
+            <>
+              <h2 id="toc-title">{ui.onThisPage}</h2>
+              <ul>
+                {toc.map((h) => (
+                  <li>
+                    <a class={`depth-${h.depth}`} href={`#${h.id}`}>{h.text}</a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div class="toc-card">
+            <h3>{ui.contractTitle}</h3>
+            <p>{ui.contractBody}</p>
+          </div>
+          <div class="toc-links">
+            {src && <a href={`${REPO}/edit/main/${src}`} rel="noopener noreferrer">{ui.edit}</a>}
+            <a href={href(page, docPath("cli.html"))}>{ui.cli}</a>
+            <a href={href(page, docPath("specs/product-builder.html"))}>ADR-021 Roadmap</a>
+            <a href={href(page, docPath("security.html"))}>{ui.securityPolicy}</a>
+          </div>
+        </aside>
+      )}
+    </div>
+
+    <footer class="docs-footer">
+      <div class="belt-line" aria-hidden="true"></div>
+      <div class="docs-footer-inner">
+        <span>{ui.footerLeft}</span>
+        <div class="docs-footer-links">
+          <a href={REPO} rel="noopener noreferrer">GitHub</a>
+          <a href={RELEASES_URL} rel="noopener noreferrer">Releases</a>
+          <a href={href(page, docPath("contributing.html"))}>{ui.contributing}</a>
+          <a href={href(page, docPath("security.html"))}>{ui.security}</a>
+          <a href={href(page, docPath("code-of-conduct.html"))}>{ui.codeOfConduct}</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="../scripts/docs.ts"></script>
+  </body>
+</html>
