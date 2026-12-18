@@ -1,6 +1,6 @@
 import { el } from "./dom.js";
 
-const WIKILINK_RE = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g;
+const WIKILINK_RE = /\[\[([^\]\n]{1,200})\]\]/g;
 
 // Renders clean, safe Markdown preview nodes with clickable [[wikilinks]].
 export function renderMarkdownPreview(body, onWikilinkClick) {
@@ -61,8 +61,13 @@ function appendInlineWithWikilinks(parent, text, onWikilinkClick) {
     if (match.index > lastIndex) {
       parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
     }
-    const target = match[1].trim();
-    const label = match[2] ? match[2].trim() : `[[${target}]]`;
+    const inner = match[1];
+    const pipeIdx = inner.indexOf("|");
+    const rawTarget = pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner;
+    const rawAlias = pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : "";
+    const hashIdx = rawTarget.indexOf("#");
+    const target = (hashIdx >= 0 ? rawTarget.slice(0, hashIdx) : rawTarget).trim();
+    const label = rawAlias.trim() || `[[${target}]]`;
     const btn = el("button", {
       type: "button",
       class: "wikilink-chip",

@@ -189,4 +189,6 @@ async function boot() {
   await switchView(activeView);
 }
 
-boot();
+boot().catch((err) => {
+  showToast(`Studio failed to start: ${err && err.message ? err.message : String(err)}`);
+});

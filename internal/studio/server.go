@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -223,22 +223,14 @@ func (s *Server) handleVisualCapture(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVisualImage(w http.ResponseWriter, r *http.Request) {
-	rel := r.URL.Query().Get("path")
-	abs, err := SafeVisualImagePath(s.cfg.WorkDir, rel)
+	f, info, closeRoot, err := OpenAllowedVisualImage(s.cfg.WorkDir, r.URL.Query().Get("path"))
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		writeJSONError(w, http.StatusNotFound, "not_found", "image not found")
 		return
 	}
-	info, err := os.Lstat(abs)
-	if err != nil {
-		writeJSONError(w, http.StatusNotFound, "not_found", "image file not found")
-		return
-	}
-	if !info.Mode().IsRegular() {
-		writeJSONError(w, http.StatusBadRequest, "invalid_file", "target is not a regular image file")
-		return
-	}
-	http.ServeFile(w, r, abs)
+	defer closeRoot()
+	defer func() { _ = f.Close() }()
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }
 
 func (s *Server) handleReadinessGet(w http.ResponseWriter, _ *http.Request) {
@@ -387,13 +379,9 @@ func (s *Server) handleVaultNotePut(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	abs, clean, err := SafeVaultWritePath(s.cfg.WorkDir, req.Path)
+	clean, err := WriteVaultNoteAtomic(s.cfg.WorkDir, req.Path, []byte(req.Content))
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid_path", err.Error())
-		return
-	}
-	if err := AtomicWriteFile(abs, []byte(req.Content)); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "write_error", err.Error())
+		writeJSONError(w, http.StatusBadRequest, "write_error", err.Error())
 		return
 	}
 	detail, err := ReadVaultNote(s.cfg.WorkDir, clean)
@@ -455,7 +443,15 @@ func ListenAndServe(ctx context.Context, addr string, cfg *Config, onReady func(
 	}
 
 	if onReady != nil {
-		onReady("http://" + net.JoinHostPort(host, port) + "/?token=" + srv.BootstrapToken())
+		q := url.Values{}
+		q.Set("token", srv.BootstrapToken())
+		u := url.URL{
+			Scheme:   "http",
+			Host:     net.JoinHostPort(host, port),
+			Path:     "/",
+			RawQuery: q.Encode(),
+		}
+		onReady(u.String())
 	}
 
 	errCh := make(chan error, 1)
@@ -469,7 +465,7 @@ func ListenAndServe(ctx context.Context, addr string, cfg *Config, onReady func(
 
 	select {
 	case <-ctx.Done():
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutCtx)
 		return <-errCh
@@ -535,14 +531,23 @@ func validateTicketArgs(tickets []string) ([]string, error) {
 	return out, nil
 }
 
-func detectGitBranch(ctx context.Context, workDir string) string {
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, "git", "rev-parse", "--abbrev-ref", "HEAD")
-	cmd.Dir = workDir
-	out, err := cmd.Output()
+func detectGitBranch(_ context.Context, workDir string) string {
+	root, err := os.OpenRoot(workDir)
 	if err != nil {
 		return "main"
 	}
-	return firstNonEmpty(strings.TrimSpace(string(out)), "main")
+	defer func() { _ = root.Close() }()
+	raw, _, err := readBoundedRegularInRoot(root, ".git/HEAD")
+	if err != nil {
+		return "main"
+	}
+	line := strings.TrimSpace(string(raw))
+	const refPrefix = "ref: refs/heads/"
+	if strings.HasPrefix(line, refPrefix) {
+		return firstNonEmpty(strings.TrimPrefix(line, refPrefix), "main")
+	}
+	if len(line) >= 7 {
+		return line[:7]
+	}
+	return "main"
 }

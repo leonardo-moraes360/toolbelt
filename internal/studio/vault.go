@@ -2,10 +2,14 @@ package studio
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,7 +24,10 @@ const (
 	maxNoteBytes       = 1 << 20 // 1 MiB
 )
 
-var reWikilink = regexp.MustCompile(`\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]`)
+var (
+	reWikilink     = regexp.MustCompile(`\[\[([^\]\n]{1,200})\]\]`)
+	reVaultSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
 
 // VaultNoteSummary describes a Markdown note in .toolbelt/vault/ or rd.md.
 type VaultNoteSummary struct {
@@ -49,166 +56,207 @@ type VaultNoteDetail struct {
 	Backlinks []string `json:"backlinks"`
 }
 
-// SafeVaultWritePath verifies rel is either rd.md or a .md file inside .toolbelt/vault/.
+// SafeVaultWritePath verifies rel is either rd.md or a .md file inside .toolbelt/vault/
+// with strictly allowlisted path segments, returning the validated canonical relative path.
 func SafeVaultWritePath(workDir, rel string) (absPath, cleanRel string, err error) {
-	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
-	if clean == "" || clean == "." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") {
-		return "", "", fmt.Errorf("invalid note path %q", rel)
-	}
-	if !strings.HasSuffix(strings.ToLower(clean), ".md") {
-		return "", "", fmt.Errorf("only .md files are editable in Vault: %q", rel)
-	}
-	allowed := clean == "rd.md" || strings.HasPrefix(clean, defaultVaultRelDir+"/")
-	if !allowed {
-		return "", "", fmt.Errorf("write path %q outside .toolbelt/vault/ and rd.md", clean)
+	cleanRel, err = sanitizeVaultRelPath(rel)
+	if err != nil {
+		return "", "", err
 	}
 	absRoot, err := filepath.Abs(workDir)
 	if err != nil {
 		return "", "", err
 	}
-	absTarget := filepath.Join(absRoot, filepath.FromSlash(clean))
-	relCheck, err := filepath.Rel(absRoot, absTarget)
-	if err != nil || strings.HasPrefix(relCheck, "..") {
-		return "", "", fmt.Errorf("path escapes repository root: %q", rel)
-	}
-	if err := rejectSymlinkEscape(absRoot, absTarget); err != nil {
+	root, err := os.OpenRoot(absRoot)
+	if err != nil {
 		return "", "", err
 	}
-	return absTarget, clean, nil
+	defer func() { _ = root.Close() }()
+
+	if err := checkNoSymlinksInRoot(root, cleanRel); err != nil {
+		return "", "", err
+	}
+	return filepath.Join(absRoot, filepath.FromSlash(cleanRel)), cleanRel, nil
 }
 
-func rejectSymlinkEscape(absRoot, absTarget string) error {
-	resolvedRoot, err := filepath.EvalSymlinks(absRoot)
-	if err != nil {
-		return fmt.Errorf("resolving repository root: %w", err)
+// sanitizeVaultRelPath reconstructs a clean slash-separated relative path strictly
+// from allowlisted characters (never containing "..", leading "/", or symlinks).
+func sanitizeVaultRelPath(rel string) (string, error) {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
+	if trimmed == "rd.md" {
+		return "rd.md", nil
 	}
-	dir := filepath.Dir(absTarget)
-	for dir != absRoot && dir != "." && dir != string(filepath.Separator) {
-		info, lerr := os.Lstat(dir)
-		if lerr != nil {
-			if errors.Is(lerr, os.ErrNotExist) {
-				dir = filepath.Dir(dir)
-				continue
+	if !strings.HasPrefix(trimmed, defaultVaultRelDir+"/") {
+		return "", fmt.Errorf("write path %q outside .toolbelt/vault/ and rd.md", rel)
+	}
+	rest := strings.TrimPrefix(trimmed, defaultVaultRelDir+"/")
+	parts := strings.Split(rest, "/")
+	if len(parts) == 0 || len(parts) > 8 {
+		return "", fmt.Errorf("invalid vault path depth: %q", rel)
+	}
+	cleanParts := make([]string, 0, len(parts)+2)
+	cleanParts = append(cleanParts, ".toolbelt", "vault")
+	for i, seg := range parts {
+		if seg == "." || seg == ".." || !reVaultSegment.MatchString(seg) {
+			return "", fmt.Errorf("invalid path segment %q", seg)
+		}
+		if i == len(parts)-1 && !strings.HasSuffix(strings.ToLower(seg), ".md") {
+			return "", fmt.Errorf("only .md files are editable in Vault: %q", rel)
+		}
+		cleanParts = append(cleanParts, seg)
+	}
+	return strings.Join(cleanParts, "/"), nil
+}
+
+func checkNoSymlinksInRoot(root *os.Root, cleanRel string) error {
+	parts := strings.Split(cleanRel, "/")
+	cur := ""
+	for _, seg := range parts {
+		if cur == "" {
+			cur = seg
+		} else {
+			cur = cur + "/" + seg
+		}
+		info, err := root.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
 			}
-			return fmt.Errorf("stat vault directory: %w", lerr)
+			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing symlink directory in vault path: %q", dir)
+			return fmt.Errorf("refusing symlink in vault path: %q", cur)
 		}
-		resolved, rerr := filepath.EvalSymlinks(dir)
-		if rerr != nil {
-			return fmt.Errorf("resolving directory symlink: %w", rerr)
-		}
-		if pathEscapesRoot(resolvedRoot, resolved) {
-			return fmt.Errorf("symlink escapes repository root")
-		}
-		dir = filepath.Dir(dir)
-	}
-	info, lerr := os.Lstat(absTarget)
-	if lerr != nil {
-		if errors.Is(lerr, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("stat target: %w", lerr)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing symlink target: %q", absTarget)
 	}
 	return nil
 }
 
-func pathEscapesRoot(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return true
-	}
-	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func readBoundedRegularFile(path string) (data []byte, info os.FileInfo, err error) {
-	info, err = os.Lstat(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("refusing non-regular or symlink file: %q", path)
-	}
-	if info.Size() > maxNoteBytes {
-		return nil, nil, fmt.Errorf("file exceeds maximum size (%d bytes)", maxNoteBytes)
-	}
-	data, err = os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	return data, info, nil
-}
-
-// AtomicWriteFile writes data to a temporary sibling file, syncs it, and renames atomically.
-func AtomicWriteFile(target string, data []byte) error {
+// WriteVaultNoteAtomic validates rel and atomically writes data inside workDir using os.OpenRoot.
+func WriteVaultNoteAtomic(workDir, rel string, data []byte) (string, error) {
 	if len(data) > maxNoteBytes {
-		return fmt.Errorf("note exceeds maximum size (%d bytes)", maxNoteBytes)
+		return "", fmt.Errorf("note exceeds maximum size (%d bytes)", maxNoteBytes)
 	}
-	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("creating directory: %w", err)
+	cleanRel, err := sanitizeVaultRelPath(rel)
+	if err != nil {
+		return "", err
 	}
-	tmp, err := os.CreateTemp(dir, ".tb-studio-*.tmp")
+	root, err := os.OpenRoot(workDir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := checkNoSymlinksInRoot(root, cleanRel); err != nil {
+		return "", err
+	}
+	dir := path.Dir(cleanRel)
+	if dir != "." && dir != "" {
+		if err := root.MkdirAll(dir, 0o750); err != nil {
+			return "", fmt.Errorf("creating directory: %w", err)
+		}
+	}
+	if err := atomicWriteInRoot(root, cleanRel, data); err != nil {
+		return "", err
+	}
+	return cleanRel, nil
+}
+
+func atomicWriteInRoot(root *os.Root, cleanRel string, data []byte) error {
+	suffix, err := randomHexSuffix()
+	if err != nil {
+		return err
+	}
+	dir := path.Dir(cleanRel)
+	tmpRel := ".tb-studio-" + suffix + ".tmp"
+	if dir != "." && dir != "" {
+		tmpRel = dir + "/" + tmpRel
+	}
+	f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
-	tmpName := tmp.Name()
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.Remove(tmpName)
+			_ = root.Remove(tmpRel)
 		}
 	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, target); err != nil {
+	if err := root.Rename(tmpRel, cleanRel); err != nil {
 		return err
 	}
 	cleanup = false
 	return nil
 }
 
-// ListVaultNotes scans .toolbelt/vault/ (plus rd.md if present) from disk.
+func randomHexSuffix() (string, error) {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func readBoundedRegularInRoot(root *os.Root, rel string) (data []byte, info os.FileInfo, err error) {
+	info, err = root.Lstat(rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("refusing non-regular or symlink file: %q", rel)
+	}
+	if info.Size() > maxNoteBytes {
+		return nil, nil, fmt.Errorf("file exceeds maximum size (%d bytes)", maxNoteBytes)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err = io.ReadAll(io.LimitReader(f, maxNoteBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(data)) > maxNoteBytes {
+		return nil, nil, fmt.Errorf("file exceeds maximum size (%d bytes)", maxNoteBytes)
+	}
+	return data, info, nil
+}
+
+// ListVaultNotes scans .toolbelt/vault/ (plus rd.md if present) from disk inside os.Root.
 func ListVaultNotes(workDir string) ([]VaultNoteSummary, error) {
-	absRoot, err := filepath.Abs(workDir)
+	root, err := os.OpenRoot(workDir)
 	if err != nil {
 		return nil, err
 	}
-	var notes []VaultNoteSummary
+	defer func() { _ = root.Close() }()
 
-	rdPath := filepath.Join(absRoot, "rd.md")
-	if err := rejectSymlinkEscape(absRoot, rdPath); err == nil {
-		if s, rerr := readNoteSummary(absRoot, rdPath, "rd.md"); rerr == nil {
-			notes = append(notes, s)
-		}
+	var notes []VaultNoteSummary
+	if raw, info, rerr := readBoundedRegularInRoot(root, "rd.md"); rerr == nil {
+		s, _ := parseNoteContent("rd.md", string(raw), info.ModTime())
+		notes = append(notes, s)
 	}
 
-	vaultRoot := filepath.Join(absRoot, filepath.FromSlash(defaultVaultRelDir))
-	vInfo, err := os.Lstat(vaultRoot)
+	vInfo, err := root.Lstat(defaultVaultRelDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return notes, nil
 	}
 	if err != nil || vInfo.Mode()&os.ModeSymlink != 0 || !vInfo.IsDir() {
 		return notes, nil
 	}
-	err = filepath.WalkDir(vaultRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		return visitVaultEntry(absRoot, vaultRoot, path, d, walkErr, &notes)
+
+	err = fs.WalkDir(root.FS(), defaultVaultRelDir, func(p string, d fs.DirEntry, walkErr error) error {
+		return visitVaultEntryInRoot(root, p, d, walkErr, &notes)
 	})
 	if err != nil {
 		return nil, err
@@ -217,53 +265,71 @@ func ListVaultNotes(workDir string) ([]VaultNoteSummary, error) {
 	return notes, nil
 }
 
-func visitVaultEntry(absRoot, vaultRoot, path string, d fs.DirEntry, walkErr error, notes *[]VaultNoteSummary) error {
+func visitVaultEntryInRoot(root *os.Root, rel string, d fs.DirEntry, walkErr error, notes *[]VaultNoteSummary) error {
 	if walkErr != nil {
 		return nil
 	}
 	if d.Type()&os.ModeSymlink != 0 {
 		if d.IsDir() {
-			return filepath.SkipDir
+			return fs.SkipDir
 		}
 		return nil
 	}
 	if d.IsDir() {
-		if strings.HasPrefix(d.Name(), ".") && path != vaultRoot {
-			return filepath.SkipDir
+		if strings.HasPrefix(d.Name(), ".") && rel != defaultVaultRelDir {
+			return fs.SkipDir
 		}
 		return nil
 	}
 	if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
 		return nil
 	}
-	if err := rejectSymlinkEscape(absRoot, path); err != nil {
+	if err := checkNoSymlinksInRoot(root, rel); err != nil {
 		return nil
 	}
-	rel, err := filepath.Rel(absRoot, path)
+	raw, info, err := readBoundedRegularInRoot(root, rel)
 	if err != nil {
 		return nil
 	}
-	if s, err := readNoteSummary(absRoot, path, filepath.ToSlash(rel)); err == nil {
-		*notes = append(*notes, s)
-	}
+	s, _ := parseNoteContent(rel, string(raw), info.ModTime())
+	*notes = append(*notes, s)
 	return nil
 }
 
-// ReadVaultNote reads a single note and computes its backlinks across the vault.
+// ReadVaultNote resolves rel strictly against disk-enumerated vault notes and reads via os.Root.
 func ReadVaultNote(workDir, rel string) (*VaultNoteDetail, error) {
-	abs, clean, err := SafeVaultWritePath(workDir, rel)
+	allNotes, err := ListVaultNotes(workDir)
 	if err != nil {
 		return nil, err
 	}
-	rawBytes, info, err := readBoundedRegularFile(abs)
+	cleanReq, err := sanitizeVaultRelPath(rel)
+	if err != nil {
+		return nil, err
+	}
+	var diskRel string
+	for i := range allNotes {
+		if allNotes[i].Path == cleanReq {
+			diskRel = allNotes[i].Path
+			break
+		}
+	}
+	if diskRel == "" {
+		return nil, os.ErrNotExist
+	}
+
+	root, err := os.OpenRoot(workDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	rawBytes, info, err := readBoundedRegularInRoot(root, diskRel)
 	if err != nil {
 		return nil, err
 	}
 	raw := string(rawBytes)
-	summary, body := parseNoteContent(clean, raw, info.ModTime())
-
-	allNotes, _ := ListVaultNotes(workDir)
-	backlinks := computeBacklinks(clean, summary.Name, allNotes)
+	summary, body := parseNoteContent(diskRel, raw, info.ModTime())
+	backlinks := computeBacklinks(diskRel, summary.Name, allNotes)
 
 	return &VaultNoteDetail{
 		VaultNoteSummary: summary,
@@ -273,19 +339,10 @@ func ReadVaultNote(workDir, rel string) (*VaultNoteDetail, error) {
 	}, nil
 }
 
-func readNoteSummary(_, absPath, rel string) (VaultNoteSummary, error) {
-	raw, info, err := readBoundedRegularFile(absPath)
-	if err != nil {
-		return VaultNoteSummary{}, err
-	}
-	s, _ := parseNoteContent(rel, string(raw), info.ModTime())
-	return s, nil
-}
-
 func parseNoteContent(rel, raw string, modTime time.Time) (summary VaultNoteSummary, body string) {
 	fm, body := splitFrontmatter(raw)
-	base := strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
-	dir := filepath.ToSlash(filepath.Dir(rel))
+	base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+	dir := path.Dir(rel)
 	if rel == "rd.md" {
 		dir = ""
 	} else {
@@ -357,7 +414,14 @@ func extractWikilinks(body string) []string {
 		if len(m) < 2 {
 			continue
 		}
-		target := strings.TrimSpace(m[1])
+		inner := m[1]
+		if before, _, ok := strings.Cut(inner, "|"); ok {
+			inner = before
+		}
+		if before, _, ok := strings.Cut(inner, "#"); ok {
+			inner = before
+		}
+		target := strings.TrimSpace(inner)
 		if target == "" || seen[target] {
 			continue
 		}
@@ -446,17 +510,14 @@ func flattenFrontmatter(fm map[string]any) map[string]string {
 	return out
 }
 
-// UpdateNoteFrontmatterField atomically updates (or inserts) a single YAML frontmatter key.
+// UpdateNoteFrontmatterField atomically updates (or inserts) a single YAML frontmatter key
+// on an existing disk-enumerated vault note.
 func UpdateNoteFrontmatterField(workDir, rel, key, value string) error {
-	abs, _, err := SafeVaultWritePath(workDir, rel)
+	detail, err := ReadVaultNote(workDir, rel)
 	if err != nil {
 		return err
 	}
-	raw, _, err := readBoundedRegularFile(abs)
-	if err != nil {
-		return err
-	}
-	fm, body := splitFrontmatter(string(raw))
+	fm, body := splitFrontmatter(detail.Raw)
 	if fm == nil {
 		fm = map[string]any{}
 	}
@@ -472,5 +533,6 @@ func UpdateNoteFrontmatterField(workDir, rel, key, value string) error {
 	buf.Write(encoded)
 	buf.WriteString("---\n\n")
 	buf.WriteString(strings.TrimLeft(body, "\r\n"))
-	return AtomicWriteFile(abs, buf.Bytes())
+	_, err = WriteVaultNoteAtomic(workDir, detail.Path, buf.Bytes())
+	return err
 }

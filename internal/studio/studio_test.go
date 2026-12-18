@@ -74,7 +74,7 @@ func TestSecurityBootstrapNonceAndCookieCSRF(t *testing.T) {
 		t.Fatalf("bootstrap status = %d, want 302", rec.Code)
 	}
 	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != sessionCookieName || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+	if len(cookies) != 1 || cookies[0].Name != sessionCookieName || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteStrictMode {
 		t.Fatalf("unexpected bootstrap cookies: %+v", cookies)
 	}
 	if cookies[0].Value == srv.BootstrapToken() || cookies[0].Value != srv.Token() {
@@ -150,11 +150,7 @@ func TestVaultAtomicWriteAndBacklinks(t *testing.T) {
 
 func writeVaultFixture(t *testing.T, dir, rel, content string) {
 	t.Helper()
-	abs, _, err := SafeVaultWritePath(dir, rel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := AtomicWriteFile(abs, []byte(content)); err != nil {
+	if _, err := WriteVaultNoteAtomic(dir, rel, []byte(content)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -298,8 +294,8 @@ func TestSafeVisualImagePathAndDirectoryReject(t *testing.T) {
 	req := authedReq(http.MethodGet, "http://127.0.0.1:4314/api/visual/image?path=.toolbelt/visual/dir.png", srv.Token(), "")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("directory .png status = %d, want 400", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("directory .png status = %d, want 404", rec.Code)
 	}
 }
 

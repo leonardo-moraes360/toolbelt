@@ -62,11 +62,11 @@ func openBrowser(rawURL string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", rawURL)
+		cmd = exec.Command("/usr/bin/open", rawURL) // #nosec G204,G702 -- fixed macOS opener with local loopback URL
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL)
+		cmd = exec.Command(`C:\Windows\System32\rundll32.exe`, "url.dll,FileProtocolHandler", rawURL) // #nosec G204,G702 -- fixed Windows opener with local loopback URL
 	default:
-		cmd = exec.Command("xdg-open", rawURL)
+		cmd = exec.Command("/usr/bin/xdg-open", rawURL) // #nosec G204,G702 -- fixed Linux opener with local loopback URL
 	}
 	if err := cmd.Start(); err == nil {
 		go func() { _ = cmd.Wait() }()

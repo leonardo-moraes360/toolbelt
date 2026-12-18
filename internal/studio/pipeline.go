@@ -127,17 +127,15 @@ func CreatePipelineItem(workDir string, req *CreatePipelineItemRequest) (*Pipeli
 	if slug == "" {
 		slug = fmt.Sprintf("item-%d", time.Now().Unix())
 	}
-	rel := fmt.Sprintf("%s/%s/%s.md", defaultVaultRelDir, dir, slug)
-	abs, clean, err := SafeVaultWritePath(workDir, rel)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(abs); err == nil {
-		rel = fmt.Sprintf("%s/%s/%s-%d.md", defaultVaultRelDir, dir, slug, time.Now().Unix()%10000)
-		abs, clean, err = SafeVaultWritePath(workDir, rel)
-		if err != nil {
-			return nil, err
+	existing := map[string]bool{}
+	if notes, lerr := ListVaultNotes(workDir); lerr == nil {
+		for i := range notes {
+			existing[notes[i].Path] = true
 		}
+	}
+	rel := fmt.Sprintf("%s/%s/%s.md", defaultVaultRelDir, dir, slug)
+	if existing[rel] {
+		rel = fmt.Sprintf("%s/%s/%s-%d.md", defaultVaultRelDir, dir, slug, time.Now().Unix()%10000)
 	}
 
 	owner := strings.TrimSpace(req.Owner)
@@ -174,7 +172,8 @@ func CreatePipelineItem(workDir string, req *CreatePipelineItemRequest) (*Pipeli
 	b.WriteString("---\n\n")
 	fmt.Fprintf(&b, "# %s\n\n%s\n", title, summary)
 
-	if err := AtomicWriteFile(abs, []byte(b.String())); err != nil {
+	clean, err := WriteVaultNoteAtomic(workDir, rel, []byte(b.String()))
+	if err != nil {
 		return nil, err
 	}
 	s, _ := parseNoteContent(clean, b.String(), time.Now().UTC())
@@ -219,12 +218,13 @@ func noteToPipelineItem(n *VaultNoteSummary) PipelineItem {
 }
 
 func readSpecPipelineItems(workDir string, seen map[string]bool) []PipelineItem {
-	absRoot, err := filepath.Abs(workDir)
+	root, err := os.OpenRoot(workDir)
 	if err != nil {
 		return nil
 	}
-	specsDir := filepath.Join(absRoot, "docs", "specs")
-	entries, err := os.ReadDir(specsDir)
+	defer func() { _ = root.Close() }()
+
+	entries, err := os.ReadDir(filepath.Join(workDir, "docs", "specs"))
 	if err != nil {
 		return nil
 	}
@@ -237,11 +237,10 @@ func readSpecPipelineItems(workDir string, seen map[string]bool) []PipelineItem 
 		if seen[rel] {
 			continue
 		}
-		fullPath := filepath.Join(specsDir, e.Name())
-		if err := rejectSymlinkEscape(absRoot, fullPath); err != nil {
+		if err := checkNoSymlinksInRoot(root, rel); err != nil {
 			continue
 		}
-		raw, _, rerr := readBoundedRegularFile(fullPath)
+		raw, _, rerr := readBoundedRegularInRoot(root, rel)
 		if rerr != nil {
 			continue
 		}

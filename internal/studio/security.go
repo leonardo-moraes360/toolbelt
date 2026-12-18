@@ -103,12 +103,12 @@ func (g *securityGuard) handleTokenBootstrap(w http.ResponseWriter, r *http.Requ
 		writeJSONError(w, http.StatusUnauthorized, "invalid_token", "invalid or already used Studio bootstrap token")
 		return true
 	}
-	// #nosec G124 -- loopback-only plain HTTP (127.0.0.1); HttpOnly + SameSite=Strict enforced
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    g.sessionToken,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 	})
 	http.Redirect(w, r, "/", http.StatusFound)

@@ -3,8 +3,11 @@ package studio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -43,10 +46,15 @@ type VisualSnapshot struct {
 
 // LoadVisualManifest reads .toolbelt/screens.yaml if present.
 func LoadVisualManifest(workDir string) (*VisualManifest, bool, error) {
-	path := filepath.Join(workDir, ".toolbelt", "screens.yaml")
-	data, err := os.ReadFile(path)
+	root, err := os.OpenRoot(workDir)
 	if err != nil {
-		if os.IsNotExist(err) {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+
+	data, _, err := readBoundedRegularInRoot(root, ".toolbelt/screens.yaml")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -78,28 +86,106 @@ func CaptureVisual(ctx context.Context, runner *Runner) VisualSnapshot {
 	return snap
 }
 
-// SafeVisualImagePath validates that a requested screenshot image path stays
-// inside workDir and has an allowed raster image extension.
+// SafeVisualImagePath resolves rel against disk-enumerated raster images under
+// .toolbelt/ (and references declared in .toolbelt/screens.yaml). No user input
+// flows directly into OS file calls.
 func SafeVisualImagePath(workDir, rel string) (string, error) {
-	trimmed := strings.TrimSpace(rel)
-	if trimmed == "" || filepath.IsAbs(trimmed) || !filepath.IsLocal(filepath.FromSlash(trimmed)) {
-		return "", fmt.Errorf("invalid image path %q", rel)
-	}
-	clean := filepath.ToSlash(filepath.Clean(trimmed))
-	ext := strings.ToLower(filepath.Ext(clean))
-	if ext != ".png" && ext != ".webp" && ext != ".jpg" && ext != ".jpeg" {
-		return "", fmt.Errorf("unsupported image extension %q", ext)
-	}
-	absRoot, err := filepath.Abs(workDir)
+	allowed, err := listAllowedVisualImages(workDir)
 	if err != nil {
 		return "", err
 	}
-	absTarget := filepath.Join(absRoot, filepath.FromSlash(clean))
-	if pathEscapesRoot(absRoot, absTarget) {
-		return "", fmt.Errorf("image path escapes repository root")
+	key := path.Clean(strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/")))
+	diskRel, ok := allowed[key]
+	if !ok {
+		return "", os.ErrNotExist
 	}
-	if err := rejectSymlinkEscape(absRoot, absTarget); err != nil {
-		return "", err
+	return diskRel, nil
+}
+
+// OpenAllowedVisualImage opens a disk-enumerated raster image inside os.Root.
+func OpenAllowedVisualImage(workDir, rel string) (file *os.File, info os.FileInfo, closeRoot func(), err error) {
+	diskRel, err := SafeVisualImagePath(workDir, rel)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	return absTarget, nil
+	root, err := os.OpenRoot(workDir)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	info, err = root.Lstat(diskRel)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		_ = root.Close()
+		return nil, nil, nil, os.ErrNotExist
+	}
+	file, err = root.Open(diskRel)
+	if err != nil {
+		_ = root.Close()
+		return nil, nil, nil, err
+	}
+	return file, info, func() { _ = root.Close() }, nil
+}
+
+func listAllowedVisualImages(workDir string) (map[string]string, error) {
+	root, err := os.OpenRoot(workDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	allowed := map[string]string{}
+	walkToolbeltImages(root, allowed)
+	addManifestRefImages(root, workDir, allowed)
+	return allowed, nil
+}
+
+func walkToolbeltImages(root *os.Root, allowed map[string]string) {
+	info, err := root.Lstat(".toolbelt")
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	_ = fs.WalkDir(root.FS(), ".toolbelt", func(p string, d fs.DirEntry, walkErr error) error {
+		return visitImageEntry(root, p, d, walkErr, allowed)
+	})
+}
+
+func visitImageEntry(root *os.Root, p string, d fs.DirEntry, walkErr error, allowed map[string]string) error {
+	if walkErr != nil {
+		return nil
+	}
+	if d.Type()&os.ModeSymlink != 0 {
+		if d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	}
+	if d.IsDir() || !isAllowedImageExt(p) {
+		return nil
+	}
+	if checkNoSymlinksInRoot(root, p) == nil {
+		allowed[p] = p
+	}
+	return nil
+}
+
+func addManifestRefImages(root *os.Root, workDir string, allowed map[string]string) {
+	manifest, ok, err := LoadVisualManifest(workDir)
+	if err != nil || !ok || manifest == nil {
+		return
+	}
+	for _, sc := range manifest.Screens {
+		for _, ref := range sc.References {
+			cand := path.Clean(strings.TrimSpace(strings.ReplaceAll(ref, "\\", "/")))
+			if !isAllowedImageExt(cand) || !filepath.IsLocal(filepath.FromSlash(cand)) {
+				continue
+			}
+			if info, serr := root.Lstat(cand); serr == nil && info.Mode().IsRegular() && checkNoSymlinksInRoot(root, cand) == nil {
+				allowed[cand] = cand
+			}
+		}
+	}
+}
+
+func isAllowedImageExt(p string) bool {
+	ext := strings.ToLower(path.Ext(p))
+	return ext == ".png" || ext == ".webp" || ext == ".jpg" || ext == ".jpeg"
 }
