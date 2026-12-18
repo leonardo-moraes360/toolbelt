@@ -1,10 +1,7 @@
-document.querySelector(".theme-btn")?.addEventListener("click", () => {
-  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  document.documentElement.dataset.theme = next;
-  try {
-    localStorage.setItem("toolbelt-theme", next);
-  } catch {}
-});
+import { initCopyButtons, initThemeToggle } from "./common";
+
+initThemeToggle();
+initCopyButtons(".copy-btn", ".code-card");
 
 const menuBtn = document.querySelector<HTMLButtonElement>(".menu-btn");
 const mobileNav = document.getElementById("mobile-nav");
@@ -19,15 +16,3 @@ mobileNav?.querySelectorAll("a").forEach((a) => {
     menuBtn?.setAttribute("aria-expanded", "false");
   });
 });
-
-for (const btn of document.querySelectorAll<HTMLButtonElement>(".copy-btn")) {
-  btn.addEventListener("click", async () => {
-    const code = btn.closest(".code-card")?.querySelector("pre")?.textContent ?? "";
-    try {
-      await navigator.clipboard.writeText(code);
-      const label = btn.textContent;
-      btn.textContent = btn.dataset.copied ?? label;
-      setTimeout(() => (btn.textContent = label), 1500);
-    } catch {}
-  });
-}

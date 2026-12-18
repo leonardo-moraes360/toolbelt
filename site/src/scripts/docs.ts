@@ -1,12 +1,9 @@
+import { initCopyButtons, initThemeToggle } from "./common";
+
 const root = document.body.dataset.root ?? "./";
 
-document.querySelector(".theme-btn")?.addEventListener("click", () => {
-  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  document.documentElement.dataset.theme = next;
-  try {
-    localStorage.setItem("toolbelt-theme", next);
-  } catch {}
-});
+initThemeToggle();
+initCopyButtons("figure.code .copy", "figure");
 
 const menu = document.querySelector<HTMLButtonElement>(".menu-btn");
 const sidebar = document.getElementById("sidebar");
@@ -14,18 +11,6 @@ menu?.addEventListener("click", () => {
   const open = sidebar?.classList.toggle("open") ?? false;
   menu.setAttribute("aria-expanded", String(open));
 });
-
-for (const btn of document.querySelectorAll<HTMLButtonElement>("figure.code .copy")) {
-  btn.addEventListener("click", async () => {
-    const code = btn.closest("figure")?.querySelector("pre")?.textContent ?? "";
-    try {
-      await navigator.clipboard.writeText(code);
-      const label = btn.textContent;
-      btn.textContent = btn.dataset.copied ?? label;
-      setTimeout(() => (btn.textContent = label), 1500);
-    } catch {}
-  });
-}
 
 const tocLinks = [...document.querySelectorAll<HTMLAnchorElement>(".toc ul a")];
 if (tocLinks.length && "IntersectionObserver" in window) {
@@ -44,6 +29,50 @@ if (tocLinks.length && "IntersectionObserver" in window) {
     const el = document.getElementById(id);
     if (el) observer.observe(el);
   });
+}
+
+function stripTags(input: string): string {
+  let out = "";
+  let inTag = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "<") {
+      inTag = true;
+    } else if (ch === ">") {
+      inTag = false;
+    } else if (!inTag) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function appendExcerpt(container: HTMLElement, excerpt: string): void {
+  const open = "<mark>";
+  const close = "</mark>";
+  let pos = 0;
+  while (pos < excerpt.length) {
+    const start = excerpt.indexOf(open, pos);
+    if (start === -1) {
+      const rest = stripTags(excerpt.slice(pos));
+      if (rest) container.append(document.createTextNode(rest));
+      break;
+    }
+    if (start > pos) {
+      const before = stripTags(excerpt.slice(pos, start));
+      if (before) container.append(document.createTextNode(before));
+    }
+    const end = excerpt.indexOf(close, start + open.length);
+    if (end === -1) {
+      const rest = stripTags(excerpt.slice(start + open.length));
+      if (rest) container.append(document.createTextNode(rest));
+      break;
+    }
+    const mark = document.createElement("mark");
+    mark.textContent = stripTags(excerpt.slice(start + open.length, end));
+    container.append(mark);
+    pos = end + close.length;
+  }
 }
 
 type PagefindResult = { data: () => Promise<{ url: string; excerpt: string; meta: { title?: string } }> };
@@ -102,16 +131,7 @@ input?.addEventListener("input", async () => {
     const t = document.createElement("strong");
     t.textContent = d.meta.title ?? d.url;
     const ex = document.createElement("span");
-    const parts = d.excerpt.split(/(<mark>[\s\S]*?<\/mark>)/g);
-    for (const part of parts) {
-      if (part.startsWith("<mark>") && part.endsWith("</mark>")) {
-        const m = document.createElement("mark");
-        m.textContent = part.slice(6, -7);
-        ex.append(m);
-      } else if (part) {
-        ex.append(document.createTextNode(part.replace(/<[^>]+>/g, "")));
-      }
-    }
+    appendExcerpt(ex, d.excerpt);
     a.append(t, ex);
     li.append(a);
     list.append(li);
