@@ -5,6 +5,7 @@
 
 # Variáveis
 BINARY_NAME := tb
+STUDIO_NAME := tb-studio
 FAKE_AGENT := fake-agent
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -29,12 +30,17 @@ endif
 all: build
 
 ## build: Compila os binários
-build: $(BIN_DIR)/$(BINARY_NAME) $(BIN_DIR)/$(FAKE_AGENT)
+build: $(BIN_DIR)/$(BINARY_NAME) $(BIN_DIR)/$(STUDIO_NAME) $(BIN_DIR)/$(FAKE_AGENT)
 
 $(BIN_DIR)/$(BINARY_NAME): $(shell find . -name '*.go' -not -path './bench/*')
 	@echo "$(CYAN)Building $(BINARY_NAME)...$(RESET)"
 	@mkdir -p $(BIN_DIR)
 	go build $(LDFLAGS) -o $(BIN_DIR)/$(BINARY_NAME) ./$(CMD_DIR)/tb
+
+$(BIN_DIR)/$(STUDIO_NAME): $(shell find ./cmd/tb-studio ./internal/studio ./internal/secrets ./internal/version ./studio -type f)
+	@echo "$(CYAN)Building $(STUDIO_NAME)...$(RESET)"
+	@mkdir -p $(BIN_DIR)
+	go build $(LDFLAGS) -o $(BIN_DIR)/$(STUDIO_NAME) ./$(CMD_DIR)/tb-studio
 
 $(BIN_DIR)/$(FAKE_AGENT): $(shell find . -name '*.go' -not -path './bench/*')
 	@echo "$(CYAN)Building $(FAKE_AGENT)...$(RESET)"
@@ -87,6 +93,7 @@ bench-list: build
 install:
 	@echo "$(CYAN)Installing...$(RESET)"
 	go install $(LDFLAGS) ./$(CMD_DIR)/tb
+	go install $(LDFLAGS) ./$(CMD_DIR)/tb-studio
 	go install ./$(CMD_DIR)/fake-agent
 	@echo "$(GREEN)Installed to $(shell go env GOPATH)/bin$(RESET)"
 

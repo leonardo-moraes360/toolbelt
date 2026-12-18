@@ -187,9 +187,9 @@ graph TB
 
 ## Questões em aberto para o mantenedor
 
-1. **Q1 — Layout do repositório do Studio:** o Toolbelt Studio deve viver em um diretório/entrypoint separado neste monorepo (ex.: <!-- tb:egm-planned --> `studio/` + `cmd/tb-studio`) ou em um repositório irmão (`toolbelt-studio`) para manter o CI Go+cgo deste repositório rápido e mínimo?
+1. **Q1 — Layout do repositório do Studio (Decidido em 2026-12-18):** vive neste monorepo em `studio/` + `internal/studio/` + `cmd/tb-studio` (Go puro stdlib com assets estáticos embutidos, zero cgo e zero dependências externas; ver [docs/pt-BR/studio.md](../studio.md)).
 2. **Q2 — Backend de sandbox no macOS:** começar com `sandbox-exec` (Seatbelt) para zero dependências externas ou exigir um runtime leve de container (Podman / Apple Container) para isolamento mais forte?
-3. **Q3 — Modelo de entrega do Studio:** web app local em loopback aberto no navegador do usuário (zero custo de notarização, MVP mais rápido) vs. shell desktop nativo (Tauri/Wails, melhor UX nativa, maior custo de assinatura/empacotamento)?
+3. **Q3 — Modelo de entrega do Studio (Decidido em 2026-12-18):** web app local em loopback (`127.0.0.1`) aberto no navegador do usuário primeiro (token de 256 bits por sessão + validação estrita de `Host`/`Origin`, zero custo de notarização); shell desktop nativo postergado após validação do MVP web.
 4. **Q4 — Política de manutenção de módulos experimentais nas Fases 1–3:** colocar formalmente `red`/`blue`/`lab`, `bus` e `bench` em modo manutenção (somente bugfix) enquanto as Fases 1–3 são executadas?
 5. **Q5 — Ordem da estratégia de Bridges:** começar apenas com Skills de composição de MCP para GitHub/Figma/Vercel (zero binários de bridge para manter) e só construir binários dedicados onde MCP for insuficiente (como automação headless/CI de PR)?
 
