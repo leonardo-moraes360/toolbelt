@@ -1,11 +1,12 @@
 name: CodeQL
 
+# Scheduled and manual full-repo CodeQL baseline (PR CodeQL runs scoped by the
+# planner inside ci.yml so doc/site/pure-Go PRs skip the 8-minute c-cpp scan).
 on:
-  pull_request:
-    branches: [main]
   schedule:
     # Weekly run catches new queries against unchanged code.
     - cron: "27 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -83,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           in=(sarif-results/*.sarif)
-          uri='.locations[0].physicalLocation.artifactLocation.uri'
+          uri='(.locations[0].physicalLocation.artifactLocation.uri // "")'
           jq "del(.runs[].results[] | select($uri | startswith(\"third_party/\")))" "${in[0]}" > shim.sarif
           jq -r ".runs[].results[] | select($uri | startswith(\"third_party/\")) | \"- \\(.ruleId) \\($uri):\\(.locations[0].physicalLocation.region.startLine)\"" "${in[0]}" > vendor.txt
           shim="$(jq "[.runs[].results[] | select($uri | startswith(\"internal/embed/native/\"))] | length" shim.sarif)"
@@ -103,7 +104,7 @@ jobs:
           [ "$shim" -eq 0 ]
 
       - name: Upload the c-cpp SARIF (shim only)
-        if: matrix.language == 'c-cpp' && always()
+        if: matrix.language == 'c-cpp' && (success() || failure()) && hashFiles('shim.sarif') != ''
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: shim.sarif

@@ -169,6 +169,11 @@
         "out": ["release.html", "release.html"]
       },
       {
+        "title": ["CI & Change Planner", "CI e Planner de Mudanças"],
+        "src": ["docs/ci.md", "docs/pt-BR/ci.md"],
+        "out": ["ci.html", "ci.html"]
+      },
+      {
         "title": ["Contributing", "Contribuindo"],
         "src": ["CONTRIBUTING.md", "docs/pt-BR/CONTRIBUTING.md"],
         "out": ["contributing.html", "contributing.html"]
