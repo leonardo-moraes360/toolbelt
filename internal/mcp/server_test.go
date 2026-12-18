@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/leonardo-moraes360/toolbelt/internal/registry"
 )
@@ -228,16 +231,15 @@ func TestInitializeNegotiatesProtocolVersion(t *testing.T) {
 	cases := []struct {
 		name, params, want string
 	}{
-		// Supported: the server MUST answer with the same version.
-		{"latest", `{"protocolVersion":"2025-11-25"}`, "2025-11-25"},
+		// Supported legacy revisions: the server MUST answer with the same version.
+		{"latest legacy", `{"protocolVersion":"2025-11-25"}`, "2025-11-25"},
 		{"2025-06-18", `{"protocolVersion":"2025-06-18"}`, "2025-06-18"},
+		{"2025-03-26", `{"protocolVersion":"2025-03-26"}`, "2025-03-26"},
 		{"oldest", `{"protocolVersion":"2024-11-05"}`, "2024-11-05"},
-		// Unsupported: answer with the latest supported version.
-		{"batching revision", `{"protocolVersion":"2025-03-26"}`, ProtocolVersion},
-		{"stateless revision", `{"protocolVersion":"2026-07-28"}`, ProtocolVersion},
-		{"garbage", `{"protocolVersion":"1.0.0"}`, ProtocolVersion},
-		{"missing", `{}`, ProtocolVersion},
-		{"wrong type", `{"protocolVersion":42}`, ProtocolVersion},
+		// Unsupported or post-handshake revisions: initialize caps at LegacyProtocolVersion.
+		{"stateless revision via initialize", `{"protocolVersion":"2026-07-28"}`, LegacyProtocolVersion},
+		{"garbage", `{"protocolVersion":"1.0.0"}`, LegacyProtocolVersion},
+		{"missing", `{}`, LegacyProtocolVersion},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -250,6 +252,20 @@ func TestInitializeNegotiatesProtocolVersion(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("wrong type rejected", func(t *testing.T) {
+		srv := NewServer(registry.New())
+		in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":42}}` + "\n"
+		out := &bytes.Buffer{}
+		_ = srv.Run(context.Background(), strings.NewReader(in), out)
+		var resp Response
+		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v (%s)", err, out.String())
+		}
+		if resp.Error == nil {
+			t.Fatalf("expected JSON-RPC error for non-string protocolVersion, got %s", out.String())
+		}
+	})
 }
 
 func TestSupportedProtocolVersionsNewestFirst(t *testing.T) {
@@ -280,6 +296,18 @@ func TestToolsListDeferModeAndCallAfterDiscovery(t *testing.T) {
 		t.Fatalf("expected 3 JSON-RPC responses, got %d:\n%s", len(lines), out.String())
 	}
 
+	// Responses may arrive concurrently out of order; correlate by JSON-RPC id.
+	byID := make(map[int]string, 3)
+	for _, line := range lines {
+		var hdr struct {
+			ID int `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &hdr); err != nil {
+			t.Fatalf("unmarshal id: %v (%s)", err, line)
+		}
+		byID[hdr.ID] = line
+	}
+
 	var listResp struct {
 		Result struct {
 			Tools []struct {
@@ -287,7 +315,7 @@ func TestToolsListDeferModeAndCallAfterDiscovery(t *testing.T) {
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[0]), &listResp); err != nil {
+	if err := json.Unmarshal([]byte(byID[1]), &listResp); err != nil {
 		t.Fatal(err)
 	}
 	if len(listResp.Result.Tools) != len(DefaultCoreTools) {
@@ -300,13 +328,238 @@ func TestToolsListDeferModeAndCallAfterDiscovery(t *testing.T) {
 	}
 
 	// Second response: tb_tools_search finds non-core tool tb_graph_impact with schema.
-	if !strings.Contains(lines[1], "tb_graph_impact") || !strings.Contains(lines[1], "input_schema") {
-		t.Fatalf("tb_tools_search did not discover tb_graph_impact: %s", lines[1])
+	if !strings.Contains(byID[2], "tb_graph_impact") || !strings.Contains(byID[2], "input_schema") {
+		t.Fatalf("tb_tools_search did not discover tb_graph_impact: %s", byID[2])
 	}
 
 	// Third response: non-core tool tb_drift is still callable (not tool_not_found!).
-	if strings.Contains(lines[2], "tool_not_found") {
-		t.Fatalf("non-core tool was blocked under defer mode: %s", lines[2])
+	if strings.Contains(byID[3], "tool_not_found") || strings.Contains(byID[3], "unknown tool") {
+		t.Fatalf("non-core tool was blocked under defer mode: %s", byID[3])
+	}
+}
+
+func TestStatelessDiscover20260728(t *testing.T) {
+	srv := NewServer(registry.Default())
+	in := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}` + "\n"
+	out := &bytes.Buffer{}
+	if err := srv.Run(context.Background(), strings.NewReader(in), out); err != nil {
+		t.Fatalf("srv.Run: %v", err)
+	}
+	var resp struct {
+		Result struct {
+			SupportedVersions []string `json:"supportedVersions"`
+			Capabilities      struct {
+				Tools map[string]any `json:"tools"`
+			} `json:"capabilities"`
+		} `json:"result"`
+		Error *Error `json:"error"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, out.String())
+	}
+	if resp.Error != nil {
+		t.Fatalf("server/discover error: %+v", resp.Error)
+	}
+	if len(resp.Result.SupportedVersions) == 0 || resp.Result.SupportedVersions[0] != "2026-07-28" {
+		t.Fatalf("supportedVersions = %v, want 2026-07-28 first", resp.Result.SupportedVersions)
+	}
+	if resp.Result.Capabilities.Tools == nil {
+		t.Fatalf("expected tools capability in discover result: %s", out.String())
+	}
+	if srv.NegotiatedVersion() != "2026-07-28" {
+		t.Fatalf("NegotiatedVersion = %q, want 2026-07-28", srv.NegotiatedVersion())
+	}
+}
+
+func TestConcurrentCallsAndCancellation(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+
+	reg := registry.New()
+	reg.Register(&registry.Tool{
+		Name: "tb_slow",
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			return nil, ctx.Err()
+		},
+	})
+	reg.Register(&registry.Tool{
+		Name: "tb_fast",
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			return "fast-ok", nil
+		},
+	})
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	srv := NewServer(reg)
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx, inR, outW)
+		_ = outW.Close()
+	}()
+
+	dec := json.NewDecoder(outR)
+
+	// Start slow tool call (id 1).
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tb_slow","arguments":{}}}`+"\n")
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("tb_slow did not start")
+	}
+
+	// While tb_slow is blocked, tb_fast (id 2) must complete concurrently.
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tb_fast","arguments":{}}}`+"\n")
+	var fastResp struct {
+		ID     int `json:"id"`
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := dec.Decode(&fastResp); err != nil {
+		t.Fatalf("reading fast response: %v", err)
+	}
+	if fastResp.ID != 2 || len(fastResp.Result.Content) == 0 || fastResp.Result.Content[0].Text != "fast-ok" {
+		t.Fatalf("unexpected fast response: %+v", fastResp)
+	}
+
+	// Cancel tb_slow via MCP notifications/cancelled and verify handler ctx cancels.
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"test cancel"}}`+"\n")
+	select {
+	case <-cancelled:
+	case <-ctx.Done():
+		t.Fatal("tb_slow context was not cancelled by notifications/cancelled")
+	}
+
+	_ = inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("srv.Run returned error: %v", err)
+	}
+}
+
+func TestOfficialSDKClientInterop(t *testing.T) {
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	srv := NewServerWithOptions(registry.Default(), ServerOptions{Defer: true})
+	srvDone := make(chan error, 1)
+	go func() {
+		srvDone <- srv.Run(ctx, c2sR, s2cW)
+		_ = s2cW.Close()
+	}()
+
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, &sdkmcp.IOTransport{Reader: s2cR, Writer: c2sW}, nil)
+	if err != nil {
+		t.Fatalf("client.Connect: %v", err)
+	}
+
+	listed, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(listed.Tools) != len(DefaultCoreTools) {
+		t.Fatalf("deferred ListTools count = %d, want %d", len(listed.Tools), len(DefaultCoreTools))
+	}
+
+	// Call a core tool and a deferred non-core tool via official SDK client.
+	res, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "tb_version"})
+	if err != nil || res.IsError || len(res.Content) == 0 {
+		t.Fatalf("CallTool(tb_version) = (%+v, %v)", res, err)
+	}
+	searchRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "tb_tools_search",
+		Arguments: map[string]any{"query": "graph impact", "limit": 2},
+	})
+	if err != nil || searchRes.IsError {
+		t.Fatalf("CallTool(tb_tools_search) = (%+v, %v)", searchRes, err)
+	}
+
+	_ = session.Close()
+	if err := <-srvDone; err != nil {
+		t.Fatalf("srv.Run: %v", err)
+	}
+}
+
+func TestUnknownToolReturnsInvalidParams(t *testing.T) {
+	srv := NewServer(registry.New())
+	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tb_does_not_exist","arguments":{}}}` + "\n"
+	out := &bytes.Buffer{}
+	if err := srv.Run(context.Background(), strings.NewReader(in), out); err != nil {
+		t.Fatalf("srv.Run: %v", err)
+	}
+	var resp Response
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, out.String())
+	}
+	if resp.Error == nil || resp.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("got error %+v, want code %d (%s)", resp.Error, ErrCodeInvalidParams, out.String())
+	}
+}
+
+func TestLegacyInitializedAliasAndHandshakeFlow(t *testing.T) {
+	reg := registry.New()
+	reg.Register(&registry.Tool{
+		Name:    "tb_ping",
+		Handler: func(ctx context.Context, args map[string]any) (any, error) { return "pong", nil },
+	})
+	srv := NewServer(reg)
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"legacy","version":"1.0"}}}`,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tb_ping","arguments":{}}}`,
+	}, "\n") + "\n"
+	out := &bytes.Buffer{}
+	if err := srv.Run(context.Background(), strings.NewReader(in), out); err != nil {
+		t.Fatalf("srv.Run: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 responses, got %d:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(out.String(), `"pong"`) {
+		t.Fatalf("expected pong in response:\n%s", out.String())
+	}
+}
+
+func TestBatching20250326(t *testing.T) {
+	reg := registry.New()
+	reg.Register(&registry.Tool{
+		Name:    "tb_echo",
+		Handler: func(ctx context.Context, args map[string]any) (any, error) { return args["v"], nil },
+	})
+	srv := NewServer(reg)
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"batch","version":"1.0"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`[{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tb_echo","arguments":{"v":"a"}}},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tb_echo","arguments":{"v":"b"}}}]`,
+	}, "\n") + "\n"
+	out := &bytes.Buffer{}
+	if err := srv.Run(context.Background(), strings.NewReader(in), out); err != nil {
+		t.Fatalf("srv.Run: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 output lines (init + batch array), got %d:\n%s", len(lines), out.String())
+	}
+	var batchResp []Response
+	if err := json.Unmarshal([]byte(lines[1]), &batchResp); err != nil {
+		t.Fatalf("batch response is not a JSON array: %v (%s)", err, lines[1])
+	}
+	if len(batchResp) != 2 {
+		t.Fatalf("batch response length = %d, want 2: %s", len(batchResp), lines[1])
 	}
 }
 

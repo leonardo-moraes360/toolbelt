@@ -1015,7 +1015,7 @@ See the full documentation in [docs/pesquisa/](pesquisa/):
 | **verify** | Held-out suite the generator never sees; visible/hidden gap as KPI | pending |
 | **guard** | Trajectory monitor (suspicion score); cheating patterns beyond deleting tests | pending |
 | **benchmark** | `tb bench --impossible` to detect cheating; pass^k beyond pass@1; cost×accuracy frontier | pending |
-| **protocol** | Stateless `tb mcp` (MCP 2026-07-28); tools as files + deferred search | pending |
+| **protocol** | Stateless `tb mcp` (MCP 2026-07-28); tools as files + deferred search | partial: `tb mcp` backed by official `modelcontextprotocol/go-sdk` with `2026-07-28` (`server/discover`), concurrent dispatch, `notifications/cancelled`, and `--defer` + `tb_tools_search`; tools as files still pending |
 | **router** | Mandate with base commit and files; disjoint scopes for parallelism; waste watchdog | partially in [ADR-009](adr/009-router-e-workers.md) |
 
 **Note**: proposals marked "pending" are documented in [achados.md](pesquisa/achados.md) but do not yet have an ADR.

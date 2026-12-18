@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tb mcp`: support for MCP `2026-07-28` (`server/discover` and per-request `_meta`), MCP `2025-03-26` (JSON-RPC batching), concurrent tool dispatch, and cooperative handler cancellation via `notifications/cancelled`
+
+### Changed
+- `tb mcp`: migrated `internal/mcp` from the custom stdio JSON-RPC loop to the official `github.com/modelcontextprotocol/go-sdk` (`v1.9.1`, pure Go, stdio-only) while preserving `internal/registry`, `--defer` / `TB_MCP_DEFER`, explicit tool annotations, deterministic alphabetical tool order, and v1.0 stateless stdio compatibility; unknown tools in `tools/call` now return JSON-RPC `-32602` (invalid params) per the MCP specification
+
 ## [1.0.0] - 2026-12-18
 
 First stable release under Semantic Versioning (consolidates `v1.0.0-rc.1` through `v1.0.0-rc.8`). See [docs/specs/release-1.0.md](docs/specs/release-1.0.md) for the frozen 1.x contract and stability tiers.

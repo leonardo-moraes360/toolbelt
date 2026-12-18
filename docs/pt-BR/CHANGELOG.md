@@ -9,6 +9,12 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não Lançado]
 
+### Adicionado
+- `tb mcp`: suporte ao MCP `2026-07-28` (`server/discover` e `_meta` por requisição), MCP `2025-03-26` (batching JSON-RPC), despacho concorrente de ferramentas e cancelamento cooperativo de handlers via `notifications/cancelled`
+
+### Alterado
+- `tb mcp`: migração de `internal/mcp` do loop JSON-RPC stdio próprio para o SDK oficial `github.com/modelcontextprotocol/go-sdk` (`v1.9.1`, Go puro, apenas stdio), preservando `internal/registry`, `--defer` / `TB_MCP_DEFER`, anotações explícitas, ordem alfabética determinística e compatibilidade stateless v1.0 em stdio; ferramentas desconhecidas em `tools/call` passam a retornar JSON-RPC `-32602` (parâmetros inválidos) conforme a especificação MCP
+
 ## [1.0.0] - 2026-12-18
 
 Primeiro release estável sob Versionamento Semântico (consolida `v1.0.0-rc.1` até `v1.0.0-rc.8`). Veja [docs/pt-BR/specs/release-1.0.md](specs/release-1.0.md) para o contrato 1.x congelado e os níveis de estabilidade.
