@@ -288,6 +288,7 @@ func toSDKCallToolResult(r *registry.ToolResult) *sdkmcp.CallToolResult {
 const (
 	metaProtocolVersionKey    = "io.modelcontextprotocol/protocolVersion"
 	metaClientCapabilitiesKey = "io.modelcontextprotocol/clientCapabilities"
+	methodNotifyCancel        = "notifications/cancelled" //nolint:misspell // MCP spec method name uses British spelling.
 )
 
 // inFlightTracker tracks JSON-RPC call IDs that have been read from stdin and
@@ -461,22 +462,10 @@ func (c *compatReader) transformLine(line []byte) []byte {
 	if len(trimmed) == 0 {
 		return line
 	}
-
-	// Track JSON-RPC batch call IDs without modifying the batch payload.
 	if trimmed[0] == '[' {
-		var batch []struct {
-			ID json.RawMessage `json:"id"`
-		}
-		if err := json.Unmarshal(trimmed, &batch); err == nil {
-			for _, item := range batch {
-				if id, ok := canonicalID(item.ID); ok {
-					c.tracker.add(id)
-				}
-			}
-		}
+		c.trackBatchIDs(trimmed)
 		return line
 	}
-
 	if trimmed[0] != '{' {
 		return line
 	}
@@ -486,16 +475,49 @@ func (c *compatReader) transformLine(line []byte) []byte {
 		return line
 	}
 
-	var method string
-	if rawMethod, ok := msg["method"]; ok {
-		_ = json.Unmarshal(rawMethod, &method)
-	}
+	method := extractJSONString(msg["method"])
+	isCall := c.trackMessage(msg, method)
 
-	// Track in-flight call IDs (and retire cancelled IDs so EOF wait never hangs).
+	if out, handled := c.handleLifecycle(msg, method, line); handled {
+		return out
+	}
+	if c.sawHandshake || !isCall || method == "" || method == "ping" {
+		return line
+	}
+	return c.injectStatelessMeta(msg, line)
+}
+
+func extractJSONString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return s
+}
+
+func (c *compatReader) trackBatchIDs(trimmed []byte) {
+	var batch []struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if err := json.Unmarshal(trimmed, &batch); err != nil {
+		return
+	}
+	for _, item := range batch {
+		if id, ok := canonicalID(item.ID); ok {
+			c.tracker.add(id)
+		}
+	}
+}
+
+// trackMessage records in-flight call IDs and retires canceled IDs so EOF wait never hangs.
+func (c *compatReader) trackMessage(msg map[string]json.RawMessage, method string) bool {
 	id, isCall := canonicalID(msg["id"])
 	if isCall && method != "" {
 		c.tracker.add(id)
-	} else if method == "notifications/cancelled" {
+		return true
+	}
+	if method == methodNotifyCancel {
 		var cancelParams struct {
 			RequestID json.RawMessage `json:"requestId"`
 		}
@@ -505,43 +527,38 @@ func (c *compatReader) transformLine(line []byte) []byte {
 			}
 		}
 	}
+	return isCall
+}
 
+func (c *compatReader) handleLifecycle(msg map[string]json.RawMessage, method string, line []byte) ([]byte, bool) {
 	switch method {
 	case "initialize", "server/discover":
 		c.sawHandshake = true
-		return line
+		return line, true
 	case "initialized":
 		msg["method"] = json.RawMessage(`"notifications/initialized"`)
 		if out, err := json.Marshal(msg); err == nil {
-			return append(out, '\n')
+			return append(out, '\n'), true
 		}
+		return line, true
+	default:
+		return nil, false
+	}
+}
+
+func (c *compatReader) injectStatelessMeta(msg map[string]json.RawMessage, line []byte) []byte {
+	params, ok := decodeObjectMap(msg["params"])
+	if !ok {
 		return line
 	}
 
-	if c.sawHandshake || !isCall || method == "" || method == "ping" {
+	meta, _ := decodeObjectMap(params["_meta"])
+	if meta == nil {
+		meta = map[string]json.RawMessage{}
+	}
+	if _, hasProto := meta[metaProtocolVersionKey]; hasProto {
+		c.sawHandshake = true
 		return line
-	}
-
-	params := map[string]json.RawMessage{}
-	if rawParams, ok := msg["params"]; ok && len(bytes.TrimSpace(rawParams)) > 0 {
-		if err := json.Unmarshal(rawParams, &params); err != nil {
-			return line
-		}
-		if params == nil {
-			params = map[string]json.RawMessage{}
-		}
-	}
-
-	meta := map[string]json.RawMessage{}
-	if rawMeta, ok := params["_meta"]; ok && len(bytes.TrimSpace(rawMeta)) > 0 {
-		if err := json.Unmarshal(rawMeta, &meta); err == nil && meta != nil {
-			if _, hasProto := meta[metaProtocolVersionKey]; hasProto {
-				c.sawHandshake = true
-				return line
-			}
-		} else {
-			meta = map[string]json.RawMessage{}
-		}
 	}
 
 	verJSON, _ := json.Marshal(ProtocolVersion)
@@ -549,6 +566,7 @@ func (c *compatReader) transformLine(line []byte) []byte {
 	if _, hasCaps := meta[metaClientCapabilitiesKey]; !hasCaps {
 		meta[metaClientCapabilitiesKey] = json.RawMessage(`{}`)
 	}
+
 	metaBytes, err := json.Marshal(meta)
 	if err != nil {
 		return line
@@ -564,4 +582,19 @@ func (c *compatReader) transformLine(line []byte) []byte {
 		return line
 	}
 	return append(out, '\n')
+}
+
+func decodeObjectMap(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return map[string]json.RawMessage{}, true
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &m); err != nil {
+		return nil, false
+	}
+	if m == nil {
+		m = map[string]json.RawMessage{}
+	}
+	return m, true
 }

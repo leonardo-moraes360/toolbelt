@@ -373,7 +373,7 @@ func TestStatelessDiscover20260728(t *testing.T) {
 
 func TestConcurrentCallsAndCancellation(t *testing.T) {
 	started := make(chan struct{})
-	cancelled := make(chan struct{})
+	canceled := make(chan struct{})
 
 	reg := registry.New()
 	reg.Register(&registry.Tool{
@@ -381,7 +381,7 @@ func TestConcurrentCallsAndCancellation(t *testing.T) {
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			close(started)
 			<-ctx.Done()
-			close(cancelled)
+			close(canceled)
 			return nil, ctx.Err()
 		},
 	})
@@ -432,12 +432,12 @@ func TestConcurrentCallsAndCancellation(t *testing.T) {
 		t.Fatalf("unexpected fast response: %+v", fastResp)
 	}
 
-	// Cancel tb_slow via MCP notifications/cancelled and verify handler ctx cancels.
-	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"test cancel"}}`+"\n")
+	// Cancel tb_slow via the MCP cancellation notification and verify handler ctx cancels.
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","method":"`+methodNotifyCancel+`","params":{"requestId":1,"reason":"test cancel"}}`+"\n")
 	select {
-	case <-cancelled:
+	case <-canceled:
 	case <-ctx.Done():
-		t.Fatal("tb_slow context was not cancelled by notifications/cancelled")
+		t.Fatal("tb_slow context was not canceled by cancellation notification")
 	}
 
 	_ = inW.Close()
