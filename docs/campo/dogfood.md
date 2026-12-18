@@ -108,6 +108,16 @@ pointing to it. Goldfish flags: `-p --output-format json --tools "" --strict-mcp
 | 41 | `tb egm review docs/specs/vault.md --engine deterministic` | only real problems | 2 real `required-sections` findings (`## Non-goals` and `## Technical plan` do not match the standard's casing) and 6 real `plan-files-listed` ones (test files written without their directory). But 6 `refs-exist` majors point at paths the spec plans to create or that belong to Obsidian (`.obsidian`, `.trash`, `internal/vault/testdata/obsidian`), and a pre-implementation spec cannot converge without declining them one by one. Also, `plan-files-listed` only reads the first table after the plan heading: splitting the plan into one table per slice turned 16 `Create` files into `refs-exist` findings | minor |
 | 42 | `tb bus discover` (2026-11-20, local build) | this repository's `.mcp.json` points at a known `tb` | the `toolbelt` entry runs a bare `tb`, so `same_tb` is `null`: the client resolves it on its own `PATH`, which here is the `~/go/bin` release (v0.0.8), not the local build under test. Intended (CLAUDE.md says to test with `./bin/tb`), but discover makes the ambiguity visible | info |
 
+## 2026-12-18 — `v1.0.0-rc.8` verification (`6d7536a`) and 1.0.0 soak closure
+
+Release `v1.0.0-rc.8` (`6d7536a30004209285789bf774bb38f46d9dbc24`, published 2026-12-11T19:49:18Z): `sha256sum -c` ok; sigstore bundle certificate with SAN `https://github.com/leonardo-moraes360/toolbelt/.github/workflows/release.yml@refs/tags/v1.0.0-rc.8`, GitHub OIDC issuer (`https://token.actions.githubusercontent.com`), commit `6d7536a30004209285789bf774bb38f46d9dbc24` = `v1.0.0-rc.8^{}`. Installed into `~/go/bin/tb`. Signature/Rekor and `gh attestation verify` still not verified locally (no `cosign`; `gh` 2.46 without `attestation`).
+
+Soak closure: zero new `high` entries across the `rc.6`–`rc.8` window; 10 consecutive green nightly `Stress` runs (`-race -count=10`) and 7 consecutive green `Native fuzz (nightly)` runs. Earlier open medium/low items #61, #63, #64, #66 and #69 were resolved in `rc.8` (#201, #204, #207, #224). Owner approved direct promotion to `v1.0.0` (decisions O21–O22 in [release-1.0.md](../specs/release-1.0.md)).
+
+| # | Command | Expected | Actual | Sev. |
+|---|---------|----------|--------|------|
+| 71 | `tb version --json`, `tb mem check`, `tb doctor --json` (installed `v1.0.0-rc.8`) | release metadata, invariants intact, doctor healthy | ok: `1.0.0-rc.8` (`llama.cpp b12658`), 16 invariants intact (`retention: 1.00`), `tb doctor` 8/8 checks `ok` (`git`, `config`, `version`, `verify_toolchain`, `verify_env`, `invariants`, `sandbox` Landlock ABI v8, `mcp`) | info |
+
 ## 2026-11-27 — `v1.0.0-rc.4` soak (paprika field addenda 2026-11-24/25 + re-check) and the rc.5 release
 
 Sources: [paprika.md](paprika.md) addenda of 2026-11-24 and 2026-11-25 (rc.3 and rc.4 sessions) and a re-check of #60 with the installed rc.4. No new `high` on rc.4.

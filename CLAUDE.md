@@ -5,13 +5,13 @@ This repository uses its own `tb` (dogfooding). Also read [AGENTS.md](AGENTS.md)
 ## Setup
 
 ```bash
-# tb in ~/go/bin = verified release binary (currently v1.0.0-rc.4 during the 1.0 soak, sha256 + bundle cert).
+# tb in ~/go/bin = verified release binary (currently v1.0.0-rc.8, ready for v1.0.0, sha256 + bundle cert).
 # `make install` overwrites it with the local build — use ./bin/tb (make build) to test changes.
 tb mem check            # invariants intact (fail-closed)
 TB_GRAPH=on tb graph index
 ```
 
-The `toolbelt` MCP server (`.mcp.json`) exposes `tb_*` with `TB_GRAPH=on` (52 tools; the exact list is the MCP `tools/list`).
+The `toolbelt` MCP server (`.mcp.json`) exposes `tb_*` with `TB_GRAPH=on` (62 tools; the exact list is the MCP `tools/list`).
 
 ## Map
 

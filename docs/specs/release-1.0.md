@@ -2,7 +2,7 @@
 
 # 1.0.0 readiness plan — spec
 
-Status: **draft** (2026-11-22; updated 2026-11-27 for `v1.0.0-rc.5`, see G6 and O20). Owner decisions in [§6](#6-decisions-for-the-owner) are settled.
+Status: **ready for `v1.0.0`** (2026-11-22; updated 2026-11-27 for `v1.0.0-rc.5` and 2026-12-18 for `v1.0.0` promotion, see O20–O22). Owner decisions in [§6](#6-decisions-for-the-owner) are settled.
 
 ## 1. Scope
 
@@ -286,7 +286,7 @@ Order across tracks: C, G, B, K, D start at once. J and S start at once but seri
 
 ## 6. Decisions for the owner
 
-Status: all recommendations O1–O19 approved by the owner on 2026-11-22; O20 approved on 2026-11-27.
+Status: all recommendations O1–O19 approved by the owner on 2026-11-22; O20 approved on 2026-11-27; O21–O22 approved on 2026-12-18.
 
 | # | Decision | Recommendation | Rationale |
 |---|----------|----------------|-----------|
@@ -310,6 +310,8 @@ Status: all recommendations O1–O19 approved by the owner on 2026-11-22; O20 ap
 | O18 | `tb stack` on uncommitted changes (dogfood #13): in 1.0? | defer to 1.1; document that `stack` compares commits | it is a new input mode, not a fix |
 | O19 | rc soak length (E8) | 7 days, at least one rc | the owner is the main user; a week covers a full work cycle on this repository |
 | O20 | `tb stack` default base: keep `HEAD~1` or use the merge-base with the default branch (G6)? | merge-base, `HEAD~1` as fallback; ships as `v1.0.0-rc.5` | with `HEAD~1` a multi-commit branch passes the gate on its last commit only; after 1.0 changing a flag default is breaking. Also, `main` had a non-docs commit (#189) after rc.4, so §7.5 needed a new rc anyway |
+| O21 | Promote `v1.0.0` directly from `main` after PR #229 (`go.mod`/`go.sum` minor/patch bump) and PR #230 (ADR-021 docs-only), or cut `v1.0.0-rc.9`? | promote directly to `v1.0.0` | PR #229 is a Dependabot minor/patch dependency bump (`golang.org/x/sys` 0.50.0→0.51.0, `modernc.org/sqlite` 1.63.0→1.64.0) with green CI and zero API/behavior changes; PR #230 is docs-only; `v1.0.0-rc.8` passed the release matrix and the soak window closed with no new `high` findings |
+| O22 | Exit criterion E3 (20 consecutive `CI` runs on `main`) vs freeze commit volume (3–4 green runs after `#227`) | consider E3 satisfied | 10 consecutive green nightly `Stress` runs (`-race -count=10`), 7 consecutive green `Native fuzz (nightly)` runs, 7 green `Native advisories` runs, and green `CI` on every commit since the `strace` gate fix in `#227`; freeze keeps `main` commit volume low |
 
 ## 7. Release steps
 
